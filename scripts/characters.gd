@@ -427,33 +427,81 @@ static func build_parachute_rig(id: String) -> Node3D:
 			root.add_child(cord)
 	return root
 
-static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false) -> void:
+static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0) -> void:
 	if not parts.has("left_arm") or not is_instance_valid(parts["left_arm"]):
 		return
+	var model_root: Node3D = parts["torso"].get_parent() as Node3D if parts.has("torso") else null
+
 	if skydiving:
-		parts["left_arm"].rotation.x = deg_to_rad(-125)
-		parts["right_arm"].rotation.x = deg_to_rad(-125)
+		if model_root:
+			model_root.position.y = 0.0
+			model_root.rotation.x = 0.0
+		parts["left_arm"].rotation = Vector3(deg_to_rad(-125), 0.0, deg_to_rad(-18))
+		parts["right_arm"].rotation = Vector3(deg_to_rad(-125), 0.0, deg_to_rad(18))
 		parts["left_leg"].rotation.x = deg_to_rad(-18)
 		parts["right_leg"].rotation.x = deg_to_rad(18)
 		if parts.has("torso"):
 			parts["torso"].rotation.x = deg_to_rad(10)
+		if parts.has("weapon_mount"):
+			parts["weapon_mount"].rotation.x = 0.0
 		return
 
-	if parts.has("torso"):
-		parts["torso"].rotation.x = lerp(parts["torso"].rotation.x, deg_to_rad(6.0 if moving else 0.0), 0.2)
+	if proning:
+		if model_root:
+			model_root.position.y = 0.25
+			model_root.rotation.x = deg_to_rad(-82.0)
+		parts["left_leg"].rotation.x = sin(phase) * 0.15 if moving else 0.0
+		parts["right_leg"].rotation.x = -sin(phase) * 0.15 if moving else 0.0
+		if armed:
+			parts["right_arm"].rotation = Vector3(deg_to_rad(-22.0), 0.0, 0.0)
+			parts["left_arm"].rotation = Vector3(deg_to_rad(-28.0), 0.0, deg_to_rad(-14.0))
+		else:
+			parts["left_arm"].rotation = Vector3(deg_to_rad(-40.0) + (sin(phase) * 0.25 if moving else 0.0), 0.0, 0.0)
+			parts["right_arm"].rotation = Vector3(deg_to_rad(-40.0) - (sin(phase) * 0.25 if moving else 0.0), 0.0, 0.0)
+		if parts.has("weapon_mount"):
+			parts["weapon_mount"].rotation.x = -parts["right_arm"].rotation.x + deg_to_rad(82.0)
+		return
 
+	if model_root:
+		model_root.position.y = lerp(model_root.position.y, -0.32 if crouching else 0.0, 0.25)
+		model_root.rotation.x = lerp(model_root.rotation.x, 0.0, 0.25)
+
+	if parts.has("torso"):
+		var lean_deg := 14.0 if crouching else (6.0 if moving else 0.0)
+		parts["torso"].rotation.x = lerp(parts["torso"].rotation.x, deg_to_rad(lean_deg), 0.2)
+
+	var leg_base := deg_to_rad(-22.0) if crouching else 0.0
 	if moving:
 		var swing: float = sin(phase) * 0.65 * clamp(speed_ratio, 0.3, 1.8)
-		parts["left_leg"].rotation.x = swing
-		parts["right_leg"].rotation.x = -swing
-		parts["left_arm"].rotation.x = -swing * 0.75
-		parts["right_arm"].rotation.x = deg_to_rad(72.0) + swing * 0.15 if armed else swing * 0.75
+		parts["left_leg"].rotation.x = leg_base + swing
+		parts["right_leg"].rotation.x = leg_base - swing
+		if armed:
+			var aim_pitch := deg_to_rad(-54.0 if scoped else -38.0)
+			parts["right_arm"].rotation = Vector3(aim_pitch + swing * 0.10, 0.0, 0.0)
+			parts["left_arm"].rotation = Vector3(deg_to_rad(-40.0) + swing * 0.10, 0.0, deg_to_rad(-16.0))
+		else:
+			parts["left_arm"].rotation = Vector3(-swing * 0.75, 0.0, 0.0)
+			parts["right_arm"].rotation = Vector3(swing * 0.75, 0.0, 0.0)
 	else:
-		parts["left_leg"].rotation.x = lerp(parts["left_leg"].rotation.x, 0.0, 0.2)
-		parts["right_leg"].rotation.x = lerp(parts["right_leg"].rotation.x, 0.0, 0.2)
-		parts["left_arm"].rotation.x = lerp(parts["left_arm"].rotation.x, 0.0, 0.2)
-		var target_r := deg_to_rad(72.0) if armed else 0.0
-		parts["right_arm"].rotation.x = lerp(parts["right_arm"].rotation.x, target_r, 0.25)
+		parts["left_leg"].rotation.x = lerp(parts["left_leg"].rotation.x, leg_base, 0.2)
+		parts["right_leg"].rotation.x = lerp(parts["right_leg"].rotation.x, leg_base, 0.2)
+		if armed:
+			var aim_pitch := deg_to_rad(-56.0 if scoped else -36.0)
+			parts["right_arm"].rotation.x = lerp(parts["right_arm"].rotation.x, aim_pitch, 0.25)
+			parts["right_arm"].rotation.z = 0.0
+			parts["left_arm"].rotation.x = lerp(parts["left_arm"].rotation.x, deg_to_rad(-40.0), 0.25)
+			parts["left_arm"].rotation.z = lerp(parts["left_arm"].rotation.z, deg_to_rad(-16.0), 0.25)
+		else:
+			parts["left_arm"].rotation.x = lerp(parts["left_arm"].rotation.x, 0.0, 0.2)
+			parts["left_arm"].rotation.z = lerp(parts["left_arm"].rotation.z, 0.0, 0.2)
+			parts["right_arm"].rotation.x = lerp(parts["right_arm"].rotation.x, 0.0, 0.2)
+			parts["right_arm"].rotation.z = lerp(parts["right_arm"].rotation.z, 0.0, 0.2)
+
+	if parts.has("weapon_mount") and is_instance_valid(parts["weapon_mount"]):
+		if armed:
+			parts["weapon_mount"].rotation.x = -parts["right_arm"].rotation.x + deg_to_rad(38.0 * clamp(equip_frac, 0.0, 1.0))
+		else:
+			parts["weapon_mount"].rotation.x = 0.0
 
 class CharacterSelectUI:
 	extends CanvasLayer

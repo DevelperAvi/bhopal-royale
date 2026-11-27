@@ -59,7 +59,21 @@ func _ready() -> void:
 	_spawn_loot_crates()
 	_setup_zone_visual()
 	match_ended.connect(_on_match_ended)
-	_show_character_select()
+	_show_app_flow()
+
+func _show_app_flow() -> void:
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var flow := AppFlow.new()
+	flow.process_mode = Node.PROCESS_MODE_ALWAYS
+	flow.game_manager = self
+	add_child(flow)
+
+func begin_match(char_id: String, weapon_id: String = "") -> void:
+	var player := get_tree().get_first_node_in_group("player")
+	if player and weapon_id != "" and player.has_method("set_starting_loadout"):
+		player.set_starting_loadout(weapon_id)
+	_on_character_selected(char_id)
 
 func _show_character_select() -> void:
 	get_tree().paused = true
@@ -407,12 +421,22 @@ func _on_match_ended(won: bool) -> void:
 	stats.add_theme_font_size_override("font_size", 18)
 	vbox.add_child(stats)
 
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 12)
+	vbox.add_child(btn_row)
+
 	var btn := Button.new()
 	btn.text = "PLAY AGAIN"
-	btn.custom_minimum_size = Vector2(220, 48)
-	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.custom_minimum_size = Vector2(200, 48)
 	btn.pressed.connect(_restart_match)
-	vbox.add_child(btn)
+	btn_row.add_child(btn)
+
+	var quit_btn := Button.new()
+	quit_btn.text = "QUIT GAME"
+	quit_btn.custom_minimum_size = Vector2(160, 48)
+	quit_btn.pressed.connect(func(): get_tree().quit())
+	btn_row.add_child(quit_btn)
 
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true

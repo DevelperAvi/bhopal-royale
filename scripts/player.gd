@@ -2,23 +2,42 @@ extends CharacterBody3D
 class_name Player
 
 enum MoveState { PLANE, FREEFALL, PARACHUTE, GROUND, DRIVING }
+enum Stance { STAND, CROUCH, PRONE }
 
 const WEAPON_TABLE := {
-	"assault_rifle": {"label": "AR", "damage": 18.0, "range": 95.0, "ammo_max": 30, "pellets": 1, "spread": 0.02, "fire_cooldown": 0.11, "reload_time": 1.3},
-	"sniper": {"label": "SR", "damage": 75.0, "range": 240.0, "ammo_max": 5, "pellets": 1, "spread": 0.002, "fire_cooldown": 1.0, "reload_time": 1.8},
-	"shotgun": {"label": "SG", "damage": 12.0, "range": 28.0, "ammo_max": 8, "pellets": 7, "spread": 0.075, "fire_cooldown": 0.65, "reload_time": 1.5},
-	"unarmed": {"label": "Fists", "damage": 20.0, "range": 2.6, "ammo_max": 0, "pellets": 1, "spread": 0.0, "fire_cooldown": 0.45, "reload_time": 0.0}
+	"assault_rifle": {
+		"label": "AR", "damage": 18.0, "range": 100.0, "ammo_max": 30, "reserve_init": 60, "reserve_pack": 30,
+		"pellets": 1, "spread": 0.022, "fire_cooldown": 0.105, "reload_time": 1.35,
+		"recoil_v": 0.018, "recoil_h": 0.007, "auto": true
+	},
+	"sniper": {
+		"label": "SR", "damage": 75.0, "range": 250.0, "ammo_max": 5, "reserve_init": 15, "reserve_pack": 10,
+		"pellets": 1, "spread": 0.002, "fire_cooldown": 1.0, "reload_time": 1.85,
+		"recoil_v": 0.055, "recoil_h": 0.012, "auto": false
+	},
+	"shotgun": {
+		"label": "SG", "damage": 12.0, "range": 28.0, "ammo_max": 8, "reserve_init": 16, "reserve_pack": 12,
+		"pellets": 7, "spread": 0.075, "fire_cooldown": 0.65, "reload_time": 1.5,
+		"recoil_v": 0.042, "recoil_h": 0.015, "auto": false
+	},
+	"unarmed": {
+		"label": "Fists", "damage": 22.0, "range": 2.6, "ammo_max": 0, "reserve_init": 0, "reserve_pack": 0,
+		"pellets": 1, "spread": 0.0, "fire_cooldown": 0.42, "reload_time": 0.0,
+		"recoil_v": 0.0, "recoil_h": 0.0, "auto": false
+	}
 }
 
 const COMPASS_DIRS := {0.0: "N", 45.0: "NE", 90.0: "E", 135.0: "SE", 180.0: "S", 225.0: "SW", 270.0: "W", 315.0: "NW"}
 const RADAR_WORLD_RADIUS := 180.0
 const PARACHUTE_DEPLOY_ALTITUDE := 42.0
+const PARACHUTE_MAX_MANUAL_ALT := 185.0
 const PARACHUTE_FORCE_LAND_TIMEOUT := 14.0
+const EQUIP_DURATION := 0.35
 
 @export var character_id: String = "nawab_e_bhopal"
 @export var walk_speed: float = 5.2
 @export var sprint_multiplier: float = 1.6
-@export var jump_velocity: float = 4.8
+@export var jump_velocity: float = 4.9
 @export var mouse_sensitivity: float = 0.003
 @export var max_hp: float = 100.0
 @export var interact_range: float = 3.8
@@ -38,17 +57,30 @@ var display_name: String = "Player"
 var last_attacker: Node = null
 
 var move_state: int = MoveState.GROUND
+var stance: int = Stance.STAND
 var is_crouching: bool = false
+var is_proning: bool = false
 var is_scoped: bool = false
+var auto_run: bool = false
+var freelook_active: bool = false
 var camera_default_fov: float = 75.0
 
+# PUBG-style 2 Primary slots (0, 1) + Holster/Fists slot (2)
 var weapon_slots: Array = ["unarmed", "unarmed", "unarmed"]
-var active_slot: int = 0
+var active_slot: int = 2
 var current_weapon: String = "unarmed"
+var fire_mode_auto: Dictionary = {"assault_rifle": true, "sniper": false, "shotgun": false, "unarmed": false}
 var ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0}
+var reserve_ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0}
+
 var _fire_timer: float = 0.0
 var _reload_timer: float = 0.0
+var _equip_timer: float = 0.0
 var _fire_held: bool = false
+var _single_shot_ready: bool = true
+var _recoil_recover_x: float = 0.0
+var _recoil_recover_y: float = 0.0
+var _bloom: float = 0.0
 var _footstep_timer: float = 0.0
 var _anim_phase: float = 0.0
 var rig_parts: Dictionary = {}
@@ -81,8 +113,10 @@ var _parachute_audio: AudioSynth
 @onready var camera: Camera3D = $SpringArm3D/Camera3D
 @onready var model_root: Node3D = $Model
 @onready var hud: CanvasLayer = $HUD
+@onready var collision_shape: CollisionShape3D = $CollisionShape3D
 
 var _hud_root: Control
+var _bottom_center: VBoxContainer
 var _hp_bar: ProgressBar
 var _armor_bar: ProgressBar
 var _stamina_bar: ProgressBar
@@ -98,6 +132,7 @@ var _crosshair: Control
 var _hitmarker: Control
 var _scope_overlay: Control
 var _hitmarker_timer: float = 0.0
+var _hitmarker_headshot: bool = false
 var _vignette: ColorRect
 var _vignette_alpha: float = 0.0
 var _zone_vignette: ColorRect
@@ -137,9 +172,7 @@ func _ready() -> void:
 		var info: Dictionary = game_manager.get_safe_zone_info()
 		safe_zone_center = info["center"]
 		safe_zone_radius = info["radius"]
-		if game_manager.plane:
-			_enter_plane_state()
-		elif not game_manager.match_started:
+		if game_manager.plane or not game_manager.match_started:
 			_enter_plane_state()
 		else:
 			await get_tree().physics_frame
@@ -165,7 +198,8 @@ func set_character(id: String) -> void:
 	_update_weapon_visual()
 
 func refresh_input_mode() -> void:
-	if _is_touch_device():
+	var touch_on := _is_touch_device() or (_touch_hud != null and _touch_hud.visible)
+	if touch_on:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -200,7 +234,8 @@ func _enter_plane_state() -> void:
 	set_collision_layer_value(1, false)
 	set_collision_mask_value(1, false)
 	spring_arm.position = Vector3(0.0, 2.5, 0.0)
-	spring_arm.spring_length = 11.0
+	spring_arm.rotation = Vector3(-0.35, 0.0, 0.0)
+	spring_arm.spring_length = 12.0
 	if game_manager and game_manager.plane:
 		global_position = game_manager.plane.global_position
 		rotation.y = game_manager.plane.rotation.y
@@ -224,7 +259,7 @@ func _muzzle_world_position() -> Vector3:
 		var mp = node.get_node_or_null("MuzzlePoint")
 		if mp:
 			return mp.global_position
-	return global_position + Vector3(0, 1.4, 0) + (-global_transform.basis.z * 0.5)
+	return global_position + Vector3(0, 1.35, 0) + (-global_transform.basis.z * 0.5)
 
 # ---------- hud ----------
 
@@ -307,19 +342,19 @@ func _build_hud() -> void:
 	_hud_root.add_child(_radar)
 
 	# Bottom-Center: Context prompt + HP / Armor / Stamina + Weapon status
-	var bottom_center := VBoxContainer.new()
-	bottom_center.anchor_left = 0.5
-	bottom_center.anchor_top = 1.0
-	bottom_center.anchor_right = 0.5
-	bottom_center.anchor_bottom = 1.0
-	bottom_center.offset_left = -160.0
-	bottom_center.offset_top = -156.0
-	bottom_center.offset_right = 160.0
-	bottom_center.offset_bottom = -20.0
-	bottom_center.alignment = BoxContainer.ALIGNMENT_END
-	bottom_center.add_theme_constant_override("separation", 4)
-	bottom_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud_root.add_child(bottom_center)
+	_bottom_center = VBoxContainer.new()
+	_bottom_center.anchor_left = 0.5
+	_bottom_center.anchor_top = 1.0
+	_bottom_center.anchor_right = 0.5
+	_bottom_center.anchor_bottom = 1.0
+	_bottom_center.offset_left = -180.0
+	_bottom_center.offset_top = -170.0
+	_bottom_center.offset_right = 180.0
+	_bottom_center.offset_bottom = -20.0
+	_bottom_center.alignment = BoxContainer.ALIGNMENT_END
+	_bottom_center.add_theme_constant_override("separation", 4)
+	_bottom_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_bottom_center)
 
 	_prompt_label = Label.new()
 	_prompt_label.text = ""
@@ -328,44 +363,44 @@ func _build_hud() -> void:
 	_prompt_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.35))
 	_prompt_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_prompt_label.add_theme_constant_override("outline_size", 3)
-	bottom_center.add_child(_prompt_label)
+	_bottom_center.add_child(_prompt_label)
 
 	_hp_bar = ProgressBar.new()
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = hp
 	_hp_bar.custom_minimum_size = Vector2(320, 18)
 	_hp_bar.modulate = Color(0.25, 0.95, 0.4)
-	bottom_center.add_child(_hp_bar)
+	_bottom_center.add_child(_hp_bar)
 
 	_armor_bar = ProgressBar.new()
 	_armor_bar.max_value = 100.0
 	_armor_bar.value = armor
 	_armor_bar.custom_minimum_size = Vector2(320, 12)
 	_armor_bar.modulate = Color(0.3, 0.75, 1.0)
-	bottom_center.add_child(_armor_bar)
+	_bottom_center.add_child(_armor_bar)
 
 	_stamina_bar = ProgressBar.new()
 	_stamina_bar.max_value = max_stamina
 	_stamina_bar.value = stamina
 	_stamina_bar.custom_minimum_size = Vector2(320, 8)
 	_stamina_bar.modulate = Color(1.0, 0.85, 0.25)
-	bottom_center.add_child(_stamina_bar)
+	_bottom_center.add_child(_stamina_bar)
 
 	_weapon_label = Label.new()
 	_weapon_label.text = "Fists | Medkits: 1 | Armor: 0"
 	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_weapon_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_weapon_label.add_theme_constant_override("outline_size", 2)
-	bottom_center.add_child(_weapon_label)
+	_bottom_center.add_child(_weapon_label)
 
 	_slots_label = Label.new()
-	_slots_label.text = "[1] Fists   [2] Empty   [3] Empty"
+	_slots_label.text = "[1] Empty   [2] Empty   [X] Fists"
 	_slots_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_slots_label.add_theme_font_size_override("font_size", 13)
 	_slots_label.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
 	_slots_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_slots_label.add_theme_constant_override("outline_size", 2)
-	bottom_center.add_child(_slots_label)
+	_bottom_center.add_child(_slots_label)
 
 	# Center: Scope overlay, Crosshair & Hitmarker
 	_scope_overlay = Control.new()
@@ -380,10 +415,10 @@ func _build_hud() -> void:
 	_crosshair.anchor_top = 0.5
 	_crosshair.anchor_right = 0.5
 	_crosshair.anchor_bottom = 0.5
-	_crosshair.offset_left = -16.0
-	_crosshair.offset_top = -16.0
-	_crosshair.offset_right = 16.0
-	_crosshair.offset_bottom = 16.0
+	_crosshair.offset_left = -24.0
+	_crosshair.offset_top = -24.0
+	_crosshair.offset_right = 24.0
+	_crosshair.offset_bottom = 24.0
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair.draw.connect(_draw_crosshair)
 	_hud_root.add_child(_crosshair)
@@ -449,32 +484,43 @@ func _draw_radar() -> void:
 	_radar.draw_circle(center, 4, Color(1, 1, 1))
 
 func _draw_crosshair() -> void:
-	var c := Vector2(16, 16)
-	var gap := 2.0 if is_scoped else 6.0
-	var col := Color(0.2, 1.0, 0.4, 0.95) if _nearby_interactable else Color(1, 1, 1, 0.88)
+	if is_scoped and current_weapon == "sniper":
+		return
+	var c := Vector2(24, 24)
+	var base_gap := 3.0 if is_scoped else (4.5 if is_proning else (5.5 if is_crouching else 7.5))
+	var gap: float = clamp(base_gap + _bloom * 12.0, 2.0, 18.0)
+	var col := Color(0.2, 1.0, 0.4, 0.95) if _nearby_interactable else Color(1, 1, 1, 0.90)
 	_crosshair.draw_line(c + Vector2(-gap - 6, 0), c + Vector2(-gap, 0), col, 2.0)
 	_crosshair.draw_line(c + Vector2(gap, 0), c + Vector2(gap + 6, 0), col, 2.0)
 	_crosshair.draw_line(c + Vector2(0, -gap - 6), c + Vector2(0, -gap), col, 2.0)
 	_crosshair.draw_line(c + Vector2(0, gap), c + Vector2(0, gap + 6), col, 2.0)
+	_crosshair.draw_circle(c, 1.5, col)
 
 func _draw_scope_overlay() -> void:
 	var sz := _scope_overlay.size
 	var center := sz * 0.5
 	var rad: float = min(sz.x, sz.y) * 0.38
-	_scope_overlay.draw_arc(center, rad, 0, TAU, 64, Color(0, 0, 0, 0.9), 4.0)
-	_scope_overlay.draw_line(Vector2(center.x - rad, center.y), Vector2(center.x + rad, center.y), Color(0, 0, 0, 0.7), 1.5)
-	_scope_overlay.draw_line(Vector2(center.x, center.y - rad), Vector2(center.x, center.y + rad), Color(0, 0, 0, 0.7), 1.5)
+	_scope_overlay.draw_arc(center, rad, 0, TAU, 64, Color(0, 0, 0, 0.92), 6.0)
+	_scope_overlay.draw_line(Vector2(center.x - rad, center.y), Vector2(center.x + rad, center.y), Color(0, 0, 0, 0.8), 1.5)
+	_scope_overlay.draw_line(Vector2(center.x, center.y - rad), Vector2(center.x, center.y + rad), Color(0, 0, 0, 0.8), 1.5)
+	# Mildot range ticks
+	for t in [-3, -2, -1, 1, 2, 3]:
+		var off := float(t) * rad * 0.16
+		_scope_overlay.draw_line(Vector2(center.x + off, center.y - 5), Vector2(center.x + off, center.y + 5), Color(0, 0, 0, 0.8), 1.5)
+		_scope_overlay.draw_line(Vector2(center.x - 5, center.y + off), Vector2(center.x + 5, center.y + off), Color(0, 0, 0, 0.8), 1.5)
+	_scope_overlay.draw_circle(center, 2.5, Color(1.0, 0.15, 0.15, 0.95))
 
 func _draw_hitmarker() -> void:
 	var c := Vector2(16, 16)
-	var col := Color(1, 0.15, 0.15, 0.95)
+	var col := Color(1.0, 0.85, 0.15, 0.98) if _hitmarker_headshot else Color(1, 0.15, 0.15, 0.95)
 	_hitmarker.draw_line(c + Vector2(-9, -9), c + Vector2(9, 9), col, 3.0)
 	_hitmarker.draw_line(c + Vector2(9, -9), c + Vector2(-9, 9), col, 3.0)
 
-func _show_hitmarker() -> void:
+func _show_hitmarker(headshot: bool = false) -> void:
+	_hitmarker_headshot = headshot
 	if _hitmarker:
 		_hitmarker.visible = true
-		_hitmarker_timer = 0.16
+		_hitmarker_timer = 0.18
 		_hitmarker.queue_redraw()
 
 func _on_kill_feed(text: String) -> void:
@@ -498,24 +544,38 @@ func _on_kill_feed(text: String) -> void:
 func _refresh_hud(delta: float = 0.0) -> void:
 	if not _hp_bar:
 		return
+	var touch_on := _touch_hud != null and _touch_hud.visible
+	_bottom_center.offset_bottom = -78.0 if touch_on else -18.0
+	_bottom_center.offset_top = -230.0 if touch_on else -170.0
+	_slots_label.visible = not touch_on
+
 	_hp_bar.value = hp
 	_armor_bar.max_value = max(armor_capacity, 1.0)
 	_armor_bar.value = armor
 	_stamina_bar.value = stamina
 
 	var w_info: Dictionary = WEAPON_TABLE[current_weapon]
-	var reload_str := " [RELOADING %.1fs]" % _reload_timer if _reload_timer > 0.0 else ""
-	var ammo_str := "%d/%d" % [ammo.get(current_weapon, 0), int(w_info["ammo_max"])] if current_weapon != "unarmed" else "--"
-	_weapon_label.text = "%s (%s)%s | Medkits: %d | Armor: %d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, reload_str, medkits, int(armor)]
+	var status_str := ""
+	if _reload_timer > 0.0:
+		status_str = " [RELOADING %.1fs]" % _reload_timer
+	elif _equip_timer > 0.0:
+		status_str = " [DRAWING...]"
+	var mode_str := ""
+	if current_weapon == "assault_rifle":
+		mode_str = " [AUTO]" if fire_mode_auto.get("assault_rifle", true) else " [SINGLE]"
+	var ammo_str := "%d/%d" % [ammo.get(current_weapon, 0), reserve_ammo.get(current_weapon, 0)] if current_weapon != "unarmed" else "--"
+	var stance_str := "PRONE" if is_proning else ("CROUCH" if is_crouching else "STAND")
+	_weapon_label.text = "%s (%s)%s%s | %s | Med: %d | Arm: %d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, status_str, stance_str, medkits, int(armor)]
 
 	var s_parts: Array = []
 	for i in range(weapon_slots.size()):
 		var wname: String = weapon_slots[i]
-		var lbl: String = WEAPON_TABLE[wname]["label"] if wname != "unarmed" else ("Fists" if i == 0 else "Empty")
+		var lbl: String = WEAPON_TABLE[wname]["label"] if wname != "unarmed" else ("Fists" if i == 2 else "Empty")
+		var key_tag := "X" if i == 2 else str(i + 1)
 		if i == active_slot:
-			s_parts.append(">%d:%s<" % [i + 1, lbl])
+			s_parts.append(">%s:%s<" % [key_tag, lbl])
 		else:
-			s_parts.append("[%d:%s]" % [i + 1, lbl])
+			s_parts.append("[%s:%s]" % [key_tag, lbl])
 	_slots_label.text = "  ".join(s_parts)
 
 	if game_manager:
@@ -536,32 +596,37 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	# Prompt text
 	match move_state:
 		MoveState.PLANE:
-			_prompt_label.text = "DROP PLANE — Press SPACE / F / JUMP to Skydive!"
+			_prompt_label.text = "DROP PLANE — [F / SPACE] JUMP"
 		MoveState.FREEFALL:
 			var alt := _height_above_ground()
-			if _freefall_time >= 0.5:
-				_prompt_label.text = "ALT: %.0fm — Press SPACE / F to Open Parachute" % alt
+			if alt <= PARACHUTE_MAX_MANUAL_ALT and _freefall_time >= 0.45:
+				_prompt_label.text = "ALT: %.0fm — [F / SPACE] PULL CHUTE (Auto at %dm)" % [alt, int(PARACHUTE_DEPLOY_ALTITUDE)]
 			else:
-				_prompt_label.text = "FREEFALL — ALT: %.0fm" % alt
+				_prompt_label.text = "FREEFALL — ALT: %.0fm (Look down + W to Dive)" % alt
 		MoveState.PARACHUTE:
-			_prompt_label.text = "PARACHUTE — ALT: %.0fm (Steer with WASD / Stick)" % _height_above_ground()
+			_prompt_label.text = "PARACHUTE — ALT: %.0fm (WASD Steer | Alt Free-Look)" % _height_above_ground()
 		MoveState.DRIVING:
 			var vname: String = current_vehicle.get_display_name() if current_vehicle and is_instance_valid(current_vehicle) and current_vehicle.has_method("get_display_name") else "Vehicle"
-			_prompt_label.text = "DRIVING %s — [E] Exit | [SPACE] Brake | [H] Horn" % vname.to_upper()
+			_prompt_label.text = "DRIVING %s — [F / E] Exit | [SPACE] Brake | [H] Horn" % vname.to_upper()
 		MoveState.GROUND:
 			_update_nearby_interactable()
 			if _nearby_interactable:
 				if _nearby_interactable.is_in_group("loot_crate"):
 					var lt: String = _nearby_interactable.get("loot_type")
-					_prompt_label.text = "[E] Pick up %s" % lt.replace("_", " ").capitalize()
+					_prompt_label.text = "[F / E] Pick up %s" % lt.replace("_", " ").capitalize()
 				elif _nearby_interactable.is_in_group("vehicle"):
 					var vname: String = _nearby_interactable.get_display_name() if _nearby_interactable.has_method("get_display_name") else "Auto-Rickshaw"
-					_prompt_label.text = "[E] Drive %s" % vname
+					_prompt_label.text = "[F / E] Drive %s" % vname
+			elif auto_run:
+				_prompt_label.text = "AUTO-RUN ON ([=] or S to Cancel)"
 			else:
 				_prompt_label.text = ""
 
-	var fwd := -global_transform.basis.z
-	_heading_deg = wrapf(rad_to_deg(atan2(fwd.x, -fwd.z)), 0.0, 360.0)
+	if _touch_hud:
+		_touch_hud.sync_hud(self)
+
+	var look_fwd := -camera.global_transform.basis.z
+	_heading_deg = wrapf(rad_to_deg(atan2(look_fwd.x, -look_fwd.z)), 0.0, 360.0)
 	_compass.queue_redraw()
 	_radar.queue_redraw()
 	_crosshair.queue_redraw()
@@ -588,14 +653,20 @@ func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
 func apply_look_delta(delta: Vector2) -> void:
 	var zoom_scale: float = camera.fov / max(camera_default_fov, 1.0)
 	var sens := mouse_sensitivity * zoom_scale
-	rotate_y(-delta.x * sens)
-	spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
+	if move_state == MoveState.PLANE or freelook_active:
+		spring_arm.rotation.y = wrapf(spring_arm.rotation.y - delta.x * sens, -PI, PI)
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
+	else:
+		rotate_y(-delta.x * sens)
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
 
 func set_touch_move(v: Vector2) -> void:
 	_touch_move = v
 	_auto_sprint_touch = v.y < -0.9
 
 func set_fire_held(held: bool) -> void:
+	if not held:
+		_single_shot_ready = true
 	_fire_held = held
 
 func request_jump() -> void:
@@ -603,22 +674,77 @@ func request_jump() -> void:
 		MoveState.PLANE:
 			_try_skydive()
 		MoveState.FREEFALL:
-			if _freefall_time >= 0.45:
+			if _freefall_time >= 0.45 and _height_above_ground() <= PARACHUTE_MAX_MANUAL_ALT:
 				_deploy_parachute()
 		MoveState.GROUND:
-			if is_on_floor() and not is_crouching:
+			if is_proning:
+				_set_stance(Stance.CROUCH)
+				return
+			if is_crouching:
+				_set_stance(Stance.STAND)
+				return
+			if is_on_floor():
 				velocity.y = jump_velocity
+				_try_vault_ledge()
+
+func _try_vault_ledge() -> void:
+	var space := get_world_3d().direct_space_state
+	var fwd := -global_transform.basis.z
+	var low_q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.55, 0), global_position + Vector3(0, 0.55, 0) + fwd * 1.1)
+	low_q.exclude = [self]
+	var high_q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 1.45, 0), global_position + Vector3(0, 1.45, 0) + fwd * 1.1)
+	high_q.exclude = [self]
+	if not space.intersect_ray(low_q).is_empty() and space.intersect_ray(high_q).is_empty():
+		velocity.y = max(velocity.y, jump_velocity * 1.32)
+
+func _set_stance(new_stance: int) -> void:
+	stance = new_stance
+	is_crouching = (stance == Stance.CROUCH)
+	is_proning = (stance == Stance.PRONE)
+	if is_proning:
+		auto_run = false
+	if collision_shape and collision_shape.shape is CapsuleShape3D:
+		var cap := collision_shape.shape as CapsuleShape3D
+		if is_proning:
+			cap.height = 0.75
+			collision_shape.position.y = 0.38
+		elif is_crouching:
+			cap.height = 1.25
+			collision_shape.position.y = 0.63
+		else:
+			cap.height = 1.80
+			collision_shape.position.y = 0.90
 
 func request_crouch_toggle() -> void:
 	if move_state == MoveState.GROUND:
-		is_crouching = not is_crouching
+		_set_stance(Stance.STAND if is_crouching else Stance.CROUCH)
+
+func request_prone_toggle() -> void:
+	if move_state == MoveState.GROUND:
+		_set_stance(Stance.STAND if is_proning else Stance.PRONE)
+
+func request_fire_mode_toggle() -> void:
+	if current_weapon == "assault_rifle":
+		fire_mode_auto["assault_rifle"] = not fire_mode_auto.get("assault_rifle", true)
+		_footstep_audio.burst(420.0, 0.05, 0.2, false)
+
+func request_holster_toggle() -> void:
+	if active_slot == 2:
+		if weapon_slots[0] != "unarmed":
+			select_slot(0)
+		elif weapon_slots[1] != "unarmed":
+			select_slot(1)
+	else:
+		select_slot(2)
 
 func request_reload() -> void:
 	if current_weapon == "unarmed" or _reload_timer > 0.0:
 		return
 	var max_a: int = int(WEAPON_TABLE[current_weapon]["ammo_max"])
-	if ammo.get(current_weapon, 0) >= max_a:
+	if ammo.get(current_weapon, 0) >= max_a or reserve_ammo.get(current_weapon, 0) <= 0:
 		return
+	if is_scoped:
+		_set_scoped(false)
 	_reload_timer = float(WEAPON_TABLE[current_weapon]["reload_time"])
 	_footstep_audio.burst(240.0, 0.08, 0.25, false)
 
@@ -628,10 +754,10 @@ func request_interact() -> void:
 func request_medkit() -> void:
 	_use_medkit()
 
-func request_scope_toggle() -> void:
-	if move_state != MoveState.GROUND:
-		return
-	is_scoped = not is_scoped
+func _set_scoped(scoped: bool) -> void:
+	if scoped and (move_state != MoveState.GROUND or current_weapon == "unarmed"):
+		scoped = false
+	is_scoped = scoped
 	if is_scoped:
 		camera.fov = 20.0 if current_weapon == "sniper" else 50.0
 	else:
@@ -639,15 +765,27 @@ func request_scope_toggle() -> void:
 	if _scope_overlay:
 		_scope_overlay.visible = is_scoped and current_weapon == "sniper"
 
+func request_scope_toggle() -> void:
+	if move_state != MoveState.GROUND or current_weapon == "unarmed":
+		return
+	_set_scoped(not is_scoped)
+
 func select_slot(n: int) -> void:
 	if n < 0 or n >= weapon_slots.size():
+		return
+	if n == active_slot and n < 2:
+		# Tapping active gun slot holsters to Fists like PUBG Mobile
+		select_slot(2)
+		return
+	if n < 2 and weapon_slots[n] == "unarmed":
 		return
 	_reload_timer = 0.0
 	active_slot = n
 	current_weapon = weapon_slots[n]
-	if is_scoped:
-		request_scope_toggle()
+	_equip_timer = EQUIP_DURATION if current_weapon != "unarmed" else 0.15
+	_set_scoped(false)
 	_update_weapon_visual()
+	_footstep_audio.burst(340.0, 0.05, 0.18, false)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -659,8 +797,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			refresh_input_mode()
 			return
 
+	if event.is_action_pressed("freelook"):
+		freelook_active = true
+	elif event.is_action_released("freelook"):
+		freelook_active = false
+		if move_state != MoveState.PLANE:
+			spring_arm.rotation.y = 0.0
+
 	if move_state == MoveState.DRIVING:
-		if event.is_action_pressed("interact"):
+		if event.is_action_pressed("interact") or event.is_action_pressed("skydive"):
 			request_interact()
 		return
 
@@ -668,22 +813,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_look_delta(event.relative)
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and event.pressed and not get_tree().paused:
+			var touch_ui_on := _touch_hud != null and _touch_hud.visible
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and not touch_ui_on and event.pressed and not get_tree().paused:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			else:
-				_fire_held = event.pressed
+				set_fire_held(event.pressed)
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			request_scope_toggle()
-	if event.is_action_pressed("interact"):
+
+	if event.is_action_pressed("skydive"):
+		if move_state == MoveState.PLANE or move_state == MoveState.FREEFALL:
+			request_jump()
+		else:
+			request_interact()
+	elif event.is_action_pressed("interact"):
 		request_interact()
 	elif event.is_action_pressed("use_medkit"):
 		request_medkit()
-	elif event.is_action_pressed("skydive"):
-		request_jump()
 	elif event.is_action_pressed("jump"):
 		request_jump()
 	elif event.is_action_pressed("crouch"):
 		request_crouch_toggle()
+	elif event.is_action_pressed("prone"):
+		request_prone_toggle()
+	elif event.is_action_pressed("holster"):
+		request_holster_toggle()
+	elif event.is_action_pressed("fire_mode"):
+		request_fire_mode_toggle()
+	elif event.is_action_pressed("auto_run"):
+		auto_run = not auto_run
 	elif event.is_action_pressed("reload"):
 		request_reload()
 	elif event.is_action_pressed("weapon_slot_1"):
@@ -719,7 +877,7 @@ func _toggle_pause_menu() -> void:
 	_pause_layer.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(300, 220)
+	panel.custom_minimum_size = Vector2(320, 240)
 	center.add_child(panel)
 
 	var vbox := VBoxContainer.new()
@@ -735,13 +893,13 @@ func _toggle_pause_menu() -> void:
 
 	var resume_btn := Button.new()
 	resume_btn.text = "Resume Match"
-	resume_btn.custom_minimum_size = Vector2(220, 40)
+	resume_btn.custom_minimum_size = Vector2(230, 40)
 	resume_btn.pressed.connect(_toggle_pause_menu)
 	vbox.add_child(resume_btn)
 
 	var touch_btn := Button.new()
 	touch_btn.text = "Toggle Touch Controls (F2)"
-	touch_btn.custom_minimum_size = Vector2(220, 40)
+	touch_btn.custom_minimum_size = Vector2(230, 40)
 	touch_btn.pressed.connect(func():
 		if _touch_hud:
 			_touch_hud.visible = not _touch_hud.visible
@@ -750,22 +908,48 @@ func _toggle_pause_menu() -> void:
 
 	var restart_btn := Button.new()
 	restart_btn.text = "Restart Match"
-	restart_btn.custom_minimum_size = Vector2(220, 40)
+	restart_btn.custom_minimum_size = Vector2(230, 40)
 	restart_btn.pressed.connect(func():
 		get_tree().paused = false
 		get_tree().reload_current_scene()
 	)
 	vbox.add_child(restart_btn)
 
+	var quit_btn := Button.new()
+	quit_btn.text = "Quit Game"
+	quit_btn.custom_minimum_size = Vector2(230, 40)
+	quit_btn.pressed.connect(func(): get_tree().quit())
+	vbox.add_child(quit_btn)
+
 # ---------- movement states ----------
 
 func _physics_process(delta: float) -> void:
 	_fire_timer = max(0.0, _fire_timer - delta)
+	_equip_timer = max(0.0, _equip_timer - delta)
+	_bloom = max(0.0, _bloom - delta * 2.2)
+
+	# Smooth PUBG recoil recovery
+	if abs(_recoil_recover_x) > 0.0005 or abs(_recoil_recover_y) > 0.0005:
+		var rx: float = _recoil_recover_x * min(1.0, delta * 9.0)
+		var ry: float = _recoil_recover_y * min(1.0, delta * 9.0)
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x - rx, -1.2, 1.2)
+		rotate_y(-ry)
+		_recoil_recover_x -= rx
+		_recoil_recover_y -= ry
+
+	if not freelook_active and move_state != MoveState.PLANE and abs(spring_arm.rotation.y) > 0.001:
+		spring_arm.rotation.y = lerp_angle(spring_arm.rotation.y, 0.0, min(1.0, delta * 12.0))
+
 	if _reload_timer > 0.0:
 		_reload_timer -= delta
 		if _reload_timer <= 0.0 and current_weapon != "unarmed":
 			_reload_timer = 0.0
-			ammo[current_weapon] = int(WEAPON_TABLE[current_weapon]["ammo_max"])
+			var max_a: int = int(WEAPON_TABLE[current_weapon]["ammo_max"])
+			var cur_a: int = ammo.get(current_weapon, 0)
+			var res_a: int = reserve_ammo.get(current_weapon, 0)
+			var take: int = min(max_a - cur_a, res_a)
+			ammo[current_weapon] = cur_a + take
+			reserve_ammo[current_weapon] = res_a - take
 
 	match move_state:
 		MoveState.DRIVING:
@@ -800,6 +984,7 @@ func _try_skydive_force() -> void:
 	global_position += Vector3(0, -3.0, 0)
 	velocity = Vector3(0, -4.0, 0)
 	spring_arm.position = Vector3(0.45, 1.65, 0.0)
+	spring_arm.rotation.y = 0.0
 	spring_arm.spring_length = 5.5
 	_wind_audio.start_continuous(80.0, 0.12, true)
 
@@ -810,6 +995,8 @@ func _try_skydive() -> void:
 		model_root.visible = true
 		set_collision_layer_value(1, true)
 		set_collision_mask_value(1, true)
+		rotation.y = wrapf(rotation.y + spring_arm.rotation.y, -PI, PI)
+		spring_arm.rotation.y = 0.0
 		global_position += Vector3(0, -3.0, 0)
 		velocity = game_manager.plane_velocity * 0.45 if game_manager else Vector3.ZERO
 		velocity.y = -4.0
@@ -828,13 +1015,20 @@ func _height_above_ground() -> float:
 
 func _process_freefall(delta: float) -> void:
 	_freefall_time += delta
-	velocity.y = max(velocity.y - gravity * 1.4 * delta, -45.0)
 	var steer := Vector2(Input.get_action_strength("move_right") - Input.get_action_strength("move_left"), Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")) + _touch_move
 	steer = steer.limit_length(1.0)
+	var look_down_factor: float = clamp(-spring_arm.rotation.x / 1.1, 0.0, 1.0)
+	var diving_steep := steer.y < -0.35 and look_down_factor > 0.45
+
+	var target_vy := -56.0 if diving_steep else (-28.0 if steer.y < -0.2 else -42.0)
+	velocity.y = move_toward(velocity.y, target_vy, 28.0 * delta)
+	var horiz_speed := 18.0 if diving_steep else 28.0
 	var dir := (transform.basis * Vector3(steer.x, 0, steer.y))
-	velocity.x = move_toward(velocity.x, dir.x * 22.0, 28.0 * delta)
-	velocity.z = move_toward(velocity.z, dir.z * 22.0, 28.0 * delta)
+	velocity.x = move_toward(velocity.x, dir.x * horiz_speed, 32.0 * delta)
+	velocity.z = move_toward(velocity.z, dir.z * horiz_speed, 32.0 * delta)
 	move_and_slide()
+	model_root.rotation.x = lerp(model_root.rotation.x, deg_to_rad(-28.0 if diving_steep else -12.0), 8.0 * delta)
+	model_root.rotation.z = lerp(model_root.rotation.z, deg_to_rad(-steer.x * 18.0), 8.0 * delta)
 	Characters.animate(rig_parts, 0.0, 0.0, false, true)
 	if is_on_floor():
 		_land()
@@ -849,7 +1043,9 @@ func _deploy_parachute() -> void:
 	_parachute_time = 0.0
 	_parachute_stalled_time = 0.0
 	velocity.y = -8.5
-	spring_arm.spring_length = 5.5
+	model_root.rotation.x = 0.0
+	model_root.rotation.z = 0.0
+	spring_arm.spring_length = 5.8
 	_wind_audio.stop_continuous()
 	_parachute_audio.burst(300.0, 0.2, 0.35, true)
 	_build_parachute_mesh()
@@ -866,11 +1062,10 @@ func _process_parachute(delta: float) -> void:
 	var steer := Vector2(Input.get_action_strength("move_right") - Input.get_action_strength("move_left"), Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")) + _touch_move
 	steer = steer.limit_length(1.0)
 	var dir := (transform.basis * Vector3(steer.x, 0, steer.y))
-	var horiz_speed := 13.0 if steer.y < -0.2 else 9.0
+	var horiz_speed := 14.0 if steer.y < -0.2 else 9.5
 	velocity.x = move_toward(velocity.x, dir.x * horiz_speed, 22.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * horiz_speed, 22.0 * delta)
 
-	# Dive faster when holding forward, float slower when pulling back
 	var target_vy := -8.5
 	if steer.y < -0.3:
 		target_vy = -11.5
@@ -879,9 +1074,11 @@ func _process_parachute(delta: float) -> void:
 	velocity.y = move_toward(velocity.y, target_vy, 18.0 * delta)
 
 	move_and_slide()
+	if _parachute_mesh and is_instance_valid(_parachute_mesh):
+		_parachute_mesh.rotation.z = lerp(_parachute_mesh.rotation.z, deg_to_rad(-steer.x * 12.0), 6.0 * delta)
+		_parachute_mesh.rotation.x = lerp(_parachute_mesh.rotation.x, deg_to_rad(steer.y * 10.0), 6.0 * delta)
 	Characters.animate(rig_parts, 0.0, 0.0, false, true)
 
-	# Check multiple landing guarantees so player never gets stuck parachuting
 	var landed := is_on_floor() or _has_ground_under_feet(0.35)
 	if not landed and get_slide_collision_count() > 0 and abs(global_position.y - prev_y) < 0.03:
 		_parachute_stalled_time += delta
@@ -913,6 +1110,8 @@ func _land() -> void:
 	move_state = MoveState.GROUND
 	velocity = Vector3.ZERO
 	_max_fall_speed_seen = 0.0
+	model_root.rotation.x = 0.0
+	model_root.rotation.z = 0.0
 	spring_arm.position = Vector3(0.55, 1.65, 0.0)
 	spring_arm.spring_length = 4.0
 	if _parachute_mesh and is_instance_valid(_parachute_mesh):
@@ -932,47 +1131,66 @@ func _process_ground(delta: float) -> void:
 		_max_fall_speed_seen = 0.0
 		velocity.y = min(velocity.y, 0.0)
 
-	# Safety floor rescue in case of edge clipping
 	if global_position.y < -2.0:
 		global_position = game_manager.get_safe_spawn_position(global_position.x, global_position.z, false) if game_manager else Vector3(global_position.x, 0.25, global_position.z)
 		velocity.y = 0.0
 
 	var kb := Vector2(Input.get_action_strength("move_right") - Input.get_action_strength("move_left"), Input.get_action_strength("move_back") - Input.get_action_strength("move_forward"))
+	if kb.y > 0.2 or _touch_move.length() > 0.1:
+		auto_run = false
+	if auto_run and kb.length() < 0.1:
+		kb.y = -1.0
 	var input_dir := (kb + _touch_move).limit_length(1.0)
 	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 
-	var sprinting := (Input.is_action_pressed("sprint") or _auto_sprint_touch) and stamina > 0.0 and not is_crouching and input_dir.length() > 0.1
+	var sprinting := (Input.is_action_pressed("sprint") or _auto_sprint_touch or auto_run) and stamina > 0.0 and not is_crouching and not is_proning and not is_scoped and input_dir.y < -0.2
 	var current_speed := walk_speed * speed_mult
-	if is_crouching:
-		current_speed *= 0.55
+	if current_weapon == "unarmed":
+		current_speed *= 1.10 # PUBG unarmed sprint boost
+	if is_proning:
+		current_speed *= 0.38
+	elif is_crouching:
+		current_speed *= 0.60
+	elif is_scoped:
+		current_speed *= 0.65
+
 	if sprinting:
 		current_speed *= sprint_multiplier
 		stamina = max(0.0, stamina - 20.0 * delta)
 	else:
 		stamina = min(max_stamina, stamina + 12.0 * delta)
 
+	var accel_rate := 12.0 if is_on_floor() else 3.5
 	if direction != Vector3.ZERO:
-		velocity.x = direction.x * current_speed
-		velocity.z = direction.z * current_speed
+		velocity.x = move_toward(velocity.x, direction.x * current_speed, current_speed * accel_rate * delta)
+		velocity.z = move_toward(velocity.z, direction.z * current_speed, current_speed * accel_rate * delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, current_speed * 10.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, current_speed * 10.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, current_speed * accel_rate * delta)
+		velocity.z = move_toward(velocity.z, 0.0, current_speed * accel_rate * delta)
 
 	move_and_slide()
 
 	if hp_regen > 0.0 and hp < max_hp:
 		hp = min(max_hp, hp + hp_regen * delta)
 
-	var moving := Vector2(velocity.x, velocity.z).length() > 0.3
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	var moving := flat_speed > 0.3
 	if moving and is_on_floor():
-		_anim_phase += delta * (10.0 if sprinting else 6.5)
+		_anim_phase += delta * (10.5 if sprinting else 6.5)
 		_footstep_timer -= delta
 		if _footstep_timer <= 0.0:
-			_footstep_audio.burst(90.0, 0.06, 0.2, true)
+			_footstep_audio.burst(90.0, 0.06, 0.14 if is_crouching or is_proning else 0.22, true)
 			_footstep_timer = 0.25 if sprinting else 0.42
-	Characters.animate(rig_parts, _anim_phase, current_speed / max(walk_speed, 0.1), moving, false, current_weapon != "unarmed")
 
-	var target_cam_y := 1.15 if is_crouching else 1.65
+	var equip_frac: float = clamp(_equip_timer / EQUIP_DURATION, 0.0, 1.0)
+	Characters.animate(rig_parts, _anim_phase, current_speed / max(walk_speed, 0.1), moving, false, current_weapon != "unarmed", is_crouching, is_proning, is_scoped, equip_frac)
+
+	if not is_on_floor():
+		_bloom = max(_bloom, 0.8)
+	elif moving:
+		_bloom = max(_bloom, 0.55 if sprinting else 0.28)
+
+	var target_cam_y := 0.50 if is_proning else (1.12 if is_crouching else 1.65)
 	spring_arm.position.y = lerp(spring_arm.position.y, target_cam_y, 10.0 * delta)
 
 	if _fire_held:
@@ -981,25 +1199,35 @@ func _process_ground(delta: float) -> void:
 # ---------- combat ----------
 
 func _fire() -> void:
-	if _fire_timer > 0.0 or _reload_timer > 0.0:
+	if _fire_timer > 0.0 or _reload_timer > 0.0 or _equip_timer > 0.0:
+		return
+
+	var is_auto: bool = fire_mode_auto.get(current_weapon, false)
+	if not is_auto and not _single_shot_ready:
 		return
 
 	if current_weapon != "unarmed" and ammo.get(current_weapon, 0) <= 0:
 		request_reload()
+		_single_shot_ready = false
 		return
 
 	var w: Dictionary = WEAPON_TABLE[current_weapon]
 	_fire_timer = float(w["fire_cooldown"])
+	if not is_auto:
+		_single_shot_ready = false
 	if current_weapon != "unarmed":
 		ammo[current_weapon] -= 1
 
 	var space_state := get_world_3d().direct_space_state
-	var scope_mult := 0.25 if is_scoped else 1.0
-	var spread: float = (float(w["spread"]) / accuracy_mult) * scope_mult
+	var stance_mult := 0.50 if is_proning else (0.72 if is_crouching else 1.0)
+	var move_mult := 1.0 if Vector2(velocity.x, velocity.z).length() < 0.3 else 1.5
+	var air_mult := 1.0 if is_on_floor() else 2.2
+	var scope_mult := 0.18 if is_scoped else 1.0
+	var spread: float = (float(w["spread"]) / accuracy_mult) * stance_mult * move_mult * air_mult * scope_mult
 	var pellets := int(w["pellets"])
 	var weapon_range := float(w["range"])
 
-	# Determine aim point from camera crosshair first, then validate from muzzle/chest
+	# Determine aim point from camera crosshair first, then validate from chest/muzzle
 	var cam_from := camera.global_position
 	var cam_dir := -camera.global_transform.basis.z
 	var aim_q := PhysicsRayQueryParameters3D.create(cam_from, cam_from + cam_dir * weapon_range)
@@ -1007,7 +1235,7 @@ func _fire() -> void:
 	var aim_res := space_state.intersect_ray(aim_q)
 	var base_target: Vector3 = aim_res.position if aim_res else (cam_from + cam_dir * weapon_range)
 
-	var chest_origin := global_position + Vector3(0, 1.4, 0)
+	var chest_origin := global_position + Vector3(0, 0.45 if is_proning else (1.0 if is_crouching else 1.4), 0)
 	var base_dir := (base_target - chest_origin).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = cam_dir
@@ -1019,6 +1247,7 @@ func _fire() -> void:
 		_gun_audio.burst(220.0 if current_weapon == "sniper" else 160.0, 0.07, 0.4, true)
 
 	var hit_any := false
+	var headshot_any := false
 	for _p in range(pellets):
 		var dir := base_dir + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))
 		dir = dir.normalized()
@@ -1031,13 +1260,30 @@ func _fire() -> void:
 		if result:
 			hit_point = result.position
 			if result.collider and result.collider.has_method("take_damage"):
-				result.collider.take_damage(float(w["damage"]), self)
+				var dmg := float(w["damage"])
+				var is_hs: bool = result.position.y >= (result.collider.global_position.y + 1.50)
+				if is_hs and current_weapon != "unarmed":
+					dmg *= 1.8
+					headshot_any = true
+				result.collider.take_damage(dmg, self)
 				hit_any = true
 		if current_weapon != "unarmed":
 			_spawn_tracer(_muzzle_world_position(), hit_point)
 
+	if current_weapon != "unarmed":
+		var rec_mult: float = stance_mult * (0.75 if is_scoped else 1.0)
+		var kick_v: float = float(w["recoil_v"]) * rec_mult
+		var kick_h: float = randf_range(-1.0, 1.0) * float(w["recoil_h"]) * rec_mult
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x + kick_v, -1.2, 1.2)
+		rotate_y(kick_h)
+		_recoil_recover_x += kick_v * 0.65
+		_recoil_recover_y += kick_h * 0.65
+		_bloom = min(1.2, _bloom + 0.35)
+
 	if hit_any:
-		_show_hitmarker()
+		_show_hitmarker(headshot_any)
+		if headshot_any:
+			_footstep_audio.burst(880.0, 0.05, 0.25, false)
 
 func _get_scene_root() -> Node:
 	if get_tree().current_scene:
@@ -1148,6 +1394,10 @@ func _interact() -> void:
 	elif target.is_in_group("vehicle"):
 		target.enter(self)
 
+func set_starting_loadout(weapon_id: String) -> void:
+	if weapon_id in WEAPON_TABLE and weapon_id != "unarmed":
+		_apply_loot(weapon_id)
+
 func _apply_loot(loot_type: String) -> void:
 	match loot_type:
 		"medkit":
@@ -1164,25 +1414,25 @@ func _apply_loot(loot_type: String) -> void:
 			armor_capacity = 100.0
 			armor = 100.0
 		"assault_rifle", "sniper", "shotgun":
-			ammo[loot_type] = int(WEAPON_TABLE[loot_type]["ammo_max"])
+			var w: Dictionary = WEAPON_TABLE[loot_type]
 			var existing := weapon_slots.find(loot_type)
 			if existing != -1:
-				active_slot = existing
-				current_weapon = loot_type
-				_update_weapon_visual()
+				reserve_ammo[loot_type] = reserve_ammo.get(loot_type, 0) + int(w["reserve_pack"])
+				select_slot(existing)
 				return
-			# Keep slot 0 usable, prefer filling empty slots 1 or 2 first
+			ammo[loot_type] = int(w["ammo_max"])
+			reserve_ammo[loot_type] = reserve_ammo.get(loot_type, 0) + int(w["reserve_init"])
+			# Fill Primary 1 (0) or Primary 2 (1) first, else replace active primary slot
 			var slot := -1
-			for idx in [1, 2, 0]:
+			for idx in [0, 1]:
 				if weapon_slots[idx] == "unarmed":
 					slot = idx
 					break
 			if slot == -1:
-				slot = active_slot
+				slot = active_slot if active_slot < 2 else 0
 			weapon_slots[slot] = loot_type
-			active_slot = slot
-			current_weapon = loot_type
-			_update_weapon_visual()
+			active_slot = -1 # force select_slot to draw the newly looted weapon
+			select_slot(slot)
 
 func _use_medkit() -> void:
 	if medkits > 0 and hp < max_hp:
@@ -1193,8 +1443,9 @@ func _use_medkit() -> void:
 func enter_vehicle(vehicle: Node3D, _seat: Node3D) -> void:
 	move_state = MoveState.DRIVING
 	current_vehicle = vehicle
-	if is_scoped:
-		request_scope_toggle()
+	auto_run = false
+	_set_scoped(false)
+	_set_stance(Stance.STAND)
 	visible = false
 	set_collision_layer_value(1, false)
 	set_collision_mask_value(1, false)
@@ -1242,7 +1493,6 @@ func _die() -> void:
 	set_physics_process(false)
 	_wind_audio.stop_continuous()
 
-	# Preserve an active camera in the scene before freeing Player
 	var scene_root := _get_scene_root()
 	if scene_root and is_instance_valid(camera):
 		var cam_tf := camera.global_transform
