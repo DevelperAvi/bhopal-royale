@@ -477,15 +477,20 @@ func _physics_process(delta: float) -> void:
 	var throttle := (Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")) - touch.y
 	var steer_input := (Input.get_action_strength("move_left") - Input.get_action_strength("move_right")) - touch.x
 
+	var touch_brake: bool = driver.get("brake_held") == true
+
 	engine_force = clamp(throttle, -1.0, 1.0) * engine_power
 	steering = clamp(steer_input * max_steer, -max_steer, max_steer)
-	brake = brake_power if Input.is_action_pressed("jump") else 0.0
+	brake = brake_power if (Input.is_action_pressed("jump") or touch_brake) else 0.0
 
 	var speed := linear_velocity.length()
 	_engine_audio.start_continuous(60.0 + speed * 4.0, 0.1 + min(speed * 0.008, 0.12), true)
 
 	if Input.is_action_just_pressed("use_medkit"):
-		_horn_audio.burst(500.0, 0.25, 0.4, false)
+		honk()
+
+func honk() -> void:
+	_horn_audio.burst(500.0, 0.25, 0.4, false)
 
 func _physics_process_boat(delta: float) -> void:
 	global_position.y = move_toward(global_position.y, WATER_LEVEL, 2.0 * delta)

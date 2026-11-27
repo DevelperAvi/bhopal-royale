@@ -89,10 +89,39 @@ func _build() -> void:
 	buttons.add_child(_right_fire_btn)
 
 	_scope_btn = _add_tap_button(buttons, "ADS", Vector2(215, 32), Vector2(76, 56), func(): player.request_scope_toggle())
-	_jump_btn = _add_tap_button(buttons, "JUMP", Vector2(115, 102), Vector2(74, 54), func(): player.request_jump())
+
+	_jump_btn = Button.new()
+	_jump_btn.text = "JUMP"
+	_jump_btn.position = Vector2(115, 102)
+	_jump_btn.size = Vector2(74, 54)
+	_jump_btn.button_down.connect(func():
+		if player.move_state == 4: # DRIVING
+			player.set_brake_held(true)
+		else:
+			player.request_jump()
+	)
+	_jump_btn.button_up.connect(func():
+		if player.move_state == 4:
+			player.set_brake_held(false)
+	)
+	buttons.add_child(_jump_btn)
+
 	_add_tap_button(buttons, "CROUCH", Vector2(115, 166), Vector2(74, 46), func(): player.request_crouch_toggle())
 	_add_tap_button(buttons, "PRONE", Vector2(30, 166), Vector2(74, 46), func(): player.request_prone_toggle())
-	_reload_btn = _add_tap_button(buttons, "RLD", Vector2(125, 32), Vector2(74, 54), func(): player.request_reload())
+
+	_reload_btn = Button.new()
+	_reload_btn.text = "RLD"
+	_reload_btn.position = Vector2(125, 32)
+	_reload_btn.size = Vector2(74, 54)
+	_reload_btn.button_down.connect(func():
+		if player.move_state == 4: # DRIVING
+			if player.current_vehicle and is_instance_valid(player.current_vehicle) and player.current_vehicle.has_method("honk"):
+				player.current_vehicle.honk()
+		else:
+			player.request_reload()
+	)
+	buttons.add_child(_reload_btn)
+
 	_use_btn = _add_tap_button(buttons, "LOOT", Vector2(30, 32), Vector2(82, 54), func(): player.request_interact())
 	_add_tap_button(buttons, "MED", Vector2(30, 102), Vector2(74, 54), func(): player.request_medkit())
 	_mode_btn = _add_tap_button(buttons, "AUTO", Vector2(215, -24), Vector2(76, 42), func(): player.request_fire_mode_toggle())
@@ -188,7 +217,8 @@ func sync_hud(p: Node) -> void:
 	_left_fire_btn.visible = (ms == 3 and armed) # GROUND & armed
 	_right_fire_btn.visible = (ms == 3)
 	_scope_btn.visible = (ms == 3 and armed)
-	_reload_btn.visible = (ms == 3 and armed)
+	_reload_btn.visible = (ms == 3 and armed) or ms == 4
+	_reload_btn.text = "HORN" if ms == 4 else "RLD"
 	_mode_btn.visible = (ms == 3 and p.current_weapon == "assault_rifle")
 	if _mode_btn.visible:
 		_mode_btn.text = "AUTO" if p.fire_mode_auto.get("assault_rifle", true) else "SINGLE"

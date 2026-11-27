@@ -198,7 +198,7 @@ static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceSt
 				_add_hvac_prop(props_root, roof_pt, prop_mats)
 			prop_count += 1
 
-		if hero_count < max_hero and bhash % 5 == 0:
+		if hero_count < max_hero and bhash % 3 == 0:
 			var local_center := aabb.position + Vector3(aabb.size.x * 0.5, 0.0, aabb.size.z * 0.5)
 			var world_center: Vector3 = b.global_transform * local_center
 			var away := Vector3(hero_rng.randf_range(-1.0, 1.0), 0, hero_rng.randf_range(-1.0, 1.0)).normalized()
@@ -283,7 +283,7 @@ static func _add_hero_interior(parent: Node3D, ground_pos: Vector3, footprint: V
 	roof_mesh.position = Vector3(0, h + 0.12, 0)
 
 	var crate_script: Script = load("res://scripts/loot_crate.gd")
-	for _i in range(rng.randi_range(1, 3)):
+	for _i in range(rng.randi_range(2, 4)):
 		var crate := StaticBody3D.new()
 		crate.set_script(crate_script)
 		room.add_child(crate)

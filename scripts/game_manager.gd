@@ -8,19 +8,19 @@ signal kill_feed(text: String)
 signal plane_spawned(plane: Node3D)
 
 const REAL_MAP_PATH := "res://assets/bhopal_real_map.glb"
-const LOOT_CRATE_SCENE_COUNT := 55
+const LOOT_CRATE_SCENE_COUNT := 75
 const EXTRA_VEHICLE_COUNT := 4
 const MAX_PLAYERS := 20
 
 # Mobile performance tier: mid-range Android GPUs/CPUs choke on 19 fully-simulated
-# bots, 55 lit crates, and hundreds of rooftop props. Scale everything down when
-# running on a touch/mobile device rather than desktop.
+# bots and hundreds of rooftop props. Crates themselves are now cheap (plain
+# MeshInstance3D, no per-crate light), so loot count stays generous even on mobile.
 var is_mobile: bool = false
 var effective_max_players: int = MAX_PLAYERS
 var effective_loot_count: int = LOOT_CRATE_SCENE_COUNT
 var effective_vehicle_count: int = EXTRA_VEHICLE_COUNT
 var effective_max_props: int = 120
-var effective_max_hero_interiors: int = 8
+var effective_max_hero_interiors: int = 20
 
 @export var shrink_interval: float = 45.0
 @export var shrink_amount: float = 85.0
@@ -61,9 +61,11 @@ const REDZONE_DAMAGE := 45.0
 @onready var zone_mesh: MeshInstance3D = MeshInstance3D.new()
 
 const LOOT_TABLE := [
-	"assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg",
-	"medkit", "armor1", "armor2", "armor3",
-	"bandage", "helmet1", "helmet2", "helmet3",
+	# Weapons weighted 2x so guns/ammo come up roughly every other crate.
+	"assault_rifle", "assault_rifle", "sniper", "sniper", "shotgun", "shotgun",
+	"smg", "smg", "dmr", "dmr", "pistol", "pistol", "lmg", "lmg",
+	"medkit", "medkit", "armor1", "armor2", "armor3",
+	"bandage", "bandage", "helmet1", "helmet2", "helmet3",
 	"scope_2x", "scope_4x", "scope_8x", "extended_mag",
 	"grenade_frag", "grenade_smoke", "grenade_flash"
 ]
@@ -73,10 +75,10 @@ func _ready() -> void:
 	is_mobile = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 	if is_mobile:
 		effective_max_players = 12
-		effective_loot_count = 30
+		effective_loot_count = 45
 		effective_vehicle_count = 3
 		effective_max_props = 40
-		effective_max_hero_interiors = 4
+		effective_max_hero_interiors = 10
 		_reduce_shadow_cost()
 
 	safe_zone_radius = map_size * 0.5

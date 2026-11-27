@@ -132,6 +132,10 @@ var _parachute_stalled_time: float = 0.0
 var _max_fall_speed_seen: float = 0.0
 
 var current_vehicle: Node3D = null
+var brake_held: bool = false
+
+func set_brake_held(held: bool) -> void:
+	brake_held = held
 var _nearby_interactable: Node = null
 var _touch_hud: TouchHUD = null
 
@@ -142,6 +146,13 @@ var gyro_enabled: bool = false
 var gyro_sensitivity: float = 2.0
 var _gyro_calibrated: bool = false
 var _gyro_bias: Vector3 = Vector3.ZERO
+
+var _target_fov: float = 75.0
+var _sway_time: float = 0.0
+var _prev_sway_pitch: float = 0.0
+var _prev_sway_yaw: float = 0.0
+var breath_held_time: float = 0.0
+const MAX_BREATH_HOLD := 4.0
 
 var game_manager: Node = null
 var safe_zone_center: Vector3 = Vector3.ZERO
@@ -551,17 +562,20 @@ func _draw_crosshair() -> void:
 	_crosshair.draw_circle(c, 1.5, col)
 
 func _draw_scope_overlay() -> void:
+	var tier: int = weapon_scope.get(current_weapon, 0)
 	var sz := _scope_overlay.size
 	var center := sz * 0.5
-	var rad: float = min(sz.x, sz.y) * 0.38
+	# Higher zoom tiers look through a narrower scope tube, like PUBG's 4x/8x.
+	var rad: float = min(sz.x, sz.y) * (0.42 if tier <= 1 else (0.36 if tier == 2 else 0.30))
 	_scope_overlay.draw_arc(center, rad, 0, TAU, 64, Color(0, 0, 0, 0.92), 6.0)
 	_scope_overlay.draw_line(Vector2(center.x - rad, center.y), Vector2(center.x + rad, center.y), Color(0, 0, 0, 0.8), 1.5)
 	_scope_overlay.draw_line(Vector2(center.x, center.y - rad), Vector2(center.x, center.y + rad), Color(0, 0, 0, 0.8), 1.5)
-	# Mildot range ticks
-	for t in [-3, -2, -1, 1, 2, 3]:
-		var off := float(t) * rad * 0.16
-		_scope_overlay.draw_line(Vector2(center.x + off, center.y - 5), Vector2(center.x + off, center.y + 5), Color(0, 0, 0, 0.8), 1.5)
-		_scope_overlay.draw_line(Vector2(center.x - 5, center.y + off), Vector2(center.x + 5, center.y + off), Color(0, 0, 0, 0.8), 1.5)
+	if tier >= 2:
+		# Mildot range ticks on 4x/8x only
+		for t in [-3, -2, -1, 1, 2, 3]:
+			var off := float(t) * rad * 0.16
+			_scope_overlay.draw_line(Vector2(center.x + off, center.y - 5), Vector2(center.x + off, center.y + 5), Color(0, 0, 0, 0.8), 1.5)
+			_scope_overlay.draw_line(Vector2(center.x - 5, center.y + off), Vector2(center.x + 5, center.y + off), Color(0, 0, 0, 0.8), 1.5)
 	_scope_overlay.draw_circle(center, 2.5, Color(1.0, 0.15, 0.15, 0.95))
 
 func _draw_hitmarker() -> void:
@@ -664,7 +678,9 @@ func _refresh_hud(delta: float = 0.0) -> void:
 			_prompt_label.text = "DRIVING %s — [F / E] Exit | [SPACE] Brake | [H] Horn" % vname.to_upper()
 		MoveState.GROUND:
 			_update_nearby_interactable()
-			if _nearby_interactable:
+			if is_scoped and weapon_scope.get(current_weapon, 0) >= 1:
+				_prompt_label.text = "HOLDING BREATH (%.1fs)" % max(0.0, MAX_BREATH_HOLD - breath_held_time) if Input.is_action_pressed("sprint") else "[SPRINT] Hold Breath to Steady Aim"
+			elif _nearby_interactable:
 				if _nearby_interactable.is_in_group("loot_crate"):
 					var lt: String = _nearby_interactable.get("loot_type")
 					_prompt_label.text = "[F / E] Pick up %s" % lt.replace("_", " ").capitalize()
@@ -718,6 +734,35 @@ func apply_look_delta(delta: Vector2) -> void:
 		rotate_y(-delta.x * sens)
 		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
 
+func _update_scope_sway(delta: float) -> void:
+	var tier: int = weapon_scope.get(current_weapon, 0)
+	if not is_scoped or tier < 1 or move_state != MoveState.GROUND:
+		if _prev_sway_pitch != 0.0 or _prev_sway_yaw != 0.0:
+			spring_arm.rotation.x -= _prev_sway_pitch
+			rotate_y(-_prev_sway_yaw)
+			_prev_sway_pitch = 0.0
+			_prev_sway_yaw = 0.0
+		return
+
+	# PUBG-style hold-breath: holding Sprint while scoped steadies the sway for a
+	# few seconds (same key PUBG uses, since you can't sprint while aiming anyway).
+	var holding_breath := Input.is_action_pressed("sprint") and breath_held_time < MAX_BREATH_HOLD
+	if holding_breath:
+		breath_held_time += delta
+	else:
+		breath_held_time = max(0.0, breath_held_time - delta * 2.0)
+	var sway_mult := 0.12 if holding_breath else 1.0
+
+	_sway_time += delta
+	var sway_amt: float = 0.0032 * sway_mult * float(tier)
+	var new_pitch := sin(_sway_time * 1.3) * sway_amt
+	var new_yaw := cos(_sway_time * 0.9) * sway_amt * 0.7
+
+	spring_arm.rotation.x += new_pitch - _prev_sway_pitch
+	rotate_y(new_yaw - _prev_sway_yaw)
+	_prev_sway_pitch = new_pitch
+	_prev_sway_yaw = new_yaw
+
 func set_gyro_enabled(enabled: bool) -> void:
 	gyro_enabled = enabled
 	_gyro_calibrated = false
@@ -728,10 +773,9 @@ func _apply_gyro_look(delta: float) -> void:
 		_gyro_bias = gyro
 		_gyro_calibrated = true
 	var g := gyro - _gyro_bias
-	# Default axis mapping for landscape play; flip signs here if it feels
-	# inverted on a given device once tested.
-	var yaw := -g.y * gyro_sensitivity * delta
-	var pitch := -g.x * gyro_sensitivity * delta
+	# Flipped from the initial guess after on-device testing reported inverted look.
+	var yaw := g.y * gyro_sensitivity * delta
+	var pitch := g.x * gyro_sensitivity * delta
 	if move_state == MoveState.PLANE or freelook_active:
 		spring_arm.rotation.y = wrapf(spring_arm.rotation.y + yaw, -PI, PI)
 	else:
@@ -837,12 +881,17 @@ func _set_scoped(scoped: bool) -> void:
 		scoped = false
 	is_scoped = scoped
 	var tier: int = weapon_scope.get(current_weapon, 0)
-	if is_scoped:
-		camera.fov = SCOPE_FOV.get(tier, 55.0)
-	else:
-		camera.fov = camera_default_fov
+	_target_fov = SCOPE_FOV.get(tier, 55.0) if is_scoped else camera_default_fov
 	if _scope_overlay:
-		_scope_overlay.visible = is_scoped and tier >= 2
+		_scope_overlay.visible = is_scoped and tier >= 1
+	if not is_scoped:
+		# Clean up any residual aim sway so exiting scope never leaves a drifted camera.
+		if _prev_sway_pitch != 0.0 or _prev_sway_yaw != 0.0:
+			spring_arm.rotation.x -= _prev_sway_pitch
+			rotate_y(-_prev_sway_yaw)
+			_prev_sway_pitch = 0.0
+			_prev_sway_yaw = 0.0
+		breath_held_time = 0.0
 
 func _effective_ammo_max(weapon_id: String) -> int:
 	return int(WEAPON_TABLE[weapon_id]["ammo_max"]) + int(weapon_mag_bonus.get(weapon_id, 0))
@@ -1018,6 +1067,12 @@ func _physics_process(delta: float) -> void:
 
 	if gyro_enabled and move_state != MoveState.DRIVING and not get_tree().paused:
 		_apply_gyro_look(delta)
+
+	# Smooth PUBG-style ADS zoom transition instead of an instant FOV snap
+	if abs(camera.fov - _target_fov) > 0.05:
+		camera.fov = lerp(camera.fov, _target_fov, min(1.0, delta * 9.0))
+
+	_update_scope_sway(delta)
 
 	# Smooth PUBG recoil recovery
 	if abs(_recoil_recover_x) > 0.0005 or abs(_recoil_recover_y) > 0.0005:
