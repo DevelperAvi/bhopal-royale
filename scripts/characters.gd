@@ -147,43 +147,67 @@ static func _sphere(r: float, segs: int = 14) -> SphereMesh:
 	s.rings = 8
 	return s
 
-static func _build_arm_limb(pivot_pos: Vector3, sleeve_col: Color, trim_col: Color, skin_col: Color, is_athlete: bool) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.position = pivot_pos
+static func _build_arm_limb(pivot_pos: Vector3, sleeve_col: Color, trim_col: Color, skin_col: Color, is_athlete: bool, side_sign: float) -> Dictionary:
+	var shoulder := Node3D.new()
+	shoulder.position = pivot_pos
 
-	# Shoulder pad / cap
-	pivot.add_child(_mesh_part(_sphere(0.11, 10), Vector3(0, -0.02, 0), _mat(sleeve_col, 0.05, 0.7), Vector3.ZERO, Vector3(1.0, 0.85, 1.0)))
-	# Upper sleeve
-	pivot.add_child(_mesh_part(_cyl(0.09, 0.08, 0.30, 10), Vector3(0, -0.17, 0), _mat(sleeve_col, 0.05, 0.7)))
+	# Shoulder pad / deltoid cap
+	shoulder.add_child(_mesh_part(_sphere(0.108, 10), Vector3(0, -0.02, 0), _mat(sleeve_col, 0.05, 0.7), Vector3.ZERO, Vector3(1.0, 0.88, 0.96)))
+	# Upper sleeve / bicep
+	shoulder.add_child(_mesh_part(_cyl(0.088, 0.076, 0.27, 10), Vector3(0, -0.145, 0), _mat(sleeve_col, 0.05, 0.7)))
+
+	# Elbow joint + Forearm + Hand
+	var elbow := Node3D.new()
+	elbow.name = "Elbow"
+	elbow.position = Vector3(0, -0.27, 0)
+	shoulder.add_child(elbow)
+
+	elbow.add_child(_mesh_part(_sphere(0.072, 8), Vector3.ZERO, _mat(sleeve_col.darkened(0.06), 0.05, 0.7)))
 	# Stripe/cuff accent
-	pivot.add_child(_mesh_part(_cyl(0.084, 0.082, 0.04, 10), Vector3(0, -0.31, 0), _mat(trim_col, 0.2, 0.45)))
+	elbow.add_child(_mesh_part(_cyl(0.080, 0.076, 0.04, 10), Vector3(0, -0.035, 0), _mat(trim_col, 0.2, 0.45)))
 	# Forearm
 	var forearm_col := sleeve_col.darkened(0.12) if not is_athlete else sleeve_col
-	pivot.add_child(_mesh_part(_cyl(0.078, 0.064, 0.24, 10), Vector3(0, -0.43, 0), _mat(forearm_col, 0.05, 0.7)))
+	elbow.add_child(_mesh_part(_cyl(0.074, 0.058, 0.24, 10), Vector3(0, -0.15, 0), _mat(forearm_col, 0.05, 0.7)))
 	# Hand / tactical glove
 	var hand_col := Color(0.14, 0.14, 0.16) if is_athlete else skin_col
-	pivot.add_child(_mesh_part(_sphere(0.068, 10), Vector3(0, -0.57, 0), _mat(hand_col, 0.05, 0.65), Vector3.ZERO, Vector3(0.95, 1.1, 0.9)))
-	return pivot
+	elbow.add_child(_mesh_part(_sphere(0.062, 10), Vector3(0, -0.285, 0.01 * side_sign * 0.0), _mat(hand_col, 0.05, 0.65), Vector3.ZERO, Vector3(0.88, 1.18, 0.92)))
 
-static func _build_leg_limb(pivot_pos: Vector3, pant_col: Color, trim_col: Color, shoe_col: Color, is_athlete: bool) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.position = pivot_pos
+	return {"shoulder": shoulder, "elbow": elbow}
 
-	# Thigh
-	pivot.add_child(_mesh_part(_cyl(0.115, 0.098, 0.34, 10), Vector3(0, -0.16, 0), _mat(pant_col, 0.05, 0.75)))
-	# Knee pad / athletic stripe
+static func _build_leg_limb(pivot_pos: Vector3, pant_col: Color, trim_col: Color, shoe_col: Color, is_athlete: bool) -> Dictionary:
+	var hip := Node3D.new()
+	hip.position = pivot_pos
+
+	# Hip ball + Thigh
+	hip.add_child(_mesh_part(_sphere(0.115, 10), Vector3(0, -0.01, 0), _mat(pant_col, 0.05, 0.75)))
+	hip.add_child(_mesh_part(_cyl(0.115, 0.095, 0.35, 10), Vector3(0, -0.17, 0), _mat(pant_col, 0.05, 0.75)))
 	if is_athlete:
-		pivot.add_child(_mesh_part(_box(Vector3(0.03, 0.56, 0.05)), Vector3(0.10 if pivot_pos.x > 0 else -0.10, -0.28, 0), _mat(trim_col)))
+		hip.add_child(_mesh_part(_box(Vector3(0.028, 0.30, 0.045)), Vector3(0.105 if pivot_pos.x > 0 else -0.105, -0.17, 0), _mat(trim_col)))
+
+	# Knee joint + Shin
+	var knee := Node3D.new()
+	knee.name = "Knee"
+	knee.position = Vector3(0, -0.35, 0)
+	hip.add_child(knee)
+
+	knee.add_child(_mesh_part(_sphere(0.090, 8), Vector3.ZERO, _mat(pant_col.darkened(0.08), 0.05, 0.75)))
+	if not is_athlete:
+		knee.add_child(_mesh_part(_box(Vector3(0.14, 0.09, 0.05)), Vector3(0, 0.0, 0.075), _mat(pant_col.darkened(0.25), 0.1, 0.7)))
 	else:
-		pivot.add_child(_mesh_part(_box(Vector3(0.14, 0.09, 0.05)), Vector3(0, -0.34, 0.07), _mat(pant_col.darkened(0.25), 0.1, 0.7)))
-	# Shin
-	pivot.add_child(_mesh_part(_cyl(0.095, 0.075, 0.30, 10), Vector3(0, -0.46, 0), _mat(pant_col.darkened(0.08), 0.05, 0.75)))
-	# Boot / Sneaker upper
-	pivot.add_child(_mesh_part(_box(Vector3(0.16, 0.11, 0.25)), Vector3(0, -0.63, 0.04), _mat(shoe_col, 0.1, 0.55)))
-	# Sole
+		knee.add_child(_mesh_part(_box(Vector3(0.028, 0.28, 0.045)), Vector3(0.095 if pivot_pos.x > 0 else -0.095, -0.15, 0), _mat(trim_col)))
+	knee.add_child(_mesh_part(_cyl(0.092, 0.072, 0.31, 10), Vector3(0, -0.155, 0), _mat(pant_col.darkened(0.08), 0.05, 0.75)))
+
+	# Ankle + Boot / Sneaker
+	var ankle := Node3D.new()
+	ankle.name = "Ankle"
+	ankle.position = Vector3(0, -0.31, 0)
+	knee.add_child(ankle)
+
+	ankle.add_child(_mesh_part(_box(Vector3(0.155, 0.10, 0.25)), Vector3(0, -0.03, 0.045), _mat(shoe_col, 0.1, 0.55)))
 	var sole_col := Color(0.92, 0.92, 0.92) if is_athlete else Color(0.06, 0.06, 0.07)
-	pivot.add_child(_mesh_part(_box(Vector3(0.17, 0.04, 0.27)), Vector3(0, -0.68, 0.04), _mat(sole_col, 0.05, 0.8)))
-	return pivot
+	ankle.add_child(_mesh_part(_box(Vector3(0.165, 0.04, 0.27)), Vector3(0, -0.08, 0.045), _mat(sole_col, 0.05, 0.8)))
+
+	return {"hip": hip, "knee": knee, "ankle": ankle}
 
 static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	for child in parent.get_children():
@@ -197,10 +221,16 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	var torso_mat := _fabric_mat(id, primary, secondary)
 	var is_athlete := (id == "lake_city_athlete")
 
-	# Torso pivot at chest center
+	# Pelvis / hips root connects legs + upper torso smoothly
+	var pelvis := Node3D.new()
+	pelvis.position = Vector3(0, 0.78, 0)
+	parent.add_child(pelvis)
+	parts["pelvis"] = pelvis
+
+	# Torso pivot relative to pelvis (world y = 0.78 + 0.37 = 1.15)
 	var torso := Node3D.new()
-	torso.position = Vector3(0, 1.15, 0)
-	parent.add_child(torso)
+	torso.position = Vector3(0, 0.37, 0)
+	pelvis.add_child(torso)
 	parts["torso"] = torso
 
 	# Chest & tapered waist
@@ -215,10 +245,10 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	torso.add_child(_mesh_part(_box(Vector3(0.42, 0.52, 0.18)), Vector3(0, 0.06, -0.26), _mat(Color(0.16, 0.18, 0.16), 0.1, 0.8)))
 	torso.add_child(_mesh_part(_box(Vector3(0.32, 0.14, 0.06)), Vector3(0, -0.10, -0.36), _mat(secondary, 0.15, 0.55)))
 
-	# Head + Neck
+	# Head + Neck attached to torso so upper-body lean/twist carries head seamlessly
 	var head_pivot := Node3D.new()
-	head_pivot.position = Vector3(0, 1.66, 0)
-	parent.add_child(head_pivot)
+	head_pivot.position = Vector3(0, 0.51, 0)
+	torso.add_child(head_pivot)
 	parts["head"] = head_pivot
 
 	head_pivot.add_child(_mesh_part(_cyl(0.11, 0.13, 0.14, 10), Vector3(0, 0.02, 0), _mat(skin.darkened(0.06), 0.0, 0.7)))
@@ -234,34 +264,40 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 		head_pivot.add_child(_mesh_part(_sphere(0.018, 8), Vector3(side * 0.085, 0.25, 0.235), _mat(Color(0.06, 0.05, 0.05), 0.2, 0.2)))
 		head_pivot.add_child(_mesh_part(_box(Vector3(0.075, 0.02, 0.025)), Vector3(side * 0.085, 0.29, 0.225), _mat(Color(0.08, 0.06, 0.05))))
 
-	# Arms
+	# Articulated Arms (attached to torso shoulders)
 	var sleeve_col := secondary if id == "comedy_king" else primary
 	var trim_col := secondary
-	var left_arm := _build_arm_limb(Vector3(-0.43, 1.50, 0), sleeve_col, trim_col, skin, is_athlete)
-	parent.add_child(left_arm)
-	parts["left_arm"] = left_arm
+	var l_arm_dict := _build_arm_limb(Vector3(-0.41, 0.35, 0), sleeve_col, trim_col, skin, is_athlete, -1.0)
+	torso.add_child(l_arm_dict["shoulder"])
+	parts["left_arm"] = l_arm_dict["shoulder"]
+	parts["left_elbow"] = l_arm_dict["elbow"]
 
-	var right_arm := _build_arm_limb(Vector3(0.43, 1.50, 0), sleeve_col, trim_col, skin, is_athlete)
-	parent.add_child(right_arm)
-	parts["right_arm"] = right_arm
+	var r_arm_dict := _build_arm_limb(Vector3(0.41, 0.35, 0), sleeve_col, trim_col, skin, is_athlete, 1.0)
+	torso.add_child(r_arm_dict["shoulder"])
+	parts["right_arm"] = r_arm_dict["shoulder"]
+	parts["right_elbow"] = r_arm_dict["elbow"]
 
-	# Legs
+	# Articulated Legs (attached to pelvis)
 	var pant_col := Color(0.14, 0.14, 0.18) if id == "comedy_king" else (Color(0.90, 0.87, 0.78) if id == "poetic_lyricist" else primary.darkened(0.15))
 	var shoe_col := Color(0.10, 0.18, 0.12) if is_athlete else (Color(0.45, 0.22, 0.10) if id == "poetic_lyricist" else Color(0.10, 0.08, 0.08))
-	var left_leg := _build_leg_limb(Vector3(-0.17, 0.76, 0), pant_col, secondary, shoe_col, is_athlete)
-	parent.add_child(left_leg)
-	parts["left_leg"] = left_leg
+	var l_leg_dict := _build_leg_limb(Vector3(-0.17, -0.02, 0), pant_col, secondary, shoe_col, is_athlete)
+	pelvis.add_child(l_leg_dict["hip"])
+	parts["left_leg"] = l_leg_dict["hip"]
+	parts["left_knee"] = l_leg_dict["knee"]
+	parts["left_ankle"] = l_leg_dict["ankle"]
 
-	var right_leg := _build_leg_limb(Vector3(0.17, 0.76, 0), pant_col, secondary, shoe_col, is_athlete)
-	parent.add_child(right_leg)
-	parts["right_leg"] = right_leg
+	var r_leg_dict := _build_leg_limb(Vector3(0.17, -0.02, 0), pant_col, secondary, shoe_col, is_athlete)
+	pelvis.add_child(r_leg_dict["hip"])
+	parts["right_leg"] = r_leg_dict["hip"]
+	parts["right_knee"] = r_leg_dict["knee"]
+	parts["right_ankle"] = r_leg_dict["ankle"]
 
 	_build_headwear(id, data, head_pivot)
 	_build_torso_extras(id, data, torso)
 
 	var weapon_mount := Node3D.new()
-	weapon_mount.position = Vector3(0.0, -0.56, 0.14)
-	right_arm.add_child(weapon_mount)
+	weapon_mount.position = Vector3(0.0, -0.27, 0.12)
+	r_arm_dict["elbow"].add_child(weapon_mount)
 	parts["weapon_mount"] = weapon_mount
 
 	return parts
@@ -465,81 +501,289 @@ static func build_parachute_rig(id: String) -> Node3D:
 			root.add_child(cord)
 	return root
 
-static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0) -> void:
+static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0, sitting: bool = false, driving: bool = false, lean: float = 0.0, aim_yaw_rel: float = 0.0, aim_pitch: float = 0.0, strafe_x: float = 0.0, turn_rate: float = 0.0, slope_pitch: float = 0.0, idle_time: float = 0.0) -> void:
 	if not parts.has("left_arm") or not is_instance_valid(parts["left_arm"]):
 		return
-	var model_root: Node3D = parts["torso"].get_parent() as Node3D if parts.has("torso") else null
+	var pelvis: Node3D = parts.get("pelvis") as Node3D
+	var torso: Node3D = parts.get("torso") as Node3D
+	var head: Node3D = parts.get("head") as Node3D
+	var l_arm: Node3D = parts.get("left_arm") as Node3D
+	var r_arm: Node3D = parts.get("right_arm") as Node3D
+	var l_elb: Node3D = parts.get("left_elbow") as Node3D
+	var r_elb: Node3D = parts.get("right_elbow") as Node3D
+	var l_leg: Node3D = parts.get("left_leg") as Node3D
+	var r_leg: Node3D = parts.get("right_leg") as Node3D
+	var l_knee: Node3D = parts.get("left_knee") as Node3D
+	var r_knee: Node3D = parts.get("right_knee") as Node3D
+	var l_ank: Node3D = parts.get("left_ankle") as Node3D
+	var r_ank: Node3D = parts.get("right_ankle") as Node3D
+	var model_root: Node3D = pelvis.get_parent() as Node3D if pelvis else (torso.get_parent() as Node3D if torso else null)
+	var w_mount: Node3D = parts.get("weapon_mount") as Node3D
 
 	if skydiving:
 		if model_root:
 			model_root.position.y = 0.0
+			model_root.rotation.x = deg_to_rad(10.0)
+		if pelvis:
+			pelvis.position = Vector3(0, 0.78, 0)
+			pelvis.rotation = Vector3.ZERO
+		if torso:
+			torso.position = Vector3(0, 0.37, 0)
+			torso.rotation = Vector3(deg_to_rad(10.0), 0.0, 0.0)
+		if head:
+			head.rotation = Vector3(deg_to_rad(-14.0), 0.0, 0.0)
+		l_arm.rotation = Vector3(deg_to_rad(-118.0), 0.0, deg_to_rad(-28.0))
+		r_arm.rotation = Vector3(deg_to_rad(-118.0), 0.0, deg_to_rad(28.0))
+		if l_elb:
+			l_elb.rotation.x = deg_to_rad(-26.0)
+		if r_elb:
+			r_elb.rotation.x = deg_to_rad(-26.0)
+		l_leg.rotation = Vector3(deg_to_rad(-16.0), 0.0, deg_to_rad(-6.0))
+		r_leg.rotation = Vector3(deg_to_rad(14.0), 0.0, deg_to_rad(6.0))
+		if l_knee:
+			l_knee.rotation.x = deg_to_rad(26.0)
+		if r_knee:
+			r_knee.rotation.x = deg_to_rad(26.0)
+		if w_mount:
+			w_mount.rotation.x = 0.0
+		return
+
+	if driving:
+		if model_root:
+			model_root.position.y = 0.0
 			model_root.rotation.x = 0.0
-		parts["left_arm"].rotation = Vector3(deg_to_rad(-125), 0.0, deg_to_rad(-18))
-		parts["right_arm"].rotation = Vector3(deg_to_rad(-125), 0.0, deg_to_rad(18))
-		parts["left_leg"].rotation.x = deg_to_rad(-18)
-		parts["right_leg"].rotation.x = deg_to_rad(18)
-		if parts.has("torso"):
-			parts["torso"].rotation.x = deg_to_rad(10)
-		if parts.has("weapon_mount"):
-			parts["weapon_mount"].rotation.x = 0.0
+		if pelvis:
+			pelvis.position = Vector3(0, 0.42, 0)
+			pelvis.rotation = Vector3(deg_to_rad(-6.0), 0.0, 0.0)
+		if torso:
+			torso.position = Vector3(0, 0.37, 0)
+			torso.rotation = Vector3(deg_to_rad(12.0), clampf(aim_yaw_rel * 0.25, -0.3, 0.3), lean * deg_to_rad(10.0))
+		if head:
+			head.rotation = Vector3(clampf(aim_pitch * 0.4, -0.35, 0.35), clampf(aim_yaw_rel * 0.55, -0.75, 0.75), 0.0)
+		l_leg.rotation = Vector3(deg_to_rad(-82.0), deg_to_rad(8.0), deg_to_rad(-8.0))
+		r_leg.rotation = Vector3(deg_to_rad(-82.0), deg_to_rad(-8.0), deg_to_rad(8.0))
+		if l_knee:
+			l_knee.rotation.x = deg_to_rad(86.0)
+		if r_knee:
+			r_knee.rotation.x = deg_to_rad(86.0)
+		l_arm.rotation = Vector3(deg_to_rad(-48.0), deg_to_rad(-10.0), deg_to_rad(-8.0))
+		r_arm.rotation = Vector3(deg_to_rad(-48.0), deg_to_rad(10.0), deg_to_rad(8.0))
+		if l_elb:
+			l_elb.rotation.x = deg_to_rad(-42.0)
+		if r_elb:
+			r_elb.rotation.x = deg_to_rad(-42.0)
+		if w_mount:
+			w_mount.rotation.x = 0.0
 		return
 
 	if proning:
 		if model_root:
-			model_root.position.y = 0.25
-			model_root.rotation.x = deg_to_rad(-82.0)
-		parts["left_leg"].rotation.x = sin(phase) * 0.15 if moving else 0.0
-		parts["right_leg"].rotation.x = -sin(phase) * 0.15 if moving else 0.0
+			model_root.position.y = lerpf(model_root.position.y, 0.0, 0.25)
+			model_root.rotation.x = lerpf(model_root.rotation.x, 0.0, 0.25)
+		var crawl: float = sin(phase) if moving else 0.0
+		var p_pitch: float = deg_to_rad(82.0) + clampf(slope_pitch, -0.45, 0.45)
+		if pelvis:
+			pelvis.position = Vector3(0.0, 0.24, 0.0)
+			pelvis.rotation = Vector3(lerpf(pelvis.rotation.x, p_pitch, 0.28), lerpf(pelvis.rotation.y, 0.0, 0.2), 0.0)
+		if torso:
+			torso.position = Vector3(0.0, 0.37, 0.0)
+			torso.rotation = Vector3(deg_to_rad(-16.0), clampf(aim_yaw_rel * 0.25, -0.35, 0.35), lean * deg_to_rad(12.0))
+		if head:
+			head.rotation = Vector3(deg_to_rad(-58.0) - clampf(aim_pitch * 0.45, -0.35, 0.35), clampf(aim_yaw_rel * 0.55, -0.65, 0.65), -lean * deg_to_rad(6.0))
+		l_leg.rotation = Vector3(deg_to_rad(-10.0) - crawl * 0.20, 0.0, deg_to_rad(-10.0))
+		r_leg.rotation = Vector3(deg_to_rad(-10.0) + crawl * 0.20, 0.0, deg_to_rad(10.0))
+		if l_knee:
+			l_knee.rotation.x = maxf(0.08, 0.14 + maxf(0.0, -crawl) * 0.65)
+		if r_knee:
+			r_knee.rotation.x = maxf(0.08, 0.14 + maxf(0.0, crawl) * 0.65)
+		if l_ank:
+			l_ank.rotation.x = deg_to_rad(-35.0)
+		if r_ank:
+			r_ank.rotation.x = deg_to_rad(-35.0)
 		if armed:
-			parts["right_arm"].rotation = Vector3(deg_to_rad(-22.0), 0.0, 0.0)
-			parts["left_arm"].rotation = Vector3(deg_to_rad(-28.0), 0.0, deg_to_rad(-14.0))
+			r_arm.rotation = Vector3(deg_to_rad(-34.0), deg_to_rad(8.0), 0.0)
+			l_arm.rotation = Vector3(deg_to_rad(-44.0) + (crawl * 0.22 if moving else 0.0), deg_to_rad(-22.0), deg_to_rad(-14.0))
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-72.0)
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-76.0)
 		else:
-			parts["left_arm"].rotation = Vector3(deg_to_rad(-40.0) + (sin(phase) * 0.25 if moving else 0.0), 0.0, 0.0)
-			parts["right_arm"].rotation = Vector3(deg_to_rad(-40.0) - (sin(phase) * 0.25 if moving else 0.0), 0.0, 0.0)
-		if parts.has("weapon_mount"):
-			parts["weapon_mount"].rotation.x = -parts["right_arm"].rotation.x + deg_to_rad(82.0)
+			l_arm.rotation = Vector3(deg_to_rad(-65.0) + crawl * 0.35, 0.0, deg_to_rad(-14.0))
+			r_arm.rotation = Vector3(deg_to_rad(-65.0) - crawl * 0.35, 0.0, deg_to_rad(14.0))
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-68.0 + crawl * 18.0)
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-68.0 - crawl * 18.0)
+		if w_mount:
+			var sum_x: float = (pelvis.rotation.x if pelvis else 0.0) + (torso.rotation.x if torso else 0.0) + r_arm.rotation.x + (r_elb.rotation.x if r_elb else 0.0)
+			w_mount.rotation.x = -sum_x
 		return
 
+	if sitting:
+		if model_root:
+			model_root.position.y = lerpf(model_root.position.y, 0.0, 0.25)
+			model_root.rotation.x = lerpf(model_root.rotation.x, 0.0, 0.25)
+		var breath: float = sin(idle_time * 1.9) * 0.015
+		if pelvis:
+			pelvis.position.y = lerpf(pelvis.position.y, 0.25, 0.22)
+			pelvis.rotation = Vector3(lerpf(pelvis.rotation.x, deg_to_rad(-10.0), 0.22), lerpf(pelvis.rotation.y, 0.0, 0.2), 0.0)
+		if torso:
+			torso.position.x = lerpf(torso.position.x, -lean * 0.12, 0.24)
+			torso.rotation = Vector3(lerpf(torso.rotation.x, deg_to_rad(14.0) + breath, 0.22), clampf(aim_yaw_rel * 0.45, -0.55, 0.55), lean * deg_to_rad(16.0))
+		if head:
+			head.rotation = Vector3(clampf(aim_pitch * 0.55, -0.5, 0.5), clampf(aim_yaw_rel * 0.55, -0.75, 0.75), -lean * deg_to_rad(6.0))
+		l_leg.rotation = Vector3(deg_to_rad(-80.0), deg_to_rad(12.0), deg_to_rad(-9.0))
+		r_leg.rotation = Vector3(deg_to_rad(-74.0), deg_to_rad(-12.0), deg_to_rad(9.0))
+		if l_knee:
+			l_knee.rotation.x = deg_to_rad(92.0)
+		if r_knee:
+			r_knee.rotation.x = deg_to_rad(86.0)
+		if l_ank:
+			l_ank.rotation.x = deg_to_rad(-8.0)
+		if r_ank:
+			r_ank.rotation.x = deg_to_rad(-8.0)
+		if armed:
+			var aim_arm_x: float = deg_to_rad(-34.0 if scoped else -22.0) + clampf(aim_pitch * 0.45, -0.45, 0.45)
+			r_arm.rotation = Vector3(aim_arm_x, deg_to_rad(4.0), 0.0)
+			l_arm.rotation = Vector3(deg_to_rad(-30.0), deg_to_rad(-24.0), deg_to_rad(-14.0))
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-84.0 if scoped else -68.0)
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-78.0)
+		else:
+			l_arm.rotation = Vector3(deg_to_rad(-28.0), deg_to_rad(6.0), deg_to_rad(-6.0))
+			r_arm.rotation = Vector3(deg_to_rad(-28.0), deg_to_rad(-6.0), deg_to_rad(6.0))
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-58.0)
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-58.0)
+		if w_mount:
+			if armed:
+				var sum_x: float = (pelvis.rotation.x if pelvis else 0.0) + (torso.rotation.x if torso else 0.0) + r_arm.rotation.x + (r_elb.rotation.x if r_elb else 0.0)
+				w_mount.rotation.x = -sum_x + deg_to_rad(36.0 * clampf(equip_frac, 0.0, 1.0)) + clampf(aim_pitch * 0.35, -0.4, 0.4)
+			else:
+				w_mount.rotation.x = 0.0
+		return
+
+	# Standing / Walking / Running / Crouching / Turning / Leaning
 	if model_root:
-		model_root.position.y = lerp(model_root.position.y, -0.32 if crouching else 0.0, 0.25)
-		model_root.rotation.x = lerp(model_root.rotation.x, 0.0, 0.25)
+		model_root.position.y = lerpf(model_root.position.y, 0.0, 0.25)
+		model_root.rotation.x = lerpf(model_root.rotation.x, 0.0, 0.25)
 
-	if parts.has("torso"):
-		var lean_deg := 14.0 if crouching else (6.0 if moving else 0.0)
-		parts["torso"].rotation.x = lerp(parts["torso"].rotation.x, deg_to_rad(lean_deg), 0.2)
+	var sprint_blend: float = clampf((speed_ratio - 1.05) / 0.60, 0.0, 1.0)
+	var walk_blend: float = clampf(speed_ratio, 0.0, 1.0) if moving else 0.0
+	var base_hip_y: float = 0.50 if crouching else 0.78
+	var bob_y: float = (absf(sin(phase)) * (0.055 if sprint_blend > 0.3 else 0.024)) if moving else (sin(idle_time * 2.1) * 0.009)
+	var twist_pelvis: float = (sin(phase) * (0.11 if sprint_blend > 0.3 else 0.055) * walk_blend) if moving else 0.0
 
-	var leg_base := deg_to_rad(-22.0) if crouching else 0.0
+	if pelvis:
+		pelvis.position.y = lerpf(pelvis.position.y, base_hip_y + bob_y, 0.28)
+		pelvis.rotation.x = lerpf(pelvis.rotation.x, deg_to_rad(6.0 if crouching else 0.0), 0.24)
+		pelvis.rotation.y = lerpf(pelvis.rotation.y, twist_pelvis, 0.25)
+		pelvis.rotation.z = lerpf(pelvis.rotation.z, -lean * deg_to_rad(4.0) - clampf(strafe_x, -1.0, 1.0) * deg_to_rad(4.0), 0.22)
+
+	if torso:
+		var fwd_lean_deg: float = 18.0 if crouching else (lerpf(6.0, 17.0, sprint_blend) if moving else 1.5)
+		var breath_x: float = sin(idle_time * 2.1) * 0.015 if not moving else 0.0
+		var torso_yaw: float = clampf(aim_yaw_rel * 0.45, -0.60, 0.60) - twist_pelvis * 0.75
+		torso.position.x = lerpf(torso.position.x, -lean * 0.14, 0.26)
+		torso.rotation.x = lerpf(torso.rotation.x, deg_to_rad(fwd_lean_deg) + breath_x, 0.24)
+		torso.rotation.y = lerpf(torso.rotation.y, torso_yaw, 0.25)
+		torso.rotation.z = lerpf(torso.rotation.z, lean * deg_to_rad(18.0), 0.26)
+
+	if head:
+		var head_yaw: float = clampf(aim_yaw_rel * 0.55, -0.80, 0.80)
+		var head_pitch: float = clampf(aim_pitch * 0.60, -0.55, 0.55) - (torso.rotation.x * 0.45 if torso else 0.0)
+		head.rotation.x = lerpf(head.rotation.x, head_pitch, 0.26)
+		head.rotation.y = lerpf(head.rotation.y, head_yaw, 0.28)
+		head.rotation.z = lerpf(head.rotation.z, -lean * deg_to_rad(6.0), 0.26)
+
+	var hip_crouch: float = deg_to_rad(-54.0) if crouching else 0.0
+	var knee_crouch: float = deg_to_rad(88.0) if crouching else deg_to_rad(5.0)
+	var stance_splay: float = deg_to_rad(6.0) if (absf(lean) > 0.1 or not moving) else deg_to_rad(2.5)
+	var arm_yaw_aim: float = clampf(aim_yaw_rel * 0.25, -0.35, 0.35)
+
 	if moving:
-		var swing: float = sin(phase) * 0.65 * clamp(speed_ratio, 0.3, 1.8)
-		parts["left_leg"].rotation.x = leg_base + swing
-		parts["right_leg"].rotation.x = leg_base - swing
-		if armed:
-			var aim_pitch := deg_to_rad(-54.0 if scoped else -38.0)
-			parts["right_arm"].rotation = Vector3(aim_pitch + swing * 0.10, 0.0, 0.0)
-			parts["left_arm"].rotation = Vector3(deg_to_rad(-40.0) + swing * 0.10, 0.0, deg_to_rad(-16.0))
-		else:
-			parts["left_arm"].rotation = Vector3(-swing * 0.75, 0.0, 0.0)
-			parts["right_arm"].rotation = Vector3(swing * 0.75, 0.0, 0.0)
-	else:
-		parts["left_leg"].rotation.x = lerp(parts["left_leg"].rotation.x, leg_base, 0.2)
-		parts["right_leg"].rotation.x = lerp(parts["right_leg"].rotation.x, leg_base, 0.2)
-		if armed:
-			var aim_pitch := deg_to_rad(-56.0 if scoped else -36.0)
-			parts["right_arm"].rotation.x = lerp(parts["right_arm"].rotation.x, aim_pitch, 0.25)
-			parts["right_arm"].rotation.z = 0.0
-			parts["left_arm"].rotation.x = lerp(parts["left_arm"].rotation.x, deg_to_rad(-40.0), 0.25)
-			parts["left_arm"].rotation.z = lerp(parts["left_arm"].rotation.z, deg_to_rad(-16.0), 0.25)
-		else:
-			parts["left_arm"].rotation.x = lerp(parts["left_arm"].rotation.x, 0.0, 0.2)
-			parts["left_arm"].rotation.z = lerp(parts["left_arm"].rotation.z, 0.0, 0.2)
-			parts["right_arm"].rotation.x = lerp(parts["right_arm"].rotation.x, 0.0, 0.2)
-			parts["right_arm"].rotation.z = lerp(parts["right_arm"].rotation.z, 0.0, 0.2)
+		var stride_amp: float = lerpf(0.48, 0.82, sprint_blend) * walk_blend * (0.72 if crouching else 1.0)
+		var swing: float = sin(phase) * stride_amp
+		l_leg.rotation = Vector3(hip_crouch - swing, 0.0, -stance_splay * 0.5)
+		r_leg.rotation = Vector3(hip_crouch + swing, 0.0, stance_splay * 0.5)
+		var lk_flex: float = clampf(knee_crouch + (maxf(0.0, cos(phase) * 0.55 - sin(phase) * 0.35)) * lerpf(0.65, 1.15, sprint_blend) * walk_blend, 0.04, 1.75)
+		var rk_flex: float = clampf(knee_crouch + (maxf(0.0, -cos(phase) * 0.55 + sin(phase) * 0.35)) * lerpf(0.65, 1.15, sprint_blend) * walk_blend, 0.04, 1.75)
+		if l_knee:
+			l_knee.rotation.x = lk_flex
+		if r_knee:
+			r_knee.rotation.x = rk_flex
+		if l_ank:
+			l_ank.rotation.x = clampf(-(l_leg.rotation.x + lk_flex) * 0.45, -0.55, 0.45)
+		if r_ank:
+			r_ank.rotation.x = clampf(-(r_leg.rotation.x + rk_flex) * 0.45, -0.55, 0.45)
 
-	if parts.has("weapon_mount") and is_instance_valid(parts["weapon_mount"]):
 		if armed:
-			parts["weapon_mount"].rotation.x = -parts["right_arm"].rotation.x + deg_to_rad(38.0 * clamp(equip_frac, 0.0, 1.0))
+			var aim_shoulder_x: float = deg_to_rad(-36.0 if scoped else -22.0) + clampf(aim_pitch * 0.55, -0.5, 0.5)
+			r_arm.rotation = Vector3(aim_shoulder_x + swing * 0.07, arm_yaw_aim, 0.0)
+			l_arm.rotation = Vector3(deg_to_rad(-34.0) - swing * 0.07 + clampf(aim_pitch * 0.4, -0.4, 0.4), deg_to_rad(-26.0) + arm_yaw_aim, deg_to_rad(-14.0))
+			if r_elb:
+				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-95.0 if scoped else -72.0), 0.25)
+			if l_elb:
+				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-82.0), 0.25)
 		else:
-			parts["weapon_mount"].rotation.x = 0.0
+			l_arm.rotation = Vector3(swing * 0.78, 0.0, deg_to_rad(-5.0))
+			r_arm.rotation = Vector3(-swing * 0.78, 0.0, deg_to_rad(5.0))
+			if l_elb:
+				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-28.0) - sprint_blend * deg_to_rad(56.0) - maxf(0.0, -swing) * 0.35, 0.28)
+			if r_elb:
+				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-28.0) - sprint_blend * deg_to_rad(56.0) - maxf(0.0, swing) * 0.35, 0.28)
+	else:
+		# Turn-in-place foot shuffle when rotating body without translating
+		var t_shuffle: float = clampf(absf(turn_rate) / 4.0, 0.0, 1.0)
+		var step_osc: float = sin(phase) * 0.24 * t_shuffle
+		l_leg.rotation.x = lerpf(l_leg.rotation.x, hip_crouch - step_osc, 0.24)
+		r_leg.rotation.x = lerpf(r_leg.rotation.x, hip_crouch + step_osc, 0.24)
+		l_leg.rotation.z = lerpf(l_leg.rotation.z, -stance_splay, 0.22)
+		r_leg.rotation.z = lerpf(r_leg.rotation.z, stance_splay, 0.22)
+		var lk_idle: float = knee_crouch + maxf(0.0, step_osc) * 1.1
+		var rk_idle: float = knee_crouch + maxf(0.0, -step_osc) * 1.1
+		if l_knee:
+			l_knee.rotation.x = lerpf(l_knee.rotation.x, lk_idle, 0.24)
+		if r_knee:
+			r_knee.rotation.x = lerpf(r_knee.rotation.x, rk_idle, 0.24)
+		if l_ank:
+			l_ank.rotation.x = clampf(-(l_leg.rotation.x + lk_idle) * 0.65, -0.6, 0.4)
+		if r_ank:
+			r_ank.rotation.x = clampf(-(r_leg.rotation.x + rk_idle) * 0.65, -0.6, 0.4)
+
+		if armed:
+			var aim_shoulder_x: float = deg_to_rad(-38.0 if scoped else -22.0) + clampf(aim_pitch * 0.55, -0.5, 0.5)
+			r_arm.rotation.x = lerpf(r_arm.rotation.x, aim_shoulder_x, 0.26)
+			r_arm.rotation.y = lerpf(r_arm.rotation.y, arm_yaw_aim, 0.26)
+			r_arm.rotation.z = lerpf(r_arm.rotation.z, 0.0, 0.26)
+			l_arm.rotation.x = lerpf(l_arm.rotation.x, deg_to_rad(-32.0) + clampf(aim_pitch * 0.4, -0.4, 0.4), 0.26)
+			l_arm.rotation.y = lerpf(l_arm.rotation.y, deg_to_rad(-26.0) + arm_yaw_aim, 0.26)
+			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-14.0), 0.26)
+			if r_elb:
+				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-98.0 if scoped else -72.0), 0.26)
+			if l_elb:
+				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-82.0), 0.26)
+		else:
+			var sw: float = sin(idle_time * 1.6) * 0.035
+			l_arm.rotation.x = lerpf(l_arm.rotation.x, sw, 0.2)
+			l_arm.rotation.y = lerpf(l_arm.rotation.y, 0.0, 0.2)
+			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-5.0), 0.2)
+			r_arm.rotation.x = lerpf(r_arm.rotation.x, -sw, 0.2)
+			r_arm.rotation.y = lerpf(r_arm.rotation.y, 0.0, 0.2)
+			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(5.0), 0.2)
+			if l_elb:
+				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-16.0), 0.2)
+			if r_elb:
+				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-16.0), 0.2)
+
+	if w_mount and is_instance_valid(w_mount):
+		if armed:
+			var sum_x: float = (pelvis.rotation.x if pelvis else 0.0) + (torso.rotation.x if torso else 0.0) + r_arm.rotation.x + (r_elb.rotation.x if r_elb else 0.0)
+			w_mount.rotation.x = -sum_x + deg_to_rad(36.0 * clampf(equip_frac, 0.0, 1.0)) + clampf(aim_pitch * 0.35, -0.45, 0.45)
+		else:
+			w_mount.rotation.x = 0.0
 
 class CharacterSelectUI:
 	extends CanvasLayer

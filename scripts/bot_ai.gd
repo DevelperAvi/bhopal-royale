@@ -170,10 +170,11 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
-	var moving := Vector2(velocity.x, velocity.z).length() > 0.3
+	var flat_speed: float = Vector2(velocity.x, velocity.z).length()
+	var moving := flat_speed > 0.3
 	if moving:
-		_anim_phase += delta * 8.0
-	Characters.animate(rig_parts, _anim_phase, 1.0, moving, false, true)
+		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
+	Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true)
 
 # ---------- plane / skydive ----------
 
@@ -440,7 +441,8 @@ func _do_heal(delta: float) -> void:
 
 func _face_direction(dir: Vector3) -> void:
 	if dir.length() > 0.01:
-		look_at(global_position + dir, Vector3.UP)
+		var target_yaw: float = atan2(-dir.x, -dir.z)
+		rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, 9.0 * get_physics_process_delta_time()))
 
 func _fire_at(target: Node3D) -> void:
 	var space_state := get_world_3d().direct_space_state
@@ -452,7 +454,9 @@ func _fire_at(target: Node3D) -> void:
 	var query := PhysicsRayQueryParameters3D.create(origin, to)
 	query.exclude = [self]
 	var result := space_state.intersect_ray(query)
-	_gun_audio.burst(160.0, 0.07, 0.3, true)
+	_gun_audio.play_gun(160.0, 0.34)
+	if game_manager and game_manager.has_method("report_shot"):
+		game_manager.report_shot(global_position)
 	var hit_pt := to
 	if result:
 		hit_pt = result.position

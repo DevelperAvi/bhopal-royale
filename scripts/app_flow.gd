@@ -239,7 +239,10 @@ func _build_lobby() -> void:
 	outer.add_child(top_row)
 
 	var welcome := Label.new()
-	welcome.text = "Welcome, %s  (Level %d, %d XP)" % [player_name, PlayerProfile.level, PlayerProfile.xp]
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	var lvl: int = int(profile.get("level")) if profile != null else 1
+	var xp_val: int = int(profile.get("xp")) if profile != null else 0
+	welcome.text = "Welcome, %s  (Level %d, %d XP)" % [player_name, lvl, xp_val]
 	welcome.add_theme_font_size_override("font_size", 22)
 	welcome.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
 	welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL

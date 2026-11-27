@@ -35,6 +35,8 @@ var total_combatants: int = 0
 var kills: int = 0
 var safe_zone_center: Vector3 = Vector3.ZERO
 var safe_zone_radius: float
+var next_zone_center: Vector3 = Vector3.ZERO
+var next_zone_radius: float = 400.0
 var map_root: Node3D
 var loot_crates: Array = []
 var combatants: Array = []
@@ -43,6 +45,9 @@ var match_started: bool = false
 var match_elapsed: float = 0.0
 var zone_countdown: float = 45.0
 var zone_phase: int = 0
+var active_redzones: Array = []
+var shot_pings: Array = []
+var _airdrop_timer: Timer = null
 
 var plane: Node3D = null
 var plane_velocity: Vector3 = Vector3.ZERO
@@ -64,8 +69,8 @@ const LOOT_TABLE := [
 	# Weapons weighted 2x so guns/ammo come up roughly every other crate.
 	"assault_rifle", "assault_rifle", "sniper", "sniper", "shotgun", "shotgun",
 	"smg", "smg", "dmr", "dmr", "pistol", "pistol", "lmg", "lmg",
-	"medkit", "medkit", "armor1", "armor2", "armor3",
-	"bandage", "bandage", "helmet1", "helmet2", "helmet3",
+	"medkit", "medkit", "bandage", "bandage", "energy_drink", "energy_drink", "painkiller",
+	"armor1", "armor2", "armor3", "helmet1", "helmet2", "helmet3",
 	"scope_2x", "scope_4x", "scope_8x", "extended_mag",
 	"grenade_frag", "grenade_smoke", "grenade_flash"
 ]
@@ -146,12 +151,14 @@ func _start_match() -> void:
 		return
 	match_started = true
 	match_active = true
+	_compute_next_zone()
 	_spawn_plane()
 	for c in combatants:
 		if is_instance_valid(c) and c.has_method("on_match_started"):
 			c.on_match_started()
 	_start_shrink_timer()
 	_start_redzone_timer()
+	_start_airdrop_timer()
 	var player := get_tree().get_first_node_in_group("player")
 	if player and player.has_method("refresh_input_mode"):
 		player.refresh_input_mode()
@@ -164,6 +171,19 @@ func _process(delta: float) -> void:
 	zone_countdown = max(0.0, zone_countdown - delta)
 	_apply_zone_damage(delta)
 	_update_plane(delta)
+	for i in range(shot_pings.size() - 1, -1, -1):
+		shot_pings[i]["timer"] = float(shot_pings[i]["timer"]) - delta
+		if float(shot_pings[i]["timer"]) <= 0.0:
+			shot_pings.remove_at(i)
+	for i in range(active_redzones.size() - 1, -1, -1):
+		active_redzones[i]["timer"] = float(active_redzones[i]["timer"]) - delta
+		if float(active_redzones[i]["timer"]) <= 0.0:
+			active_redzones.remove_at(i)
+
+func report_shot(pos: Vector3) -> void:
+	shot_pings.append({"pos": pos, "timer": 2.2})
+	if shot_pings.size() > 24:
+		shot_pings.remove_at(0)
 
 func _reduce_shadow_cost() -> void:
 	var scene_root := _get_scene_root()
@@ -495,9 +515,16 @@ func _on_match_ended(won: bool) -> void:
 	stats.add_theme_font_size_override("font_size", 18)
 	vbox.add_child(stats)
 
-	PlayerProfile.record_match(player_kills, placement, won)
 	var xp_lbl := Label.new()
-	xp_lbl.text = "+%d XP  —  Level %d%s" % [PlayerProfile.last_xp_gain, PlayerProfile.level, "  (LEVEL UP!)" if PlayerProfile.last_leveled_up else ""]
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	if profile != null:
+		profile.call("record_match", player_kills, placement, won)
+		var xp_gain: int = int(profile.get("last_xp_gain"))
+		var lvl: int = int(profile.get("level"))
+		var leveled: bool = bool(profile.get("last_leveled_up"))
+		xp_lbl.text = "+%d XP  —  Level %d%s" % [xp_gain, lvl, "  (LEVEL UP!)" if leveled else ""]
+	else:
+		xp_lbl.text = "Match Complete"
 	xp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	xp_lbl.add_theme_font_size_override("font_size", 15)
 	xp_lbl.add_theme_color_override("font_color", Color(0.4, 0.95, 0.5))

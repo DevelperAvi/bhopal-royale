@@ -79,16 +79,37 @@ func _detonate() -> void:
 func _explode_frag() -> void:
 	var scene_root := _get_scene_root()
 	if scene_root:
+		var sfx := AudioSynth.spawn(scene_root)
+		sfx.global_position = global_position
+		sfx.play_impact(1.0)
 		var light := OmniLight3D.new()
 		light.light_color = Color(1.0, 0.5, 0.1)
 		light.light_energy = 8.0
-		light.omni_range = FRAG_RADIUS * 1.6
+		light.omni_range = FRAG_RADIUS * 1.8
 		scene_root.add_child(light)
 		light.global_position = global_position
+		var flash_vis := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = FRAG_RADIUS * 0.55
+		sph.height = FRAG_RADIUS * 1.1
+		flash_vis.mesh = sph
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color(1.0, 0.45, 0.1, 0.45)
+		fmat.emission_enabled = true
+		fmat.emission = Color(1.0, 0.35, 0.05)
+		fmat.emission_energy_multiplier = 2.0
+		fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flash_vis.material_override = fmat
+		scene_root.add_child(flash_vis)
+		flash_vis.global_position = global_position
 		var t := get_tree().create_timer(0.25)
 		t.timeout.connect(func():
 			if is_instance_valid(light):
 				light.queue_free()
+			if is_instance_valid(flash_vis):
+				flash_vis.queue_free()
+			if is_instance_valid(sfx):
+				sfx.queue_free()
 		)
 
 	var combatants := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot")

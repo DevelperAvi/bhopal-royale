@@ -2,7 +2,7 @@ extends CharacterBody3D
 class_name Player
 
 enum MoveState { PLANE, FREEFALL, PARACHUTE, GROUND, DRIVING }
-enum Stance { STAND, CROUCH, PRONE }
+enum Stance { STAND, CROUCH, SIT, PRONE }
 
 const WEAPON_TABLE := {
 	"assault_rifle": {
@@ -91,11 +91,22 @@ var last_attacker: Node = null
 var move_state: int = MoveState.GROUND
 var stance: int = Stance.STAND
 var is_crouching: bool = false
+var is_sitting: bool = false
 var is_proning: bool = false
+var is_walking_slow: bool = false
 var is_scoped: bool = false
 var auto_run: bool = false
 var freelook_active: bool = false
 var camera_default_fov: float = 75.0
+var lean_target: float = 0.0
+var lean_amount: float = 0.0
+var _touch_lean: float = 0.0
+var _body_yaw: float = 0.0
+var _turn_shuffle_phase: float = 0.0
+var _idle_time: float = 0.0
+var _drive_look_idle: float = 0.0
+var _cam_orbit_yaw: float = 0.0
+var _cam_orbit_pitch: float = -0.15
 
 # PUBG-style 2 Primary slots (0, 1) + Holster/Fists slot (2)
 var weapon_slots: Array = ["unarmed", "unarmed", "unarmed"]
@@ -428,21 +439,21 @@ func _build_hud() -> void:
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = hp
 	_hp_bar.custom_minimum_size = Vector2(320, 18)
-	_hp_bar.modulate = Color(0.25, 0.95, 0.4)
+	UITheme.style_progress_bar(_hp_bar, UITheme.COL_HEAL, 8)
 	_bottom_center.add_child(_hp_bar)
 
 	_armor_bar = ProgressBar.new()
 	_armor_bar.max_value = 100.0
 	_armor_bar.value = armor
 	_armor_bar.custom_minimum_size = Vector2(320, 12)
-	_armor_bar.modulate = Color(0.3, 0.75, 1.0)
+	UITheme.style_progress_bar(_armor_bar, UITheme.COL_UTILITY, 6)
 	_bottom_center.add_child(_armor_bar)
 
 	_stamina_bar = ProgressBar.new()
 	_stamina_bar.max_value = max_stamina
 	_stamina_bar.value = stamina
 	_stamina_bar.custom_minimum_size = Vector2(320, 8)
-	_stamina_bar.modulate = Color(1.0, 0.85, 0.25)
+	UITheme.style_progress_bar(_stamina_bar, UITheme.COL_GOLD, 4)
 	_bottom_center.add_child(_stamina_bar)
 
 	_weapon_label = Label.new()
@@ -618,6 +629,11 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	_slots_label.visible = not touch_on
 
 	_hp_bar.value = hp
+	var hp_frac: float = hp / max(max_hp, 1.0)
+	var hp_col: Color = UITheme.COL_HEAL if hp_frac > 0.5 else (UITheme.COL_THROW if hp_frac > 0.25 else UITheme.COL_DANGER)
+	var hp_fill: StyleBoxFlat = _hp_bar.get_theme_stylebox("fill")
+	if hp_fill and hp_fill.bg_color != hp_col:
+		UITheme.style_progress_bar(_hp_bar, hp_col, 8)
 	_armor_bar.max_value = max(armor_capacity, 1.0)
 	_armor_bar.value = armor
 	_stamina_bar.value = stamina
@@ -632,7 +648,7 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	if current_weapon == "assault_rifle":
 		mode_str = " [AUTO]" if fire_mode_auto.get("assault_rifle", true) else " [SINGLE]"
 	var ammo_str := "%d/%d" % [ammo.get(current_weapon, 0), reserve_ammo.get(current_weapon, 0)] if current_weapon != "unarmed" else "--"
-	var stance_str := "PRONE" if is_proning else ("CROUCH" if is_crouching else "STAND")
+	var stance_str := "PRONE" if is_proning else ("SIT" if is_sitting else ("CROUCH" if is_crouching else ("WALK" if is_walking_slow else "STAND")))
 	_weapon_label.text = "%s (%s)%s%s | %s | Med:%d Bnd:%d | Arm:%d Hlm:%d | %s:%d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, status_str, stance_str, medkits, bandages, int(armor), int(helmet), active_throwable.capitalize(), throwables.get(active_throwable, 0)]
 
 	var s_parts: Array = []
@@ -674,8 +690,14 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		MoveState.PARACHUTE:
 			_prompt_label.text = "PARACHUTE — ALT: %.0fm (WASD Steer | Alt Free-Look)" % _height_above_ground()
 		MoveState.DRIVING:
-			var vname: String = current_vehicle.get_display_name() if current_vehicle and is_instance_valid(current_vehicle) and current_vehicle.has_method("get_display_name") else "Vehicle"
-			_prompt_label.text = "DRIVING %s — [F / E] Exit | [SPACE] Brake | [H] Horn" % vname.to_upper()
+			if current_vehicle and is_instance_valid(current_vehicle):
+				var vname: String = current_vehicle.get_display_name() if current_vehicle.has_method("get_display_name") else "Vehicle"
+				var kmh: float = current_vehicle.get_speed_kmh() if current_vehicle.has_method("get_speed_kmh") else 0.0
+				var vhp: float = float(current_vehicle.get("hp")) if current_vehicle.get("hp") != null else 100.0
+				var vmax: float = float(current_vehicle.get("max_hp")) if current_vehicle.get("max_hp") != null else 100.0
+				_prompt_label.text = "%s | %.0f km/h | HP %d/%d | [F] Exit | [SPACE] Brake | [SHIFT] Boost | [L] Lights | [H] Horn" % [vname.to_upper(), kmh, int(vhp), int(vmax)]
+			else:
+				_prompt_label.text = "DRIVING — [F] Exit"
 		MoveState.GROUND:
 			_update_nearby_interactable()
 			if is_scoped and weapon_scope.get(current_weapon, 0) >= 1:
@@ -683,10 +705,10 @@ func _refresh_hud(delta: float = 0.0) -> void:
 			elif _nearby_interactable:
 				if _nearby_interactable.is_in_group("loot_crate"):
 					var lt: String = _nearby_interactable.get("loot_type")
-					_prompt_label.text = "[F / E] Pick up %s" % lt.replace("_", " ").capitalize()
+					_prompt_label.text = "[F] Pick up %s" % lt.replace("_", " ").capitalize()
 				elif _nearby_interactable.is_in_group("vehicle"):
 					var vname: String = _nearby_interactable.get_display_name() if _nearby_interactable.has_method("get_display_name") else "Auto-Rickshaw"
-					_prompt_label.text = "[F / E] Drive %s" % vname
+					_prompt_label.text = "[F] Drive %s" % vname
 			elif auto_run:
 				_prompt_label.text = "AUTO-RUN ON ([=] or S to Cancel)"
 			else:
@@ -727,7 +749,13 @@ func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
 func apply_look_delta(delta: Vector2) -> void:
 	var zoom_scale: float = camera.fov / max(camera_default_fov, 1.0)
 	var sens := mouse_sensitivity * zoom_scale
-	if move_state == MoveState.PLANE or freelook_active:
+	if move_state == MoveState.DRIVING:
+		_cam_orbit_yaw = wrapf(_cam_orbit_yaw - delta.x * sens, -PI, PI)
+		_cam_orbit_pitch = clamp(_cam_orbit_pitch - delta.y * sens, -0.85, 0.45)
+		_drive_look_idle = 0.0
+		spring_arm.rotation.y = _cam_orbit_yaw
+		spring_arm.rotation.x = _cam_orbit_pitch
+	elif move_state == MoveState.PLANE or freelook_active:
 		spring_arm.rotation.y = wrapf(spring_arm.rotation.y - delta.x * sens, -PI, PI)
 		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
 	else:
@@ -802,7 +830,7 @@ func request_jump() -> void:
 			if is_proning:
 				_set_stance(Stance.CROUCH)
 				return
-			if is_crouching:
+			if is_sitting or is_crouching:
 				_set_stance(Stance.STAND)
 				return
 			if is_on_floor():
@@ -822,14 +850,20 @@ func _try_vault_ledge() -> void:
 func _set_stance(new_stance: int) -> void:
 	stance = new_stance
 	is_crouching = (stance == Stance.CROUCH)
+	is_sitting = (stance == Stance.SIT)
 	is_proning = (stance == Stance.PRONE)
-	if is_proning:
+	if is_proning or is_sitting:
 		auto_run = false
+	if is_proning:
+		_touch_lean = 0.0
 	if collision_shape and collision_shape.shape is CapsuleShape3D:
 		var cap := collision_shape.shape as CapsuleShape3D
 		if is_proning:
-			cap.height = 0.75
-			collision_shape.position.y = 0.38
+			cap.height = 0.72
+			collision_shape.position.y = 0.36
+		elif is_sitting:
+			cap.height = 1.02
+			collision_shape.position.y = 0.51
 		elif is_crouching:
 			cap.height = 1.25
 			collision_shape.position.y = 0.63
@@ -841,9 +875,22 @@ func request_crouch_toggle() -> void:
 	if move_state == MoveState.GROUND:
 		_set_stance(Stance.STAND if is_crouching else Stance.CROUCH)
 
+func request_sit_toggle() -> void:
+	if move_state == MoveState.GROUND:
+		_set_stance(Stance.STAND if is_sitting else Stance.SIT)
+
 func request_prone_toggle() -> void:
 	if move_state == MoveState.GROUND:
 		_set_stance(Stance.STAND if is_proning else Stance.PRONE)
+
+func request_walk_toggle() -> void:
+	is_walking_slow = not is_walking_slow
+	if is_walking_slow:
+		auto_run = false
+
+func request_lean_toggle(dir: float) -> void:
+	if move_state == MoveState.GROUND and not is_proning:
+		_touch_lean = 0.0 if absf(_touch_lean - dir) < 0.1 else dir
 
 func request_fire_mode_toggle() -> void:
 	if current_weapon == "assault_rifle":
@@ -932,10 +979,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		freelook_active = true
 	elif event.is_action_released("freelook"):
 		freelook_active = false
-		if move_state != MoveState.PLANE:
+		if move_state != MoveState.PLANE and move_state != MoveState.DRIVING:
 			spring_arm.rotation.y = 0.0
 
 	if move_state == MoveState.DRIVING:
+		if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			apply_look_delta(event.relative)
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			var touch_ui_on := _touch_hud != null and _touch_hud.visible
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and not touch_ui_on and event.pressed and not get_tree().paused:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if event.is_action_pressed("interact") or event.is_action_pressed("skydive"):
 			request_interact()
 		return
@@ -971,8 +1024,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		request_jump()
 	elif event.is_action_pressed("crouch"):
 		request_crouch_toggle()
+	elif event.is_action_pressed("sit"):
+		request_sit_toggle()
 	elif event.is_action_pressed("prone"):
 		request_prone_toggle()
+	elif event.is_action_pressed("lean_left") or event.is_action_pressed("lean_right"):
+		_touch_lean = 0.0
 	elif event.is_action_pressed("holster"):
 		request_holster_toggle()
 	elif event.is_action_pressed("fire_mode"):
@@ -1014,7 +1071,8 @@ func _toggle_pause_menu() -> void:
 	_pause_layer.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(320, 240)
+	panel.custom_minimum_size = Vector2(320, 320)
+	UITheme.apply_panel(panel, UITheme.COL_GOLD, 18)
 	center.add_child(panel)
 
 	var vbox := VBoxContainer.new()
@@ -1026,26 +1084,42 @@ func _toggle_pause_menu() -> void:
 	lbl.text = "PAUSED"
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_size_override("font_size", 24)
+	UITheme.apply_gold_text(lbl)
 	vbox.add_child(lbl)
 
 	var resume_btn := Button.new()
 	resume_btn.text = "Resume Match"
 	resume_btn.custom_minimum_size = Vector2(230, 40)
+	UITheme.apply_action_button(resume_btn, UITheme.COL_HEAL, 14, 15)
 	resume_btn.pressed.connect(_toggle_pause_menu)
 	vbox.add_child(resume_btn)
 
 	var touch_btn := Button.new()
 	touch_btn.text = "Toggle Touch Controls (F2)"
 	touch_btn.custom_minimum_size = Vector2(230, 40)
+	UITheme.apply_action_button(touch_btn, UITheme.COL_UTILITY, 14, 14)
 	touch_btn.pressed.connect(func():
 		if _touch_hud:
 			_touch_hud.visible = not _touch_hud.visible
 	)
 	vbox.add_child(touch_btn)
 
+	if _touch_hud:
+		var hud_edit_btn := Button.new()
+		hud_edit_btn.text = "Customize HUD Layout"
+		hud_edit_btn.custom_minimum_size = Vector2(230, 40)
+		UITheme.apply_action_button(hud_edit_btn, UITheme.COL_GOLD, 14, 14)
+		hud_edit_btn.pressed.connect(func():
+			_touch_hud.visible = true
+			_toggle_pause_menu()
+			_touch_hud.enter_edit_mode()
+		)
+		vbox.add_child(hud_edit_btn)
+
 	var restart_btn := Button.new()
 	restart_btn.text = "Restart Match"
 	restart_btn.custom_minimum_size = Vector2(230, 40)
+	UITheme.apply_action_button(restart_btn, UITheme.COL_THROW, 14, 15)
 	restart_btn.pressed.connect(func():
 		get_tree().paused = false
 		get_tree().reload_current_scene()
@@ -1055,6 +1129,7 @@ func _toggle_pause_menu() -> void:
 	var quit_btn := Button.new()
 	quit_btn.text = "Quit Game"
 	quit_btn.custom_minimum_size = Vector2(230, 40)
+	UITheme.apply_action_button(quit_btn, UITheme.COL_DANGER, 14, 15)
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	vbox.add_child(quit_btn)
 
@@ -1083,7 +1158,7 @@ func _physics_process(delta: float) -> void:
 		_recoil_recover_x -= rx
 		_recoil_recover_y -= ry
 
-	if not freelook_active and move_state != MoveState.PLANE and abs(spring_arm.rotation.y) > 0.001:
+	if not freelook_active and move_state != MoveState.PLANE and move_state != MoveState.DRIVING and abs(spring_arm.rotation.y) > 0.001:
 		spring_arm.rotation.y = lerp_angle(spring_arm.rotation.y, 0.0, min(1.0, delta * 12.0))
 
 	if _reload_timer > 0.0:
@@ -1099,7 +1174,7 @@ func _physics_process(delta: float) -> void:
 
 	match move_state:
 		MoveState.DRIVING:
-			pass
+			_process_driving(delta)
 		MoveState.PLANE:
 			_process_plane(delta)
 		MoveState.FREEFALL:
@@ -1109,6 +1184,21 @@ func _physics_process(delta: float) -> void:
 		MoveState.GROUND:
 			_process_ground(delta)
 	_refresh_hud(delta)
+
+func _process_driving(delta: float) -> void:
+	if not current_vehicle or not is_instance_valid(current_vehicle):
+		exit_vehicle(global_position + Vector3(0, 1.0, 0))
+		return
+	global_position = current_vehicle.global_position
+	var v_spd: float = current_vehicle.linear_velocity.length() if current_vehicle is RigidBody3D else 0.0
+	_drive_look_idle += delta
+	if _drive_look_idle > 2.2 and v_spd > 5.0 and not freelook_active:
+		_cam_orbit_yaw = lerp_angle(_cam_orbit_yaw, 0.0, minf(1.0, 2.5 * delta))
+		_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.15, minf(1.0, 2.5 * delta))
+	spring_arm.rotation.y = _cam_orbit_yaw
+	spring_arm.rotation.x = _cam_orbit_pitch
+	var steer_val: float = float(current_vehicle.get("steering")) if current_vehicle.get("steering") != null else 0.0
+	Characters.animate(rig_parts, 0.0, 0.0, false, false, false, false, false, false, 0.0, false, true, -steer_val * 1.5, _cam_orbit_yaw * 0.4, _cam_orbit_pitch * 0.4)
 
 func _process_plane(_delta: float) -> void:
 	if game_manager and game_manager.plane and is_instance_valid(game_manager.plane):
@@ -1256,8 +1346,8 @@ func _land() -> void:
 	move_state = MoveState.GROUND
 	velocity = Vector3.ZERO
 	_max_fall_speed_seen = 0.0
-	model_root.rotation.x = 0.0
-	model_root.rotation.z = 0.0
+	_body_yaw = rotation.y
+	model_root.rotation = Vector3(0.0, PI, 0.0)
 	spring_arm.position = Vector3(0.55, 1.65, 0.0)
 	spring_arm.spring_length = 4.0
 	_cam_base_y = 1.65
@@ -1268,7 +1358,23 @@ func _land() -> void:
 	_wind_audio.stop_continuous()
 	_footstep_audio.burst(100.0, 0.12, 0.35, true)
 
+func _ground_slope_pitch() -> float:
+	var space := get_world_3d().direct_space_state
+	var fwd_flat := -Vector3(sin(_body_yaw), 0.0, cos(_body_yaw))
+	var f_pos := global_position + fwd_flat * 0.55 + Vector3(0.0, 0.65, 0.0)
+	var b_pos := global_position - fwd_flat * 0.55 + Vector3(0.0, 0.65, 0.0)
+	var qf := PhysicsRayQueryParameters3D.create(f_pos, f_pos + Vector3(0.0, -1.6, 0.0))
+	qf.exclude = [self]
+	var qb := PhysicsRayQueryParameters3D.create(b_pos, b_pos + Vector3(0.0, -1.6, 0.0))
+	qb.exclude = [self]
+	var rf := space.intersect_ray(qf)
+	var rb := space.intersect_ray(qb)
+	if rf and rb:
+		return clampf(-atan2(float(rf.position.y) - float(rb.position.y), 1.10), -0.45, 0.45)
+	return 0.0
+
 func _process_ground(delta: float) -> void:
+	_idle_time += delta
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 		_max_fall_speed_seen = min(_max_fall_speed_seen, velocity.y)
@@ -1293,16 +1399,26 @@ func _process_ground(delta: float) -> void:
 	var input_dir := (kb + _touch_move).limit_length(1.0)
 	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 
-	var sprinting := (Input.is_action_pressed("sprint") or _auto_sprint_touch or auto_run) and stamina > 0.0 and not is_crouching and not is_proning and not is_scoped and input_dir.y < -0.2
-	var current_speed := walk_speed * speed_mult
+	var slow_walk: bool = Input.is_action_pressed("walk") or is_walking_slow or (_touch_move.length() > 0.05 and _touch_move.length() < 0.48)
+	var sprinting := (Input.is_action_pressed("sprint") or _auto_sprint_touch or auto_run) and stamina > 0.0 and not is_crouching and not is_proning and not is_scoped and not slow_walk and input_dir.y < -0.2
+	if sprinting and is_sitting:
+		_set_stance(Stance.STAND)
+	elif is_sitting and input_dir.length() > 0.65:
+		_set_stance(Stance.STAND)
+
+	var current_speed: float = walk_speed * speed_mult
 	if current_weapon == "unarmed":
 		current_speed *= 1.10 # PUBG unarmed sprint boost
-	if is_proning:
+	if is_sitting:
+		current_speed = 0.0
+	elif is_proning:
 		current_speed *= 0.38
 	elif is_crouching:
 		current_speed *= 0.60
 	elif is_scoped:
-		current_speed *= 0.65
+		current_speed *= 0.62
+	elif slow_walk:
+		current_speed *= 0.48
 
 	if sprinting:
 		current_speed *= sprint_multiplier
@@ -1310,45 +1426,83 @@ func _process_ground(delta: float) -> void:
 	else:
 		stamina = min(max_stamina, stamina + 12.0 * delta)
 
+	# Lean input (Q / E or touch lean buttons; cancelled during sprint or prone)
+	var kb_lean: float = Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left")
+	if is_proning or sprinting:
+		lean_target = 0.0
+	elif absf(kb_lean) > 0.05:
+		lean_target = kb_lean
+	else:
+		lean_target = _touch_lean
+	lean_amount = lerpf(lean_amount, lean_target, minf(1.0, 12.0 * delta))
+
 	var accel_rate := 16.0 if is_on_floor() else 3.5
-	if direction != Vector3.ZERO:
+	if direction != Vector3.ZERO and current_speed > 0.0:
 		velocity.x = move_toward(velocity.x, direction.x * current_speed, current_speed * accel_rate * delta)
 		velocity.z = move_toward(velocity.z, direction.z * current_speed, current_speed * accel_rate * delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, current_speed * accel_rate * delta)
-		velocity.z = move_toward(velocity.z, 0.0, current_speed * accel_rate * delta)
+		velocity.x = move_toward(velocity.x, 0.0, maxf(walk_speed, current_speed) * accel_rate * delta)
+		velocity.z = move_toward(velocity.z, 0.0, maxf(walk_speed, current_speed) * accel_rate * delta)
 
 	move_and_slide()
 
 	if hp_regen > 0.0 and hp < max_hp:
 		hp = min(max_hp, hp + hp_regen * delta)
 
-	var flat_speed := Vector2(velocity.x, velocity.z).length()
-	var moving := flat_speed > 0.3
+	var flat_speed: float = Vector2(velocity.x, velocity.z).length()
+	var moving: bool = flat_speed > 0.25 and not is_sitting
+
+	# Natural human lower-body lag + turn-around foot pivot
+	var prev_body_yaw: float = _body_yaw
+	var yaw_gap: float = angle_difference(_body_yaw, rotation.y)
+	if moving:
+		# Lower body angles slightly into strafe while upper torso keeps facing aim
+		var strafe_angle: float = clampf(-input_dir.x * 0.35, -0.45, 0.45) if not is_scoped else 0.0
+		var desired_yaw: float = rotation.y + strafe_angle
+		_body_yaw = lerp_angle(_body_yaw, desired_yaw, minf(1.0, 11.0 * delta))
+	elif absf(yaw_gap) > deg_to_rad(38.0) or absf(lean_target) > 0.1 or is_proning:
+		_body_yaw = lerp_angle(_body_yaw, rotation.y, minf(1.0, 7.5 * delta))
+
+	var body_turn_rate: float = absf(angle_difference(prev_body_yaw, _body_yaw)) / maxf(delta, 0.001)
 	if moving and is_on_floor():
-		_anim_phase += delta * (10.5 if sprinting else 6.5)
+		var stride_spd: float = clampf(flat_speed / maxf(walk_speed, 0.1), 0.35, 1.8)
+		_anim_phase += delta * (4.2 + stride_spd * 4.0)
 		_footstep_timer -= delta
 		if _footstep_timer <= 0.0:
-			_footstep_audio.burst(90.0, 0.06, 0.14 if is_crouching or is_proning else 0.22, true)
-			_footstep_timer = 0.25 if sprinting else 0.42
+			var step_vol: float = 0.08 if slow_walk else (0.13 if is_crouching or is_proning else 0.22)
+			_footstep_audio.burst(90.0, 0.06, step_vol, true)
+			_footstep_timer = 0.26 if sprinting else (0.58 if slow_walk else 0.42)
+	elif body_turn_rate > 0.65 and is_on_floor():
+		_anim_phase += delta * clampf(body_turn_rate * 2.5, 4.0, 11.0)
 
-	var equip_frac: float = clamp(_equip_timer / EQUIP_DURATION, 0.0, 1.0)
-	Characters.animate(rig_parts, _anim_phase, current_speed / max(walk_speed, 0.1), moving, false, current_weapon != "unarmed", is_crouching, is_proning, is_scoped, equip_frac)
+	var rel_aim_yaw: float = angle_difference(_body_yaw, rotation.y)
+	model_root.rotation.y = wrapf(PI + angle_difference(rotation.y, _body_yaw), -PI, PI)
+
+	var slope_p: float = _ground_slope_pitch() if is_proning else 0.0
+	var equip_frac: float = clampf(_equip_timer / EQUIP_DURATION, 0.0, 1.0)
+	Characters.animate(
+		rig_parts, _anim_phase, flat_speed / maxf(walk_speed, 0.1),
+		moving, false, current_weapon != "unarmed", is_crouching, is_proning, is_scoped, equip_frac,
+		is_sitting, false, lean_amount, rel_aim_yaw, spring_arm.rotation.x, input_dir.x,
+		body_turn_rate, slope_p, _idle_time
+	)
 
 	if not is_on_floor():
 		_bloom = max(_bloom, 0.8)
 	elif moving:
-		_bloom = max(_bloom, 0.55 if sprinting else 0.28)
+		_bloom = max(_bloom, 0.55 if sprinting else (0.14 if slow_walk else 0.28))
 
-	var target_cam_y := 0.50 if is_proning else (1.12 if is_crouching else 1.65)
-	_cam_base_y = lerp(_cam_base_y, target_cam_y, 10.0 * delta)
+	var target_cam_y: float = 0.48 if is_proning else (0.78 if is_sitting else (1.12 if is_crouching else 1.65))
+	_cam_base_y = lerpf(_cam_base_y, target_cam_y, minf(1.0, 10.0 * delta))
 
-	var bob := 0.0
+	var bob: float = 0.0
 	if moving and is_on_floor():
-		_bob_timer += delta * (11.0 if sprinting else 7.5)
-		bob = sin(_bob_timer) * (0.038 if sprinting else 0.02)
-	_land_dip = lerp(_land_dip, 0.0, min(1.0, delta * 8.0))
+		_bob_timer += delta * (11.0 if sprinting else (5.0 if slow_walk else 7.5))
+		bob = sin(_bob_timer) * (0.038 if sprinting else (0.010 if slow_walk else 0.02))
+	_land_dip = lerpf(_land_dip, 0.0, minf(1.0, delta * 8.0))
 	spring_arm.position.y = _cam_base_y + bob - _land_dip
+	spring_arm.position.x = lerpf(spring_arm.position.x, 0.55 + lean_amount * 0.48, minf(1.0, delta * 12.0))
+	spring_arm.rotation.z = lerpf(spring_arm.rotation.z, -lean_amount * deg_to_rad(2.6), minf(1.0, delta * 12.0))
 
 	if _fire_held:
 		_fire()
@@ -1376,7 +1530,7 @@ func _fire() -> void:
 		ammo[current_weapon] -= 1
 
 	var space_state := get_world_3d().direct_space_state
-	var stance_mult := 0.50 if is_proning else (0.72 if is_crouching else 1.0)
+	var stance_mult := 0.48 if is_proning else (0.68 if is_sitting else (0.72 if is_crouching else 1.0))
 	var move_mult := 1.0 if Vector2(velocity.x, velocity.z).length() < 0.3 else 1.5
 	var air_mult := 1.0 if is_on_floor() else 2.2
 	var scope_tier: int = weapon_scope.get(current_weapon, 0)
@@ -1393,7 +1547,8 @@ func _fire() -> void:
 	var aim_res := space_state.intersect_ray(aim_q)
 	var base_target: Vector3 = aim_res.position if aim_res else (cam_from + cam_dir * weapon_range)
 
-	var chest_origin := global_position + Vector3(0, 0.45 if is_proning else (1.0 if is_crouching else 1.4), 0)
+	var chest_h: float = 0.42 if is_proning else (0.72 if is_sitting else (1.0 if is_crouching else 1.4))
+	var chest_origin := global_position + Vector3(0, chest_h, 0) + global_transform.basis.x * (lean_amount * 0.42)
 	var base_dir := (base_target - chest_origin).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = cam_dir
@@ -1402,7 +1557,7 @@ func _fire() -> void:
 		_gun_audio.burst(110.0, 0.06, 0.25, true)
 	else:
 		_spawn_muzzle_flash()
-		_gun_audio.burst(220.0 if current_weapon == "sniper" else 160.0, 0.07, 0.4, true)
+		_gun_audio.play_gun(220.0 if current_weapon == "sniper" else 160.0, 0.44)
 
 	var hit_any := false
 	var headshot_any := false
@@ -1665,27 +1820,49 @@ func request_throw_grenade() -> void:
 func apply_flashbang(intensity: float) -> void:
 	_flash_alpha = max(_flash_alpha, intensity)
 
-func enter_vehicle(vehicle: Node3D, _seat: Node3D) -> void:
+func enter_vehicle(vehicle: Node3D, seat: Node3D) -> void:
 	move_state = MoveState.DRIVING
 	current_vehicle = vehicle
 	auto_run = false
+	_touch_lean = 0.0
+	lean_amount = 0.0
+	lean_target = 0.0
 	_set_scoped(false)
 	_set_stance(Stance.STAND)
-	visible = false
+	visible = true
+	if collision_shape:
+		collision_shape.disabled = true
 	set_collision_layer_value(1, false)
 	set_collision_mask_value(1, false)
+	if model_root and is_instance_valid(model_root) and seat and is_instance_valid(seat):
+		model_root.get_parent().remove_child(model_root)
+		seat.add_child(model_root)
+		model_root.position = Vector3.ZERO
+		model_root.rotation = Vector3.ZERO
+	_cam_orbit_yaw = 0.0
+	_cam_orbit_pitch = -0.15
+	_drive_look_idle = 0.0
 	spring_arm.get_parent().remove_child(spring_arm)
 	vehicle.camera_mount.add_child(spring_arm)
 	spring_arm.position = Vector3.ZERO
-	spring_arm.rotation = Vector3.ZERO
+	spring_arm.rotation = Vector3(_cam_orbit_pitch, _cam_orbit_yaw, 0.0)
 	spring_arm.spring_length = 4.6
 
 func exit_vehicle(drop_pos: Vector3) -> void:
 	move_state = MoveState.GROUND
 	current_vehicle = null
+	if model_root and is_instance_valid(model_root) and model_root.get_parent() != self:
+		model_root.get_parent().remove_child(model_root)
+		add_child(model_root)
+	if model_root and is_instance_valid(model_root):
+		model_root.position = Vector3.ZERO
+		model_root.rotation = Vector3(0.0, PI, 0.0)
+	_body_yaw = rotation.y
 	global_position = drop_pos
 	velocity = Vector3.ZERO
 	visible = true
+	if collision_shape:
+		collision_shape.disabled = false
 	set_collision_layer_value(1, true)
 	set_collision_mask_value(1, true)
 	spring_arm.get_parent().remove_child(spring_arm)
@@ -1729,6 +1906,9 @@ func _die() -> void:
 		scene_root.add_child(camera)
 		camera.global_transform = cam_tf
 		camera.current = true
+
+	if model_root and is_instance_valid(model_root) and model_root.get_parent() != self:
+		model_root.queue_free()
 
 	if current_vehicle and is_instance_valid(current_vehicle) and current_vehicle.has_method("request_exit"):
 		current_vehicle.driver = null

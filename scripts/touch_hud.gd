@@ -1,7 +1,45 @@
 extends CanvasLayer
 class_name TouchHUD
 
+const LAYOUT_SAVE_PATH := "user://hud_layout.save"
+
+# Default screen positions for every draggable element, keyed by name.
+# Editing the layout just overrides these per-key in `_layout`.
+const DEFAULT_LAYOUT := {
+	"stick": Vector2(36, -190),
+	"fire_left": Vector2(55, -285),
+	"fire_right": Vector2(200, 108),
+	"scope": Vector2(215, 32),
+	"jump": Vector2(115, 102),
+	"crouch": Vector2(115, 166),
+	"prone": Vector2(30, 166),
+	"reload": Vector2(125, 32),
+	"loot": Vector2(30, 32),
+	"med": Vector2(30, 102),
+	"mode": Vector2(215, -24),
+	"bandage": Vector2(30, -24),
+	"grenade": Vector2(125, -24),
+	"bag": Vector2(125, -80),
+	"walk": Vector2(30, -80),
+	"lean_l": Vector2(-46, 32),
+	"lean_r": Vector2(-46, 88),
+	"sit": Vector2(-46, 144),
+	"slots": Vector2(-145, -66)
+}
+
 var player: Node = null
+var _layout: Dictionary = {}
+var _draggables: Dictionary = {} # key -> Control
+var _original_filters: Dictionary = {} # key -> Control.MouseFilter
+
+var _edit_mode: bool = false
+var _drag_key: String = ""
+var _drag_touch_index: int = -1
+var _drag_start_touch: Vector2 = Vector2.ZERO
+var _drag_start_pos: Vector2 = Vector2.ZERO
+
+var _edit_banner: Control = null
+var _menu_btn: Button = null
 
 var _stick_bg: Control
 var _stick_knob: Control
@@ -25,12 +63,44 @@ var _reload_btn: Button
 var _mode_btn: Button
 var _grenade_btn: Button
 var _bandage_btn: Button
+var _crouch_btn: Button
+var _prone_btn: Button
+var _sit_btn: Button
+var _walk_btn: Button
+var _lean_l_btn: Button
+var _lean_r_btn: Button
 var _slot_btns: Array = []
+var _slots_row: Control
 
 func bind_player(p: Node) -> void:
 	player = p
+	_load_layout()
 	_build()
 	visible = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
+
+func _pos(key: String) -> Vector2:
+	return _layout.get(key, DEFAULT_LAYOUT[key])
+
+func _load_layout() -> void:
+	if not FileAccess.file_exists(LAYOUT_SAVE_PATH):
+		return
+	var f := FileAccess.open(LAYOUT_SAVE_PATH, FileAccess.READ)
+	if not f:
+		return
+	var data = f.get_var()
+	f.close()
+	if typeof(data) == TYPE_DICTIONARY:
+		_layout = data
+
+func _save_layout() -> void:
+	var f := FileAccess.open(LAYOUT_SAVE_PATH, FileAccess.WRITE)
+	if not f:
+		return
+	f.store_var(_layout)
+	f.close()
+
+func _register(key: String, control: Control) -> void:
+	_draggables[key] = control
 
 func _build() -> void:
 	layer = 5
@@ -40,30 +110,32 @@ func _build() -> void:
 	_stick_bg.anchor_top = 1.0
 	_stick_bg.anchor_right = 0.0
 	_stick_bg.anchor_bottom = 1.0
-	_stick_bg.offset_left = 36.0
-	_stick_bg.offset_top = -190.0
-	_stick_bg.offset_right = 176.0
-	_stick_bg.offset_bottom = -50.0
+	_stick_bg.position = _pos("stick")
+	_stick_bg.size = Vector2(140, 140)
 	_stick_bg.mouse_filter = Control.MOUSE_FILTER_PASS
 	_stick_bg.draw.connect(func():
-		_stick_bg.draw_circle(STICK_CENTER, STICK_RADIUS, Color(1, 1, 1, 0.16))
-		_stick_bg.draw_arc(STICK_CENTER, STICK_RADIUS, 0, TAU, 32, Color(1, 1, 1, 0.35), 1.5)
+		_stick_bg.draw_circle(STICK_CENTER, STICK_RADIUS, Color(0.05, 0.08, 0.1, 0.35))
+		_stick_bg.draw_arc(STICK_CENTER, STICK_RADIUS, 0, TAU, 40, UITheme.COL_UTILITY.lightened(0.2), 2.0)
+		_stick_bg.draw_arc(STICK_CENTER, STICK_RADIUS - 10.0, 0, TAU, 40, Color(1, 1, 1, 0.15), 1.0)
 	)
 	_stick_bg.gui_input.connect(_on_stick_input)
 	add_child(_stick_bg)
+	_register("stick", _stick_bg)
 
 	_stick_knob = Control.new()
-	_stick_knob.offset_left = 50.0
-	_stick_knob.offset_top = 50.0
-	_stick_knob.offset_right = 90.0
-	_stick_knob.offset_bottom = 90.0
+	_stick_knob.position = Vector2(50, 50)
+	_stick_knob.size = Vector2(40, 40)
 	_stick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stick_knob.draw.connect(func(): _stick_knob.draw_circle(Vector2(20, 20), 20.0, Color(1, 1, 1, 0.55)))
+	_stick_knob.draw.connect(func():
+		_stick_knob.draw_circle(Vector2(20, 20), 20.0, Color(0.9, 0.92, 0.95, 0.55))
+		_stick_knob.draw_circle(Vector2(16, 16), 7.0, Color(1, 1, 1, 0.35))
+		_stick_knob.draw_arc(Vector2(20, 20), 20.0, 0, TAU, 32, UITheme.COL_UTILITY, 1.5)
+	)
 	_stick_bg.add_child(_stick_knob)
 
-	# PUBG Mobile Left Fire button (shoot with left thumb while aiming with right thumb)
-	_left_fire_btn = _make_fire_pad(Vector2(55, -285), Vector2(76, 76), true)
+	_left_fire_btn = _make_fire_pad("fire_left", Vector2(76, 76), true)
 	add_child(_left_fire_btn)
+	_register("fire_left", _left_fire_btn)
 
 	_look_zone = Control.new()
 	_look_zone.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -77,24 +149,27 @@ func _build() -> void:
 	buttons.anchor_top = 1.0
 	buttons.anchor_right = 1.0
 	buttons.anchor_bottom = 1.0
-	buttons.offset_left = -335.0
+	buttons.offset_left = -395.0
 	buttons.offset_top = -255.0
 	buttons.offset_right = -18.0
 	buttons.offset_bottom = -18.0
 	buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(buttons)
 
-	# PUBG Mobile Right Fire button: supports holding AND dragging thumb to aim while firing
-	_right_fire_btn = _make_fire_pad(Vector2(200, 108), Vector2(98, 98), false)
+	_right_fire_btn = _make_fire_pad("fire_right", Vector2(98, 98), false, buttons)
 	buttons.add_child(_right_fire_btn)
+	_register("fire_right", _right_fire_btn)
 
-	_scope_btn = _add_tap_button(buttons, "ADS", Vector2(215, 32), Vector2(76, 56), func(): player.request_scope_toggle())
+	_scope_btn = _add_tap_button(buttons, "scope", "ADS", Vector2(76, 56), UITheme.COL_UTILITY, func(): player.request_scope_toggle())
 
 	_jump_btn = Button.new()
 	_jump_btn.text = "JUMP"
-	_jump_btn.position = Vector2(115, 102)
+	_jump_btn.position = _pos("jump")
 	_jump_btn.size = Vector2(74, 54)
+	UITheme.apply_action_button(_jump_btn, UITheme.COL_NEUTRAL, 26)
 	_jump_btn.button_down.connect(func():
+		if _edit_mode:
+			return
 		if player.move_state == 4: # DRIVING
 			player.set_brake_held(true)
 		else:
@@ -105,15 +180,29 @@ func _build() -> void:
 			player.set_brake_held(false)
 	)
 	buttons.add_child(_jump_btn)
+	_register("jump", _jump_btn)
 
-	_add_tap_button(buttons, "CROUCH", Vector2(115, 166), Vector2(74, 46), func(): player.request_crouch_toggle())
-	_add_tap_button(buttons, "PRONE", Vector2(30, 166), Vector2(74, 46), func(): player.request_prone_toggle())
+	_crouch_btn = _add_tap_button(buttons, "crouch", "CROUCH", Vector2(74, 46), UITheme.COL_NEUTRAL, func(): player.request_crouch_toggle())
+	_prone_btn = _add_tap_button(buttons, "prone", "PRONE", Vector2(74, 46), UITheme.COL_NEUTRAL, func(): player.request_prone_toggle())
+	_sit_btn = _add_tap_button(buttons, "sit", "SIT", Vector2(56, 46), UITheme.COL_NEUTRAL, func():
+		if player.move_state == 4:
+			if player.current_vehicle and is_instance_valid(player.current_vehicle) and player.current_vehicle.has_method("toggle_headlights"):
+				player.current_vehicle.toggle_headlights()
+		else:
+			player.request_sit_toggle()
+	)
+	_walk_btn = _add_tap_button(buttons, "walk", "WALK", Vector2(74, 42), UITheme.COL_NEUTRAL, func(): player.request_walk_toggle())
+	_lean_l_btn = _add_tap_button(buttons, "lean_l", "<Q", Vector2(56, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(-1.0))
+	_lean_r_btn = _add_tap_button(buttons, "lean_r", "E>", Vector2(56, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(1.0))
 
 	_reload_btn = Button.new()
 	_reload_btn.text = "RLD"
-	_reload_btn.position = Vector2(125, 32)
+	_reload_btn.position = _pos("reload")
 	_reload_btn.size = Vector2(74, 54)
+	UITheme.apply_action_button(_reload_btn, UITheme.COL_UTILITY, 26)
 	_reload_btn.button_down.connect(func():
+		if _edit_mode:
+			return
 		if player.move_state == 4: # DRIVING
 			if player.current_vehicle and is_instance_valid(player.current_vehicle) and player.current_vehicle.has_method("honk"):
 				player.current_vehicle.honk()
@@ -121,62 +210,200 @@ func _build() -> void:
 			player.request_reload()
 	)
 	buttons.add_child(_reload_btn)
+	_register("reload", _reload_btn)
 
-	_use_btn = _add_tap_button(buttons, "LOOT", Vector2(30, 32), Vector2(82, 54), func(): player.request_interact())
-	_add_tap_button(buttons, "MED", Vector2(30, 102), Vector2(74, 54), func(): player.request_medkit())
-	_mode_btn = _add_tap_button(buttons, "AUTO", Vector2(215, -24), Vector2(76, 42), func(): player.request_fire_mode_toggle())
-	_bandage_btn = _add_tap_button(buttons, "BND", Vector2(30, -24), Vector2(74, 42), func(): player.request_bandage())
-	_grenade_btn = _add_tap_button(buttons, "NADE", Vector2(125, -24), Vector2(76, 42), func(): player.request_throw_grenade())
-	_add_tap_button(buttons, "BAG", Vector2(125, -80), Vector2(76, 42), func(): player.request_inventory_toggle())
+	_use_btn = _add_tap_button(buttons, "loot", "LOOT", Vector2(82, 54), UITheme.COL_GOLD, func(): player.request_interact())
+	_add_tap_button(buttons, "med", "MED", Vector2(74, 54), UITheme.COL_HEAL, func(): player.request_medkit())
+	_mode_btn = _add_tap_button(buttons, "mode", "AUTO", Vector2(76, 42), UITheme.COL_NEUTRAL, func(): player.request_fire_mode_toggle())
+	_bandage_btn = _add_tap_button(buttons, "bandage", "BND", Vector2(74, 42), UITheme.COL_HEAL, func(): player.request_bandage())
+	_grenade_btn = _add_tap_button(buttons, "grenade", "NADE", Vector2(76, 42), UITheme.COL_THROW, func(): player.request_throw_grenade())
+	_add_tap_button(buttons, "bag", "BAG", Vector2(76, 42), UITheme.COL_NEUTRAL, func(): player.request_inventory_toggle())
 
-	var slots := HBoxContainer.new()
-	slots.anchor_left = 0.5
-	slots.anchor_top = 1.0
-	slots.anchor_right = 0.5
-	slots.anchor_bottom = 1.0
-	slots.offset_left = -145.0
-	slots.offset_top = -66.0
-	slots.offset_right = 145.0
-	slots.offset_bottom = -16.0
-	slots.add_theme_constant_override("separation", 8)
-	add_child(slots)
+	_slots_row = HBoxContainer.new()
+	_slots_row.anchor_left = 0.5
+	_slots_row.anchor_top = 1.0
+	_slots_row.anchor_right = 0.5
+	_slots_row.anchor_bottom = 1.0
+	_slots_row.position = _pos("slots")
+	_slots_row.size = Vector2(290, 50)
+	_slots_row.add_theme_constant_override("separation", 8)
+	add_child(_slots_row)
+	_register("slots", _slots_row)
 
 	for i in range(3):
 		var idx := i
 		var btn := Button.new()
 		btn.text = "FISTS" if i == 2 else ("%d: --" % (i + 1))
 		btn.custom_minimum_size = Vector2(102 if i < 2 else 66, 46)
-		btn.pressed.connect(func(): player.select_slot(idx))
-		slots.add_child(btn)
+		UITheme.apply_action_button(btn, UITheme.COL_GOLD, 12, 12)
+		btn.pressed.connect(func():
+			if not _edit_mode:
+				player.select_slot(idx)
+		)
+		_slots_row.add_child(btn)
 		_slot_btns.append(btn)
 
-func _make_fire_pad(pos_offset: Vector2, sz: Vector2, is_left: bool) -> Control:
+	_build_menu_button()
+	_build_edit_banner()
+
+func _build_menu_button() -> void:
+	_menu_btn = Button.new()
+	_menu_btn.text = "☰"
+	_menu_btn.anchor_left = 1.0
+	_menu_btn.anchor_right = 1.0
+	_menu_btn.position = Vector2(-54, 14)
+	_menu_btn.size = Vector2(40, 40)
+	UITheme.apply_action_button(_menu_btn, UITheme.COL_NEUTRAL, 20, 16)
+	_menu_btn.pressed.connect(func():
+		if player and player.has_method("_toggle_pause_menu"):
+			player._toggle_pause_menu()
+	)
+	add_child(_menu_btn)
+
+func _build_edit_banner() -> void:
+	_edit_banner = Control.new()
+	_edit_banner.anchor_left = 0.5
+	_edit_banner.anchor_right = 0.5
+	_edit_banner.position = Vector2(-190, 14)
+	_edit_banner.size = Vector2(380, 56)
+	_edit_banner.visible = false
+	add_child(_edit_banner)
+
+	var bg := PanelContainer.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	UITheme.apply_panel(bg, UITheme.COL_GOLD, 14)
+	_edit_banner.add_child(bg)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	bg.add_child(row)
+
+	var lbl := Label.new()
+	lbl.text = "Drag any button to reposition"
+	lbl.add_theme_font_size_override("font_size", 13)
+	UITheme.apply_gold_text(lbl)
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(lbl)
+
+	var reset_btn := Button.new()
+	reset_btn.text = "RESET"
+	reset_btn.custom_minimum_size = Vector2(70, 34)
+	UITheme.apply_action_button(reset_btn, UITheme.COL_DANGER, 10, 12)
+	reset_btn.pressed.connect(_reset_layout)
+	row.add_child(reset_btn)
+
+	var done_btn := Button.new()
+	done_btn.text = "DONE"
+	done_btn.custom_minimum_size = Vector2(70, 34)
+	UITheme.apply_action_button(done_btn, UITheme.COL_HEAL, 10, 12)
+	done_btn.pressed.connect(exit_edit_mode)
+	row.add_child(done_btn)
+
+func enter_edit_mode() -> void:
+	_edit_mode = true
+	_edit_banner.visible = true
+	for key in _draggables:
+		var ctrl: Control = _draggables[key]
+		if not is_instance_valid(ctrl):
+			continue
+		_original_filters[key] = ctrl.mouse_filter
+		ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ctrl.visible = true
+	_left_fire_btn.visible = true
+	_right_fire_btn.visible = true
+	_scope_btn.visible = true
+	_reload_btn.visible = true
+	_mode_btn.visible = true
+	_bandage_btn.visible = true
+	_grenade_btn.visible = true
+
+func exit_edit_mode() -> void:
+	_edit_mode = false
+	_edit_banner.visible = false
+	for key in _draggables:
+		var ctrl: Control = _draggables[key]
+		if not is_instance_valid(ctrl):
+			continue
+		ctrl.mouse_filter = _original_filters.get(key, Control.MOUSE_FILTER_STOP)
+		ctrl.modulate = Color(1, 1, 1, 1)
+	_drag_key = ""
+	_drag_touch_index = -1
+
+func _reset_layout() -> void:
+	_layout.clear()
+	for key in _draggables:
+		var ctrl: Control = _draggables[key]
+		if is_instance_valid(ctrl):
+			ctrl.position = DEFAULT_LAYOUT[key]
+	_save_layout()
+
+func _find_draggable_at(screen_pos: Vector2) -> String:
+	for key in _draggables:
+		var ctrl: Control = _draggables[key]
+		if not is_instance_valid(ctrl) or not ctrl.visible:
+			continue
+		if Rect2(ctrl.global_position, ctrl.size).has_point(screen_pos):
+			return key
+	return ""
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _edit_mode or not visible:
+		return
+
+	if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		var pressed: bool = event.pressed
+		var pos: Vector2 = event.position
+		if pressed and _drag_key == "":
+			var hit := _find_draggable_at(pos)
+			if hit != "":
+				_drag_key = hit
+				_drag_touch_index = event.index if event is InputEventScreenTouch else 0
+				_drag_start_touch = pos
+				_drag_start_pos = _draggables[hit].position
+				_draggables[hit].modulate = Color(1.0, 0.95, 0.4, 1.0)
+				get_viewport().set_input_as_handled()
+		elif not pressed and _drag_key != "":
+			_draggables[_drag_key].modulate = Color(1, 1, 1, 1)
+			_layout[_drag_key] = _draggables[_drag_key].position
+			_save_layout()
+			_drag_key = ""
+			_drag_touch_index = -1
+			get_viewport().set_input_as_handled()
+	elif _drag_key != "" and (event is InputEventScreenDrag or event is InputEventMouseMotion):
+		var pos2: Vector2 = event.position
+		_draggables[_drag_key].position = _drag_start_pos + (pos2 - _drag_start_touch)
+		get_viewport().set_input_as_handled()
+
+func _make_fire_pad(key: String, sz: Vector2, is_left: bool, parent_hint: Control = null) -> Control:
 	var pad := Control.new()
 	if is_left:
 		pad.anchor_left = 0.0
 		pad.anchor_top = 1.0
 		pad.anchor_right = 0.0
 		pad.anchor_bottom = 1.0
-		pad.offset_left = pos_offset.x
-		pad.offset_top = pos_offset.y
-		pad.offset_right = pos_offset.x + sz.x
-		pad.offset_bottom = pos_offset.y + sz.y
-	else:
-		pad.position = pos_offset
-		pad.size = sz
+	pad.position = _pos(key)
+	pad.size = sz
 	pad.mouse_filter = Control.MOUSE_FILTER_STOP
 	pad.draw.connect(func():
 		var c := sz * 0.5
 		var rad: float = min(sz.x, sz.y) * 0.46
-		pad.draw_circle(c, rad, Color(0.95, 0.35, 0.15, 0.55))
-		pad.draw_arc(c, rad, 0, TAU, 32, Color(1.0, 0.85, 0.4, 0.9), 2.0)
-		pad.draw_string(ThemeDB.fallback_font, c + Vector2(-18, 5), "FIRE", HORIZONTAL_ALIGNMENT_CENTER, 36, 14, Color.WHITE)
+		pad.draw_circle(c, rad, UITheme.COL_FIRE.darkened(0.3))
+		pad.draw_circle(c, rad, Color(UITheme.COL_FIRE.r, UITheme.COL_FIRE.g, UITheme.COL_FIRE.b, 0.4))
+		pad.draw_arc(c, rad, 0, TAU, 40, UITheme.COL_FIRE.lightened(0.25), 2.5)
+		pad.draw_arc(c, rad - 8.0, 0, TAU, 32, Color(1, 1, 1, 0.25), 1.0)
+		# Simple crosshair glyph instead of text, closer to PUBG's icon buttons
+		var gap := rad * 0.22
+		var arm := rad * 0.34
+		pad.draw_line(c + Vector2(-gap - arm, 0), c + Vector2(-gap, 0), Color(1, 1, 1, 0.9), 2.5)
+		pad.draw_line(c + Vector2(gap, 0), c + Vector2(gap + arm, 0), Color(1, 1, 1, 0.9), 2.5)
+		pad.draw_line(c + Vector2(0, -gap - arm), c + Vector2(0, -gap), Color(1, 1, 1, 0.9), 2.5)
+		pad.draw_line(c + Vector2(0, gap), c + Vector2(0, gap + arm), Color(1, 1, 1, 0.9), 2.5)
 	)
 	pad.gui_input.connect(func(event: InputEvent): _on_fire_pad_input(event, is_left))
 	return pad
 
 func _on_fire_pad_input(event: InputEvent, is_left: bool) -> void:
-	if not visible or not player:
+	if not visible or not player or _edit_mode:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -200,17 +427,22 @@ func _on_fire_pad_input(event: InputEvent, is_left: bool) -> void:
 		player.apply_look_delta((event.position - _fire_drag_last) * 1.4)
 		_fire_drag_last = event.position
 
-func _add_tap_button(parent: Control, label: String, pos: Vector2, size: Vector2, on_press: Callable) -> Button:
+func _add_tap_button(parent: Control, key: String, label: String, size: Vector2, accent: Color, on_press: Callable) -> Button:
 	var btn := Button.new()
 	btn.text = label
-	btn.position = pos
+	btn.position = _pos(key)
 	btn.size = size
-	btn.button_down.connect(on_press)
+	UITheme.apply_action_button(btn, accent, 20)
+	btn.button_down.connect(func():
+		if not _edit_mode:
+			on_press.call()
+	)
 	parent.add_child(btn)
+	_register(key, btn)
 	return btn
 
 func sync_hud(p: Node) -> void:
-	if not visible or not p:
+	if not visible or not p or _edit_mode:
 		return
 	var ms: int = p.move_state
 	var armed: bool = (p.current_weapon != "unarmed")
@@ -227,6 +459,33 @@ func sync_hud(p: Node) -> void:
 	_grenade_btn.visible = (ms == 3)
 	_grenade_btn.text = "%s:%d" % [p.active_throwable.substr(0, 4).to_upper(), p.throwables.get(p.active_throwable, 0)]
 
+	if _crouch_btn:
+		_crouch_btn.visible = (ms == 3)
+		UITheme.apply_action_button(_crouch_btn, UITheme.COL_GOLD if p.get("is_crouching") == true else UITheme.COL_NEUTRAL, 20)
+	if _prone_btn:
+		_prone_btn.visible = (ms == 3)
+		UITheme.apply_action_button(_prone_btn, UITheme.COL_GOLD if p.get("is_proning") == true else UITheme.COL_NEUTRAL, 20)
+	if _sit_btn:
+		_sit_btn.visible = (ms == 3 or ms == 4)
+		if ms == 4:
+			_sit_btn.text = "LITE"
+			var l_on: bool = p.current_vehicle != null and is_instance_valid(p.current_vehicle) and p.current_vehicle.get("headlights_on") == true
+			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if l_on else UITheme.COL_NEUTRAL, 18)
+		else:
+			_sit_btn.text = "SIT"
+			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if p.get("is_sitting") == true else UITheme.COL_NEUTRAL, 20)
+	if _walk_btn:
+		_walk_btn.visible = (ms == 3)
+		UITheme.apply_action_button(_walk_btn, UITheme.COL_GOLD if p.get("is_walking_slow") == true else UITheme.COL_NEUTRAL, 18)
+	if _lean_l_btn:
+		_lean_l_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
+		var tl: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
+		UITheme.apply_action_button(_lean_l_btn, UITheme.COL_GOLD if tl < -0.5 else UITheme.COL_UTILITY, 18)
+	if _lean_r_btn:
+		_lean_r_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
+		var tl2: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
+		UITheme.apply_action_button(_lean_r_btn, UITheme.COL_GOLD if tl2 > 0.5 else UITheme.COL_UTILITY, 18)
+
 	match ms:
 		0: # PLANE
 			_jump_btn.text = "JUMP"
@@ -241,7 +500,7 @@ func sync_hud(p: Node) -> void:
 			_jump_btn.text = "BRAKE"
 			_use_btn.text = "EXIT"
 		_: # GROUND
-			_jump_btn.text = "STAND" if (p.is_proning or p.is_crouching) else "JUMP"
+			_jump_btn.text = "STAND" if (p.is_proning or p.is_crouching or p.get("is_sitting") == true) else "JUMP"
 			if p._nearby_interactable and is_instance_valid(p._nearby_interactable):
 				_use_btn.text = "DRIVE" if p._nearby_interactable.is_in_group("vehicle") else "LOOT"
 			else:
@@ -257,10 +516,10 @@ func sync_hud(p: Node) -> void:
 		else:
 			var lbl: String = p.WEAPON_TABLE[wname]["label"]
 			b.text = "%d:%s %d" % [i + 1, lbl, p.ammo.get(wname, 0)]
-		b.modulate = Color(1.0, 0.9, 0.4) if i == p.active_slot else Color(0.85, 0.85, 0.85)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if i == p.active_slot else UITheme.COL_NEUTRAL, 12, 12)
 
 func _on_stick_input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or _edit_mode:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed and _stick_touch_index == -1:
@@ -293,7 +552,7 @@ func _update_stick(pos: Vector2) -> void:
 		player.set_touch_move(Vector2(delta.x / STICK_RADIUS, delta.y / STICK_RADIUS))
 
 func _on_look_input(event: InputEvent) -> void:
-	if not visible or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if not visible or _edit_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed and _look_touch_index == -1:
