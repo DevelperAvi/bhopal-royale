@@ -21,6 +21,7 @@ const DEFAULT_LAYOUT := {
 	"grenade": Vector2(125, -24),
 	"bag": Vector2(125, -80),
 	"walk": Vector2(30, -80),
+	"boost": Vector2(215, -80),
 	"lean_l": Vector2(-46, 32),
 	"lean_r": Vector2(-46, 88),
 	"sit": Vector2(-46, 144),
@@ -67,6 +68,8 @@ var _crouch_btn: Button
 var _prone_btn: Button
 var _sit_btn: Button
 var _walk_btn: Button
+var _boost_btn: Button
+var _map_btn: Button
 var _lean_l_btn: Button
 var _lean_r_btn: Button
 var _slot_btns: Array = []
@@ -216,8 +219,45 @@ func _build() -> void:
 	_add_tap_button(buttons, "med", "MED", Vector2(74, 54), UITheme.COL_HEAL, func(): player.request_medkit())
 	_mode_btn = _add_tap_button(buttons, "mode", "AUTO", Vector2(76, 42), UITheme.COL_NEUTRAL, func(): player.request_fire_mode_toggle())
 	_bandage_btn = _add_tap_button(buttons, "bandage", "BND", Vector2(74, 42), UITheme.COL_HEAL, func(): player.request_bandage())
-	_grenade_btn = _add_tap_button(buttons, "grenade", "NADE", Vector2(76, 42), UITheme.COL_THROW, func(): player.request_throw_grenade())
+	_grenade_btn = Button.new()
+	_grenade_btn.text = "NADE"
+	_grenade_btn.position = _pos("grenade")
+	_grenade_btn.size = Vector2(76, 42)
+	UITheme.apply_action_button(_grenade_btn, UITheme.COL_THROW, 14, 14)
+	_grenade_btn.button_down.connect(func():
+		if _edit_mode:
+			return
+		if player.has_method("start_cook_grenade"):
+			player.start_cook_grenade()
+		else:
+			player.request_throw_grenade()
+	)
+	_grenade_btn.button_up.connect(func():
+		if _edit_mode:
+			return
+		if player.has_method("release_cook_grenade"):
+			player.release_cook_grenade()
+	)
+	buttons.add_child(_grenade_btn)
+	_register("grenade", _grenade_btn)
 	_add_tap_button(buttons, "bag", "BAG", Vector2(76, 42), UITheme.COL_NEUTRAL, func(): player.request_inventory_toggle())
+	_boost_btn = _add_tap_button(buttons, "boost", "BOOST", Vector2(76, 42), UITheme.COL_HEAL, func():
+		if player.has_method("request_use_boost"):
+			player.request_use_boost()
+	)
+
+	_map_btn = Button.new()
+	_map_btn.text = "MAP"
+	_map_btn.anchor_left = 1.0
+	_map_btn.anchor_right = 1.0
+	_map_btn.position = Vector2(-224, 18)
+	_map_btn.size = Vector2(54, 40)
+	UITheme.apply_action_button(_map_btn, UITheme.COL_UTILITY, 14, 13)
+	_map_btn.pressed.connect(func():
+		if not _edit_mode and player and player.has_method("toggle_map"):
+			player.toggle_map()
+	)
+	add_child(_map_btn)
 
 	_slots_row = HBoxContainer.new()
 	_slots_row.anchor_left = 0.5
@@ -247,6 +287,19 @@ func _build() -> void:
 	_build_edit_banner()
 
 func _build_menu_button() -> void:
+	var settings_btn := Button.new()
+	settings_btn.text = "⚙"
+	settings_btn.anchor_left = 1.0
+	settings_btn.anchor_right = 1.0
+	settings_btn.position = Vector2(-100, 14)
+	settings_btn.size = Vector2(40, 40)
+	UITheme.apply_action_button(settings_btn, UITheme.COL_UTILITY, 20, 16)
+	settings_btn.pressed.connect(func():
+		if player and player.has_method("open_settings_menu"):
+			player.open_settings_menu()
+	)
+	add_child(settings_btn)
+
 	_menu_btn = Button.new()
 	_menu_btn.text = "☰"
 	_menu_btn.anchor_left = 1.0
@@ -458,6 +511,13 @@ func sync_hud(p: Node) -> void:
 	_bandage_btn.text = "BND:%d" % p.bandages
 	_grenade_btn.visible = (ms == 3)
 	_grenade_btn.text = "%s:%d" % [p.active_throwable.substr(0, 4).to_upper(), p.throwables.get(p.active_throwable, 0)]
+	if _boost_btn:
+		_boost_btn.visible = (ms == 3)
+		var en_c: int = int(p.get("energy_drinks")) if p.get("energy_drinks") != null else 0
+		var pk_c: int = int(p.get("painkillers")) if p.get("painkillers") != null else 0
+		_boost_btn.text = "BST:%d" % (en_c + pk_c)
+	if _map_btn:
+		_map_btn.visible = true
 
 	if _crouch_btn:
 		_crouch_btn.visible = (ms == 3)
@@ -499,7 +559,15 @@ func sync_hud(p: Node) -> void:
 		4: # DRIVING
 			_jump_btn.text = "BRAKE"
 			_use_btn.text = "EXIT"
+		5: # SWIMMING
+			_jump_btn.text = "UP"
+			_use_btn.text = "USE"
+			if _crouch_btn:
+				_crouch_btn.visible = true
+				_crouch_btn.text = "DIVE"
 		_: # GROUND
+			if _crouch_btn:
+				_crouch_btn.text = "CROUCH"
 			_jump_btn.text = "STAND" if (p.is_proning or p.is_crouching or p.get("is_sitting") == true) else "JUMP"
 			if p._nearby_interactable and is_instance_valid(p._nearby_interactable):
 				_use_btn.text = "DRIVE" if p._nearby_interactable.is_in_group("vehicle") else "LOOT"

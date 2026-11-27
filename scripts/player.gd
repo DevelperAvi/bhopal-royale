@@ -1,7 +1,7 @@
 extends CharacterBody3D
 class_name Player
 
-enum MoveState { PLANE, FREEFALL, PARACHUTE, GROUND, DRIVING }
+enum MoveState { PLANE, FREEFALL, PARACHUTE, GROUND, DRIVING, SWIMMING }
 enum Stance { STAND, CROUCH, SIT, PRONE }
 
 const WEAPON_TABLE := {
@@ -186,18 +186,24 @@ var _hud_root: Control
 var _bottom_center: VBoxContainer
 var _hp_bar: ProgressBar
 var _armor_bar: ProgressBar
+var _boost_bar: ProgressBar
 var _stamina_bar: ProgressBar
 var _weapon_label: Label
 var _slots_label: Label
 var _alive_label: Label
 var _zone_label: Label
 var _prompt_label: Label
+var _kill_toast: Label
+var _nade_warn_label: Label
+var _fps_label: Label
+var _breath_bar: ProgressBar
 var _kill_feed_vbox: VBoxContainer
 var _radar: Control
 var _compass: Control
 var _crosshair: Control
 var _hitmarker: Control
 var _scope_overlay: Control
+var _dmg_dir_ctrl: Control
 var _hitmarker_timer: float = 0.0
 var _hitmarker_headshot: bool = false
 var _vignette: ColorRect
@@ -207,6 +213,52 @@ var _flash_overlay: ColorRect
 var _flash_alpha: float = 0.0
 var _pause_layer: CanvasLayer = null
 var _inventory_ui: InventoryUI = null
+var _settings_layer: CanvasLayer = null
+
+var energy_drinks: int = 1
+var painkillers: int = 0
+var boost: float = 0.0
+var damage_dealt: float = 0.0
+var breath: float = 100.0
+var max_breath: float = 100.0
+var weapon_suppressor: Dictionary = {}
+var weapon_quickdraw: Dictionary = {}
+var weapon_red_dot: Dictionary = {}
+
+const LOCAL_SETTINGS_PATH := "user://player_controls.cfg"
+var ads_sens_mult: float = 0.72
+var scope_sens_mult: float = 0.55
+var invert_y: bool = false
+var hold_to_ads: bool = false
+var hold_to_lean: bool = true
+var show_fps: bool = true
+var render_scale: float = 1.0
+var shadows_enabled: bool = true
+var _rebind_action: String = ""
+var _rebind_btn: Button = null
+
+var _tracer_pool: Array = []
+var _tracer_idx: int = 0
+var _flash_pool: Array = []
+var _flash_idx: int = 0
+var _flash_light: OmniLight3D = null
+var _interact_timer: float = 0.0
+var _radar_timer: float = 0.0
+var _nade_scan_timer: float = 0.0
+var _near_frag_cached: bool = false
+var _swim_phase: float = 0.0
+var _swim_audio_cd: float = 0.0
+var _cooking_grenade: bool = false
+var _cook_fuse_left: float = 2.4
+
+var next_zone_center: Vector3 = Vector3.ZERO
+var next_zone_radius: float = 400.0
+var map_waypoint: Vector3 = Vector3.ZERO
+var has_map_waypoint: bool = false
+var _map_layer: CanvasLayer = null
+var _map_canvas: Control = null
+var _damage_dirs: Array = []
+var _kill_toast_timer: float = 0.0
 
 func _ready() -> void:
 	add_to_group("player")
@@ -231,6 +283,9 @@ func _ready() -> void:
 	_touch_hud = TouchHUD.new()
 	add_child(_touch_hud)
 	_touch_hud.bind_player(self)
+	_load_local_settings()
+	_sync_from_settings_manager()
+	call_deferred("_init_fx_pools")
 
 	game_manager = get_tree().get_first_node_in_group("game_manager")
 	if game_manager:
@@ -242,6 +297,8 @@ func _ready() -> void:
 		var info: Dictionary = game_manager.get_safe_zone_info()
 		safe_zone_center = info["center"]
 		safe_zone_radius = info["radius"]
+		next_zone_center = info.get("next_center", safe_zone_center)
+		next_zone_radius = float(info.get("next_radius", safe_zone_radius))
 		if game_manager.plane or not game_manager.match_started:
 			_enter_plane_state()
 		else:
@@ -252,6 +309,40 @@ func _ready() -> void:
 		move_state = MoveState.GROUND
 
 	refresh_input_mode()
+
+func _init_fx_pools() -> void:
+	var scene_root := _get_scene_root()
+	if not scene_root:
+		return
+	var tracer_mesh := BoxMesh.new()
+	tracer_mesh.size = Vector3(0.028, 0.028, 1.0)
+	var tracer_mat := Characters._mat(Color(1.0, 0.95, 0.6), 0.0, 0.2, 2.0)
+	for _i in range(12):
+		var tr := MeshInstance3D.new()
+		tr.mesh = tracer_mesh
+		tr.material_override = tracer_mat
+		tr.visible = false
+		scene_root.add_child(tr)
+		_tracer_pool.append(tr)
+
+	var fl_mesh := SphereMesh.new()
+	fl_mesh.radius = 0.12
+	fl_mesh.height = 0.24
+	var fl_mat := Characters._mat(Color(1.0, 0.88, 0.35), 0.0, 0.2, 2.5)
+	for _i in range(4):
+		var fl := MeshInstance3D.new()
+		fl.mesh = fl_mesh
+		fl.material_override = fl_mat
+		fl.visible = false
+		scene_root.add_child(fl)
+		_flash_pool.append(fl)
+
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color(1.0, 0.8, 0.3)
+	_flash_light.light_energy = 0.0
+	_flash_light.omni_range = 4.0
+	_flash_light.shadow_enabled = false
+	scene_root.add_child(_flash_light)
 
 func _on_plane_spawned(_p: Node3D) -> void:
 	_enter_plane_state()
@@ -269,9 +360,7 @@ func set_character(id: String) -> void:
 
 func refresh_input_mode() -> void:
 	var touch_on := _is_touch_device() or (_touch_hud != null and _touch_hud.visible)
-	if touch_on:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif get_tree().paused:
+	if touch_on or get_tree().paused or (_map_layer != null and is_instance_valid(_map_layer)) or (_settings_layer != null and is_instance_valid(_settings_layer)):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -320,8 +409,17 @@ func _build_weapons() -> void:
 
 func _update_weapon_visual() -> void:
 	for key in _weapon_nodes:
-		if is_instance_valid(_weapon_nodes[key]):
-			_weapon_nodes[key].visible = (key == current_weapon)
+		var wn = _weapon_nodes[key]
+		if is_instance_valid(wn):
+			var active_w: bool = (key == current_weapon)
+			wn.visible = active_w
+			if active_w:
+				var supp = wn.get_node_or_null("SuppressorMesh")
+				if supp:
+					supp.visible = weapon_suppressor.get(key, false)
+				var rdot = wn.get_node_or_null("RedDotMesh")
+				if rdot:
+					rdot.visible = weapon_red_dot.get(key, false) or (weapon_scope.get(key, 0) == 1)
 
 func _muzzle_world_position() -> Vector3:
 	var node = _weapon_nodes.get(current_weapon)
@@ -383,7 +481,7 @@ func _build_hud() -> void:
 	_kill_feed_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_left.add_child(_kill_feed_vbox)
 
-	# Top-Center: Compass
+	# Top-Center: Compass & Kill/Grenade banners
 	_compass = Control.new()
 	_compass.anchor_left = 0.5
 	_compass.anchor_top = 0.0
@@ -397,7 +495,42 @@ func _build_hud() -> void:
 	_compass.draw.connect(_draw_compass)
 	_hud_root.add_child(_compass)
 
-	# Top-Right: Radar
+	_kill_toast = Label.new()
+	_kill_toast.anchor_left = 0.5
+	_kill_toast.anchor_top = 0.0
+	_kill_toast.anchor_right = 0.5
+	_kill_toast.anchor_bottom = 0.0
+	_kill_toast.offset_left = -220.0
+	_kill_toast.offset_top = 64.0
+	_kill_toast.offset_right = 220.0
+	_kill_toast.offset_bottom = 96.0
+	_kill_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_kill_toast.add_theme_font_size_override("font_size", 18)
+	_kill_toast.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
+	_kill_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	_kill_toast.add_theme_constant_override("outline_size", 3)
+	_kill_toast.visible = false
+	_hud_root.add_child(_kill_toast)
+
+	_nade_warn_label = Label.new()
+	_nade_warn_label.anchor_left = 0.5
+	_nade_warn_label.anchor_top = 0.5
+	_nade_warn_label.anchor_right = 0.5
+	_nade_warn_label.anchor_bottom = 0.5
+	_nade_warn_label.offset_left = -140.0
+	_nade_warn_label.offset_top = 42.0
+	_nade_warn_label.offset_right = 140.0
+	_nade_warn_label.offset_bottom = 68.0
+	_nade_warn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_nade_warn_label.text = "! FRAG GRENADE NEARBY !"
+	_nade_warn_label.add_theme_font_size_override("font_size", 15)
+	_nade_warn_label.add_theme_color_override("font_color", Color(1.0, 0.25, 0.15))
+	_nade_warn_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_nade_warn_label.add_theme_constant_override("outline_size", 3)
+	_nade_warn_label.visible = false
+	_hud_root.add_child(_nade_warn_label)
+
+	# Top-Right: Radar (click to open Tactical Map [M])
 	_radar = Control.new()
 	_radar.anchor_left = 1.0
 	_radar.anchor_top = 0.0
@@ -407,18 +540,58 @@ func _build_hud() -> void:
 	_radar.offset_top = 18.0
 	_radar.offset_right = -20.0
 	_radar.offset_bottom = 162.0
-	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_radar.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed:
+			toggle_map()
+		elif ev is InputEventScreenTouch and ev.pressed:
+			toggle_map()
+	)
 	_radar.draw.connect(_draw_radar)
 	_hud_root.add_child(_radar)
 
-	# Bottom-Center: Context prompt + HP / Armor / Stamina + Weapon status
+	var map_hint := Label.new()
+	map_hint.anchor_left = 1.0
+	map_hint.anchor_top = 0.0
+	map_hint.anchor_right = 1.0
+	map_hint.anchor_bottom = 0.0
+	map_hint.offset_left = -164.0
+	map_hint.offset_top = 164.0
+	map_hint.offset_right = -20.0
+	map_hint.offset_bottom = 182.0
+	map_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	map_hint.text = "[M] MAP   [O] CONTROLS"
+	map_hint.add_theme_font_size_override("font_size", 11)
+	map_hint.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95, 0.85))
+	map_hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	map_hint.add_theme_constant_override("outline_size", 2)
+	_hud_root.add_child(map_hint)
+
+	_fps_label = Label.new()
+	_fps_label.anchor_left = 1.0
+	_fps_label.anchor_top = 0.0
+	_fps_label.anchor_right = 1.0
+	_fps_label.anchor_bottom = 0.0
+	_fps_label.offset_left = -164.0
+	_fps_label.offset_top = 184.0
+	_fps_label.offset_right = -20.0
+	_fps_label.offset_bottom = 202.0
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fps_label.text = "FPS: --"
+	_fps_label.add_theme_font_size_override("font_size", 11)
+	_fps_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.55))
+	_fps_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps_label.add_theme_constant_override("outline_size", 2)
+	_hud_root.add_child(_fps_label)
+
+	# Bottom-Center: Context prompt + Breath / Boost / HP / Armor / Stamina + Weapon status
 	_bottom_center = VBoxContainer.new()
 	_bottom_center.anchor_left = 0.5
 	_bottom_center.anchor_top = 1.0
 	_bottom_center.anchor_right = 0.5
 	_bottom_center.anchor_bottom = 1.0
 	_bottom_center.offset_left = -180.0
-	_bottom_center.offset_top = -170.0
+	_bottom_center.offset_top = -185.0
 	_bottom_center.offset_right = 180.0
 	_bottom_center.offset_bottom = -20.0
 	_bottom_center.alignment = BoxContainer.ALIGNMENT_END
@@ -434,6 +607,21 @@ func _build_hud() -> void:
 	_prompt_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_prompt_label.add_theme_constant_override("outline_size", 3)
 	_bottom_center.add_child(_prompt_label)
+
+	_breath_bar = ProgressBar.new()
+	_breath_bar.max_value = 100.0
+	_breath_bar.value = 100.0
+	_breath_bar.custom_minimum_size = Vector2(320, 6)
+	_breath_bar.visible = false
+	UITheme.style_progress_bar(_breath_bar, Color(0.2, 0.85, 1.0), 4)
+	_bottom_center.add_child(_breath_bar)
+
+	_boost_bar = ProgressBar.new()
+	_boost_bar.max_value = 100.0
+	_boost_bar.value = 0.0
+	_boost_bar.custom_minimum_size = Vector2(320, 7)
+	UITheme.style_progress_bar(_boost_bar, Color(1.0, 0.62, 0.12), 4)
+	_bottom_center.add_child(_boost_bar)
 
 	_hp_bar = ProgressBar.new()
 	_hp_bar.max_value = max_hp
@@ -472,13 +660,26 @@ func _build_hud() -> void:
 	_slots_label.add_theme_constant_override("outline_size", 2)
 	_bottom_center.add_child(_slots_label)
 
-	# Center: Scope overlay, Crosshair & Hitmarker
+	# Center: Scope overlay, Crosshair, Hitmarker, Directional Damage Arcs
 	_scope_overlay = Control.new()
 	_scope_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_scope_overlay.visible = false
 	_scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scope_overlay.draw.connect(_draw_scope_overlay)
 	_hud_root.add_child(_scope_overlay)
+
+	_dmg_dir_ctrl = Control.new()
+	_dmg_dir_ctrl.anchor_left = 0.5
+	_dmg_dir_ctrl.anchor_top = 0.5
+	_dmg_dir_ctrl.anchor_right = 0.5
+	_dmg_dir_ctrl.anchor_bottom = 0.5
+	_dmg_dir_ctrl.offset_left = -160.0
+	_dmg_dir_ctrl.offset_top = -160.0
+	_dmg_dir_ctrl.offset_right = 160.0
+	_dmg_dir_ctrl.offset_bottom = 160.0
+	_dmg_dir_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dmg_dir_ctrl.draw.connect(_draw_damage_dirs)
+	_hud_root.add_child(_dmg_dir_ctrl)
 
 	_crosshair = Control.new()
 	_crosshair.anchor_left = 0.5
@@ -522,6 +723,13 @@ func _draw_compass() -> void:
 		if abs(rel) <= 90.0:
 			var x := w * 0.5 + rel * ppd
 			_compass.draw_string(ThemeDB.fallback_font, Vector2(x - 10, 18), COMPASS_DIRS[deg], HORIZONTAL_ALIGNMENT_CENTER, -1, 15, Color(1, 1, 1))
+	if has_map_waypoint:
+		var to_wp := map_waypoint - global_position
+		var wp_deg: float = wrapf(rad_to_deg(atan2(to_wp.x, -to_wp.z)), 0.0, 360.0)
+		var wp_rel: float = wrapf(wp_deg - _heading_deg, -180.0, 180.0)
+		if abs(wp_rel) <= 90.0:
+			var wx := w * 0.5 + wp_rel * ppd
+			_compass.draw_circle(Vector2(wx, 6.0), 4.5, Color(1.0, 0.85, 0.1))
 	_compass.draw_line(Vector2(w * 0.5, 0), Vector2(w * 0.5, 24), Color(1, 0.9, 0.2), 2.0)
 
 func _draw_radar() -> void:
@@ -532,15 +740,39 @@ func _draw_radar() -> void:
 	_radar.draw_arc(center, r, 0, TAU, 48, Color(0.8, 0.9, 1.0, 0.4), 1.5)
 
 	var zone_offset := Vector2(safe_zone_center.x - global_position.x, safe_zone_center.z - global_position.z) * scale
-	_radar.draw_circle(center + zone_offset, safe_zone_radius * scale, Color(0.2, 0.9, 1.0, 0.18))
+	_radar.draw_circle(center + zone_offset, safe_zone_radius * scale, Color(0.2, 0.9, 1.0, 0.14))
 	_radar.draw_arc(center + zone_offset, safe_zone_radius * scale, 0, TAU, 48, Color(0.2, 0.9, 1.0, 0.9), 2.0)
+
+	if next_zone_radius > 0.0 and next_zone_radius < safe_zone_radius:
+		var next_off := Vector2(next_zone_center.x - global_position.x, next_zone_center.z - global_position.z) * scale
+		_radar.draw_arc(center + next_off, next_zone_radius * scale, 0, TAU, 48, Color(1.0, 1.0, 1.0, 0.75), 1.2)
+
+	if game_manager:
+		var rzs = game_manager.get("active_redzones")
+		if rzs is Array:
+			for rz in rzs:
+				var rp: Vector3 = rz["pos"]
+				var roff := Vector2(rp.x - global_position.x, rp.z - global_position.z)
+				if roff.length() <= RADAR_WORLD_RADIUS:
+					_radar.draw_circle(center + roff * scale, float(rz["radius"]) * scale, Color(1.0, 0.18, 0.1, 0.35))
+		var pings = game_manager.get("shot_pings")
+		if pings is Array:
+			for sp in pings:
+				var sp_pos: Vector3 = sp["pos"]
+				var soff := Vector2(sp_pos.x - global_position.x, sp_pos.z - global_position.z)
+				if soff.length() <= RADAR_WORLD_RADIUS and soff.length() > 1.8:
+					_radar.draw_circle(center + soff * scale, 3.2, Color(1.0, 0.42, 0.12, clampf(float(sp["timer"]), 0.2, 1.0)))
 
 	for c in get_tree().get_nodes_in_group("loot_crate"):
 		if not is_instance_valid(c):
 			continue
 		var off := Vector2(c.global_position.x - global_position.x, c.global_position.z - global_position.z)
 		if off.length() <= RADAR_WORLD_RADIUS:
-			_radar.draw_circle(center + off * scale, 2.5, Color(1, 0.9, 0.2))
+			var is_drop: bool = c.is_in_group("airdrop")
+			if is_drop:
+				_radar.draw_rect(Rect2(center + off * scale - Vector2(4, 4), Vector2(8, 8)), Color(1.0, 0.2, 0.18))
+			else:
+				_radar.draw_circle(center + off * scale, 2.2, Color(1, 0.9, 0.2))
 
 	for v in get_tree().get_nodes_in_group("vehicle"):
 		if not is_instance_valid(v):
@@ -554,10 +786,36 @@ func _draw_radar() -> void:
 		if poff.length() <= RADAR_WORLD_RADIUS:
 			_radar.draw_circle(center + poff * scale, 4.0, Color(1.0, 0.5, 0.1))
 
+	if has_map_waypoint:
+		var woff := Vector2(map_waypoint.x - global_position.x, map_waypoint.z - global_position.z).limit_length(RADAR_WORLD_RADIUS - 4.0)
+		_radar.draw_circle(center + woff * scale, 4.0, Color(1.0, 0.92, 0.1))
+
 	var fwd := -global_transform.basis.z
 	var fwd2 := Vector2(fwd.x, fwd.z).normalized() * 10.0
 	_radar.draw_line(center, center + fwd2, Color(1, 1, 1), 2.0)
 	_radar.draw_circle(center, 4, Color(1, 1, 1))
+
+func _draw_damage_dirs() -> void:
+	if _damage_dirs.is_empty():
+		return
+	var c := Vector2(160, 160)
+	var look_f := -camera.global_transform.basis.z
+	var cam_fwd2 := Vector2(look_f.x, look_f.z).normalized()
+	var cam_right2 := Vector2(-cam_fwd2.y, cam_fwd2.x)
+	for entry in _damage_dirs:
+		var src: Vector3 = entry["pos"]
+		var alpha: float = clampf(float(entry["timer"]) / 1.4, 0.0, 1.0)
+		var to_src := Vector2(src.x - global_position.x, src.z - global_position.z)
+		if to_src.length_squared() < 0.01:
+			continue
+		to_src = to_src.normalized()
+		var local_x: float = to_src.dot(cam_right2)
+		var local_y: float = -to_src.dot(cam_fwd2)
+		var ang: float = atan2(local_y, local_x)
+		var p1 := c + Vector2(cos(ang), sin(ang)) * 105.0
+		var col := Color(1.0, 0.15, 0.12, alpha * 0.92)
+		_dmg_dir_ctrl.draw_arc(c, 118.0, ang - 0.22, ang + 0.22, 10, col, 7.0)
+		_dmg_dir_ctrl.draw_circle(p1, 3.5, col)
 
 func _draw_crosshair() -> void:
 	if is_scoped and current_weapon == "sniper":
@@ -634,9 +892,19 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	var hp_fill: StyleBoxFlat = _hp_bar.get_theme_stylebox("fill")
 	if hp_fill and hp_fill.bg_color != hp_col:
 		UITheme.style_progress_bar(_hp_bar, hp_col, 8)
+	if _breath_bar:
+		_breath_bar.visible = (move_state == MoveState.SWIMMING and breath < 99.5)
+		_breath_bar.value = breath
+	if _boost_bar:
+		_boost_bar.value = boost
 	_armor_bar.max_value = max(armor_capacity, 1.0)
 	_armor_bar.value = armor
 	_stamina_bar.value = stamina
+
+	if _fps_label:
+		_fps_label.visible = show_fps
+		if show_fps:
+			_fps_label.text = "FPS: %d  |  Boost: %d%%" % [Engine.get_frames_per_second(), int(boost)]
 
 	var w_info: Dictionary = WEAPON_TABLE[current_weapon]
 	var status_str := ""
@@ -647,9 +915,15 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	var mode_str := ""
 	if current_weapon == "assault_rifle":
 		mode_str = " [AUTO]" if fire_mode_auto.get("assault_rifle", true) else " [SINGLE]"
+	var att_str := ""
+	if current_weapon != "unarmed":
+		if weapon_suppressor.get(current_weapon, false):
+			att_str += " [SUP]"
+		if weapon_quickdraw.get(current_weapon, false):
+			att_str += " [QD]"
 	var ammo_str := "%d/%d" % [ammo.get(current_weapon, 0), reserve_ammo.get(current_weapon, 0)] if current_weapon != "unarmed" else "--"
-	var stance_str := "PRONE" if is_proning else ("SIT" if is_sitting else ("CROUCH" if is_crouching else ("WALK" if is_walking_slow else "STAND")))
-	_weapon_label.text = "%s (%s)%s%s | %s | Med:%d Bnd:%d | Arm:%d Hlm:%d | %s:%d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, status_str, stance_str, medkits, bandages, int(armor), int(helmet), active_throwable.capitalize(), throwables.get(active_throwable, 0)]
+	var stance_str := "SWIM" if move_state == MoveState.SWIMMING else ("PRONE" if is_proning else ("SIT" if is_sitting else ("CROUCH" if is_crouching else ("WALK" if is_walking_slow else "STAND"))))
+	_weapon_label.text = "%s (%s)%s%s%s | %s | Med:%d Bnd:%d En:%d Pk:%d | Arm:%d Hlm:%d | [4]%s:%d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, att_str, status_str, stance_str, medkits, bandages, energy_drinks, painkillers, int(armor), int(helmet), active_throwable.capitalize(), throwables.get(active_throwable, 0)]
 
 	var s_parts: Array = []
 	for i in range(weapon_slots.size()):
@@ -663,6 +937,9 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	_slots_label.text = "  ".join(s_parts)
 
 	if game_manager:
+		var info: Dictionary = game_manager.get_safe_zone_info()
+		next_zone_center = info.get("next_center", safe_zone_center)
+		next_zone_radius = float(info.get("next_radius", safe_zone_radius))
 		_alive_label.text = "Alive: %d | Kills: %d" % [game_manager.alive_count, kills]
 		var dist_zone := Vector2(global_position.x - safe_zone_center.x, global_position.z - safe_zone_center.z).length()
 		_outside_zone = dist_zone > safe_zone_radius
@@ -698,14 +975,24 @@ func _refresh_hud(delta: float = 0.0) -> void:
 				_prompt_label.text = "%s | %.0f km/h | HP %d/%d | [F] Exit | [SPACE] Brake | [SHIFT] Boost | [L] Lights | [H] Horn" % [vname.to_upper(), kmh, int(vhp), int(vmax)]
 			else:
 				_prompt_label.text = "DRIVING — [F] Exit"
+		MoveState.SWIMMING:
+			_prompt_label.text = "SWIMMING BHOJTAL — [WASD] Swim | [SHIFT] Sprint | [SPACE] Surface | [C] Dive | O2: %d%%" % int(breath)
 		MoveState.GROUND:
-			_update_nearby_interactable()
+			_interact_timer -= delta
+			if _interact_timer <= 0.0:
+				_update_nearby_interactable()
+				_interact_timer = 0.1
 			if is_scoped and weapon_scope.get(current_weapon, 0) >= 1:
 				_prompt_label.text = "HOLDING BREATH (%.1fs)" % max(0.0, MAX_BREATH_HOLD - breath_held_time) if Input.is_action_pressed("sprint") else "[SPRINT] Hold Breath to Steady Aim"
-			elif _nearby_interactable:
-				if _nearby_interactable.is_in_group("loot_crate"):
-					var lt: String = _nearby_interactable.get("loot_type")
-					_prompt_label.text = "[F] Pick up %s" % lt.replace("_", " ").capitalize()
+			elif _nearby_interactable and is_instance_valid(_nearby_interactable):
+				if _nearby_interactable.is_in_group("airdrop"):
+					_prompt_label.text = "[F] Open SUPPLY CARE PACKAGE"
+				elif _nearby_interactable.is_in_group("loot_crate"):
+					var lt: String = str(_nearby_interactable.get("loot_type"))
+					if lt == "death_crate":
+						_prompt_label.text = "[F] Loot Enemy Crate"
+					else:
+						_prompt_label.text = "[F] Pick up %s" % lt.replace("_", " ").capitalize()
 				elif _nearby_interactable.is_in_group("vehicle"):
 					var vname: String = _nearby_interactable.get_display_name() if _nearby_interactable.has_method("get_display_name") else "Auto-Rickshaw"
 					_prompt_label.text = "[F] Drive %s" % vname
@@ -719,9 +1006,16 @@ func _refresh_hud(delta: float = 0.0) -> void:
 
 	var look_fwd := -camera.global_transform.basis.z
 	_heading_deg = wrapf(rad_to_deg(atan2(look_fwd.x, -look_fwd.z)), 0.0, 360.0)
-	_compass.queue_redraw()
-	_radar.queue_redraw()
 	_crosshair.queue_redraw()
+	_radar_timer -= delta
+	if _radar_timer <= 0.0:
+		_radar_timer = 0.066 # 15 Hz throttle avoids per-frame Canvas draw churn
+		_compass.queue_redraw()
+		_radar.queue_redraw()
+		if _dmg_dir_ctrl:
+			_dmg_dir_ctrl.queue_redraw()
+		if _map_canvas and _map_layer and is_instance_valid(_map_layer):
+			_map_canvas.queue_redraw()
 
 	if _vignette_alpha > 0.0:
 		_vignette_alpha = max(0.0, _vignette_alpha - delta * 1.4)
@@ -736,6 +1030,11 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		_flash_alpha = max(0.0, _flash_alpha - delta * 0.35)
 		_flash_overlay.color.a = _flash_alpha
 
+	if _kill_toast and _kill_toast_timer > 0.0:
+		_kill_toast_timer -= delta
+		if _kill_toast_timer <= 0.0:
+			_kill_toast.visible = false
+
 func _on_alive_count_changed(count: int) -> void:
 	if _alive_label:
 		_alive_label.text = "Alive: %d | Kills: %d" % [count, kills]
@@ -743,24 +1042,464 @@ func _on_alive_count_changed(count: int) -> void:
 func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
 	safe_zone_center = center
 	safe_zone_radius = radius
+	if game_manager:
+		var info: Dictionary = game_manager.get_safe_zone_info()
+		next_zone_center = info.get("next_center", safe_zone_center)
+		next_zone_radius = float(info.get("next_radius", safe_zone_radius))
+
+func toggle_map() -> void:
+	if _map_layer and is_instance_valid(_map_layer):
+		_map_layer.queue_free()
+		_map_layer = null
+		_map_canvas = null
+		refresh_input_mode()
+		return
+
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_map_layer = CanvasLayer.new()
+	_map_layer.layer = 26
+	_map_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_map_layer)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.02, 0.04, 0.06, 0.82)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_layer.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(540, 560)
+	UITheme.apply_panel(panel, UITheme.COL_GOLD, 12)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	panel.add_child(vbox)
+
+	var hdr := HBoxContainer.new()
+	vbox.add_child(hdr)
+	var title := Label.new()
+	title.text = "BHOPAL MAP — Click to Pin  |  [M] Close"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 14)
+	UITheme.apply_gold_text(title)
+	hdr.add_child(title)
+
+	var set_btn := Button.new()
+	set_btn.text = "Controls"
+	set_btn.pressed.connect(func(): open_settings_menu())
+	hdr.add_child(set_btn)
+
+	var clr_btn := Button.new()
+	clr_btn.text = "Clear Pin"
+	clr_btn.pressed.connect(func():
+		has_map_waypoint = false
+		if _map_canvas:
+			_map_canvas.queue_redraw()
+	)
+	hdr.add_child(clr_btn)
+
+	var cls_btn := Button.new()
+	cls_btn.text = "Close"
+	cls_btn.pressed.connect(toggle_map)
+	hdr.add_child(cls_btn)
+
+	_map_canvas = Control.new()
+	_map_canvas.custom_minimum_size = Vector2(510, 500)
+	_map_canvas.draw.connect(_draw_tactical_map)
+	_map_canvas.gui_input.connect(_on_map_input)
+	vbox.add_child(_map_canvas)
+
+func open_settings_menu() -> void:
+	if _settings_layer and is_instance_valid(_settings_layer):
+		_settings_layer.queue_free()
+		_settings_layer = null
+		_rebind_action = ""
+		_rebind_btn = null
+		get_tree().paused = (_pause_layer != null and is_instance_valid(_pause_layer))
+		refresh_input_mode()
+		return
+
+	if ResourceLoader.exists("res://scripts/settings_ui.gd"):
+		var sui_script: Script = load("res://scripts/settings_ui.gd") as Script
+		if sui_script and sui_script.can_instantiate():
+			var ui_inst: Node = sui_script.new()
+			if ui_inst and ui_inst.has_method("open_in_match"):
+				_settings_layer = ui_inst as CanvasLayer
+				add_child(ui_inst)
+				ui_inst.call("open_in_match", self, func():
+					_settings_layer = null
+					_sync_from_settings_manager()
+					get_tree().paused = (_pause_layer != null and is_instance_valid(_pause_layer))
+					refresh_input_mode()
+				)
+				return
+			elif ui_inst:
+				ui_inst.queue_free()
+
+	_open_builtin_settings_ui()
+
+func _sync_from_settings_manager() -> void:
+	if not ResourceLoader.exists("res://scripts/settings_manager.gd"):
+		return
+	var sm: Script = load("res://scripts/settings_manager.gd") as Script
+	if not sm:
+		return
+	sm.call("ensure_loaded")
+	sm.call("apply_to_player", self)
+	sm.call("apply_graphics", _get_scene_root())
+	ads_sens_mult = float(sm.get("ads_sensitivity_mult")) if sm.get("ads_sensitivity_mult") != null else ads_sens_mult
+	scope_sens_mult = float(sm.get("scoped_sensitivity_mult")) if sm.get("scoped_sensitivity_mult") != null else scope_sens_mult
+	invert_y = bool(sm.get("invert_y")) if sm.get("invert_y") != null else invert_y
+	hold_to_ads = bool(sm.get("ads_hold_mode")) if sm.get("ads_hold_mode") != null else hold_to_ads
+	hold_to_lean = bool(sm.get("lean_hold_mode")) if sm.get("lean_hold_mode") != null else hold_to_lean
+	show_fps = bool(sm.get("show_fps")) if sm.get("show_fps") != null else show_fps
+	render_scale = float(sm.get("render_scale")) if sm.get("render_scale") != null else render_scale
+
+func _open_builtin_settings_ui() -> void:
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_settings_layer = CanvasLayer.new()
+	_settings_layer.layer = 31
+	_settings_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_settings_layer)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.0, 0.78)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings_layer.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings_layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560, 520)
+	UITheme.apply_panel(panel, UITheme.COL_UTILITY, 16)
+	center.add_child(panel)
+
+	var root_vb := VBoxContainer.new()
+	root_vb.add_theme_constant_override("separation", 8)
+	panel.add_child(root_vb)
+
+	var hdr := HBoxContainer.new()
+	root_vb.add_child(hdr)
+	var ttl := Label.new()
+	ttl.text = "IN-MATCH CONTROLS, SENSITIVITY & FPS SETTINGS"
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ttl.add_theme_font_size_override("font_size", 16)
+	UITheme.apply_gold_text(ttl)
+	hdr.add_child(ttl)
+
+	var close_btn := Button.new()
+	close_btn.text = "Save & Close"
+	UITheme.apply_action_button(close_btn, UITheme.COL_HEAL, 12, 13)
+	close_btn.pressed.connect(func():
+		_save_local_settings()
+		open_settings_menu()
+	)
+	hdr.add_child(close_btn)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(520, 440)
+	root_vb.add_child(scroll)
+
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
+
+	_add_slider_row(list, "Look Sensitivity", 0.001, 0.010, 0.0005, mouse_sensitivity, func(v: float): mouse_sensitivity = v)
+	_add_slider_row(list, "ADS Sensitivity Mult", 0.2, 1.5, 0.05, ads_sens_mult, func(v: float): ads_sens_mult = v)
+	_add_slider_row(list, "Scope (2x-8x) Mult", 0.15, 1.2, 0.05, scope_sens_mult, func(v: float): scope_sens_mult = v)
+	_add_slider_row(list, "Gyro Sensitivity", 0.5, 5.0, 0.1, gyro_sensitivity, func(v: float): gyro_sensitivity = v)
+	_add_slider_row(list, "Camera FOV", 60.0, 95.0, 1.0, camera_default_fov, func(v: float):
+		camera_default_fov = v
+		if not is_scoped:
+			_target_fov = v
+	)
+	_add_slider_row(list, "Render Scale (FPS Boost)", 0.55, 1.0, 0.05, render_scale, func(v: float):
+		render_scale = v
+		get_viewport().scaling_3d_scale = v
+	)
+
+	var chk_row := GridContainer.new()
+	chk_row.columns = 2
+	list.add_child(chk_row)
+	_add_check(chk_row, "Invert Y-Axis", invert_y, func(on: bool): invert_y = on)
+	_add_check(chk_row, "Hold to ADS", hold_to_ads, func(on: bool): hold_to_ads = on)
+	_add_check(chk_row, "Hold to Lean (Q/E)", hold_to_lean, func(on: bool): hold_to_lean = on)
+	_add_check(chk_row, "Gyroscope Look", gyro_enabled, func(on: bool): set_gyro_enabled(on))
+	_add_check(chk_row, "Show FPS Counter", show_fps, func(on: bool): show_fps = on)
+	_add_check(chk_row, "Dynamic Shadows", shadows_enabled, func(on: bool):
+		shadows_enabled = on
+		var sr := _get_scene_root()
+		var sun = sr.get_node_or_null("DirectionalLight3D") if sr else null
+		if sun and sun is DirectionalLight3D:
+			sun.shadow_enabled = on
+	)
+
+	var kb_hdr := Label.new()
+	kb_hdr.text = "KEYBINDS (Click any key to rebind live in-match):"
+	kb_hdr.add_theme_color_override("font_color", Color(0.5, 0.92, 1.0))
+	list.add_child(kb_hdr)
+
+	var kb_grid := GridContainer.new()
+	kb_grid.columns = 2
+	kb_grid.add_theme_constant_override("h_separation", 10)
+	kb_grid.add_theme_constant_override("v_separation", 6)
+	list.add_child(kb_grid)
+
+	for act in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "walk", "crouch", "sit", "prone", "lean_left", "lean_right", "interact", "reload", "use_medkit", "use_bandage", "use_boost", "throw_grenade", "cycle_throwable", "toggle_map", "toggle_inventory", "headlight", "freelook", "auto_run"]:
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var lbl := Label.new()
+		lbl.text = act.replace("_", " ").capitalize()
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+
+		var kbtn := Button.new()
+		kbtn.custom_minimum_size = Vector2(90, 30)
+		kbtn.text = _action_key_label(act)
+		var a_name: String = act
+		kbtn.pressed.connect(func():
+			_rebind_action = a_name
+			_rebind_btn = kbtn
+			kbtn.text = "Press Key..."
+		)
+		row.add_child(kbtn)
+		kb_grid.add_child(row)
+
+	if _touch_hud:
+		var th_btn := Button.new()
+		th_btn.text = "Customize Touch HUD Buttons"
+		th_btn.custom_minimum_size = Vector2(0, 36)
+		th_btn.pressed.connect(func():
+			_save_local_settings()
+			open_settings_menu()
+			_touch_hud.visible = true
+			_touch_hud.enter_edit_mode()
+		)
+		list.add_child(th_btn)
+
+func _add_slider_row(parent: Control, label_txt: String, min_v: float, max_v: float, step_v: float, init_v: float, cb: Callable) -> void:
+	var h := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = "%s: %.3f" % [label_txt, init_v] if step_v < 0.01 else "%s: %.2f" % [label_txt, init_v]
+	lbl.custom_minimum_size = Vector2(220, 0)
+	h.add_child(lbl)
+	var sl := HSlider.new()
+	sl.min_value = min_v
+	sl.max_value = max_v
+	sl.step = step_v
+	sl.value = init_v
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.value_changed.connect(func(val: float):
+		lbl.text = "%s: %.3f" % [label_txt, val] if step_v < 0.01 else "%s: %.2f" % [label_txt, val]
+		cb.call(val)
+	)
+	h.add_child(sl)
+	parent.add_child(h)
+
+func _add_check(parent: Control, txt: String, init_val: bool, cb: Callable) -> void:
+	var c := CheckBox.new()
+	c.text = txt
+	c.button_pressed = init_val
+	c.toggled.connect(cb)
+	parent.add_child(c)
+
+func _action_key_label(action: String) -> String:
+	var evs := InputMap.action_get_events(action)
+	for ev in evs:
+		if ev is InputEventKey:
+			return OS.get_keycode_string(ev.keycode if ev.keycode != 0 else ev.physical_keycode)
+	return "--"
+
+func apply_settings(cfg: Dictionary) -> void:
+	if cfg.has("mouse_sensitivity"):
+		mouse_sensitivity = float(cfg["mouse_sensitivity"])
+	if cfg.has("ads_sens_mult"):
+		ads_sens_mult = float(cfg["ads_sens_mult"])
+	if cfg.has("scope_sens_mult"):
+		scope_sens_mult = float(cfg["scope_sens_mult"])
+	if cfg.has("gyro_enabled"):
+		set_gyro_enabled(bool(cfg["gyro_enabled"]))
+	if cfg.has("gyro_sensitivity"):
+		gyro_sensitivity = float(cfg["gyro_sensitivity"])
+	if cfg.has("invert_y"):
+		invert_y = bool(cfg["invert_y"])
+	if cfg.has("hold_to_ads"):
+		hold_to_ads = bool(cfg["hold_to_ads"])
+	if cfg.has("hold_to_lean"):
+		hold_to_lean = bool(cfg["hold_to_lean"])
+	if cfg.has("fov"):
+		camera_default_fov = float(cfg["fov"])
+		if not is_scoped:
+			_target_fov = camera_default_fov
+	if cfg.has("show_fps"):
+		show_fps = bool(cfg["show_fps"])
+	if cfg.has("render_scale"):
+		render_scale = clampf(float(cfg["render_scale"]), 0.5, 1.0)
+		get_viewport().scaling_3d_scale = render_scale
+	if cfg.has("shadows_enabled"):
+		shadows_enabled = bool(cfg["shadows_enabled"])
+		var sr := _get_scene_root()
+		var sun = sr.get_node_or_null("DirectionalLight3D") if sr else null
+		if sun and sun is DirectionalLight3D:
+			sun.shadow_enabled = shadows_enabled
+
+func _save_local_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
+	cfg.set_value("controls", "ads_sens_mult", ads_sens_mult)
+	cfg.set_value("controls", "scope_sens_mult", scope_sens_mult)
+	cfg.set_value("controls", "gyro_enabled", gyro_enabled)
+	cfg.set_value("controls", "gyro_sensitivity", gyro_sensitivity)
+	cfg.set_value("controls", "invert_y", invert_y)
+	cfg.set_value("controls", "hold_to_ads", hold_to_ads)
+	cfg.set_value("controls", "hold_to_lean", hold_to_lean)
+	cfg.set_value("controls", "fov", camera_default_fov)
+	cfg.set_value("graphics", "show_fps", show_fps)
+	cfg.set_value("graphics", "render_scale", render_scale)
+	cfg.set_value("graphics", "shadows_enabled", shadows_enabled)
+	for act in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "walk", "crouch", "sit", "prone", "lean_left", "lean_right", "interact", "reload", "use_medkit", "use_bandage", "use_boost", "throw_grenade", "cycle_throwable", "toggle_map", "toggle_inventory", "headlight", "freelook", "auto_run"]:
+		var evs := InputMap.action_get_events(act)
+		for ev in evs:
+			if ev is InputEventKey:
+				cfg.set_value("keys", act, int(ev.keycode if ev.keycode != 0 else ev.physical_keycode))
+				break
+	cfg.save(LOCAL_SETTINGS_PATH)
+
+func _load_local_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(LOCAL_SETTINGS_PATH) != OK:
+		return
+	var d := {
+		"mouse_sensitivity": float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity)),
+		"ads_sens_mult": float(cfg.get_value("controls", "ads_sens_mult", ads_sens_mult)),
+		"scope_sens_mult": float(cfg.get_value("controls", "scope_sens_mult", scope_sens_mult)),
+		"gyro_enabled": bool(cfg.get_value("controls", "gyro_enabled", gyro_enabled)),
+		"gyro_sensitivity": float(cfg.get_value("controls", "gyro_sensitivity", gyro_sensitivity)),
+		"invert_y": bool(cfg.get_value("controls", "invert_y", invert_y)),
+		"hold_to_ads": bool(cfg.get_value("controls", "hold_to_ads", hold_to_ads)),
+		"hold_to_lean": bool(cfg.get_value("controls", "hold_to_lean", hold_to_lean)),
+		"fov": float(cfg.get_value("controls", "fov", camera_default_fov)),
+		"show_fps": bool(cfg.get_value("graphics", "show_fps", show_fps)),
+		"render_scale": float(cfg.get_value("graphics", "render_scale", render_scale)),
+		"shadows_enabled": bool(cfg.get_value("graphics", "shadows_enabled", shadows_enabled))
+	}
+	apply_settings(d)
+	if cfg.has_section("keys"):
+		for act in cfg.get_section_keys("keys"):
+			var kc: int = int(cfg.get_value("keys", act, 0))
+			if kc > 0 and InputMap.has_action(act):
+				InputMap.action_erase_events(act)
+				var ev := InputEventKey.new()
+				ev.keycode = kc
+				InputMap.action_add_event(act, ev)
+
+func _on_map_input(event: InputEvent) -> void:
+	var click_pos := Vector2(-1, -1)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		click_pos = event.position
+	elif event is InputEventScreenTouch and event.pressed:
+		click_pos = event.position
+	if click_pos.x < 0.0 or not _map_canvas:
+		return
+	var sz := _map_canvas.size
+	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var wx: float = ((click_pos.x / maxf(sz.x, 1.0)) - 0.5) * m_size
+	var wz: float = ((click_pos.y / maxf(sz.y, 1.0)) - 0.5) * m_size
+	map_waypoint = Vector3(wx, 0.0, wz)
+	has_map_waypoint = true
+	_map_canvas.queue_redraw()
+
+func _draw_tactical_map() -> void:
+	if not _map_canvas:
+		return
+	var sz := _map_canvas.size
+	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var sc: float = minf(sz.x, sz.y) / m_size
+	var org := sz * 0.5
+
+	# Land base & Bhojtal Lake on western shore
+	_map_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.16, 0.22, 0.16))
+	var lake_rect := Rect2(org + Vector2(-m_size * 0.48 - 180.0, 120.0 - 450.0) * sc, Vector2(360.0, 900.0) * sc)
+	_map_canvas.draw_rect(lake_rect, Color(0.10, 0.36, 0.62))
+
+	# Grid lines
+	for g in range(-4, 5):
+		var p: float = float(g) * 100.0 * sc
+		_map_canvas.draw_line(Vector2(org.x + p, 0), Vector2(org.x + p, sz.y), Color(1, 1, 1, 0.08), 1.0)
+		_map_canvas.draw_line(Vector2(0, org.y + p), Vector2(sz.x, org.y + p), Color(1, 1, 1, 0.08), 1.0)
+
+	# Blue Zone & White Next Safe Zone
+	var zc := org + Vector2(safe_zone_center.x, safe_zone_center.z) * sc
+	_map_canvas.draw_circle(zc, safe_zone_radius * sc, Color(0.15, 0.65, 1.0, 0.12))
+	_map_canvas.draw_arc(zc, safe_zone_radius * sc, 0, TAU, 64, Color(0.25, 0.85, 1.0, 0.9), 2.0)
+	if next_zone_radius > 0.0 and next_zone_radius < safe_zone_radius:
+		var nc := org + Vector2(next_zone_center.x, next_zone_center.z) * sc
+		_map_canvas.draw_arc(nc, next_zone_radius * sc, 0, TAU, 64, Color(1.0, 1.0, 1.0, 0.9), 1.8)
+
+	# Redzone danger circles
+	if game_manager:
+		var rzs = game_manager.get("active_redzones")
+		if rzs is Array:
+			for rz in rzs:
+				var rp: Vector3 = rz["pos"]
+				_map_canvas.draw_circle(org + Vector2(rp.x, rp.z) * sc, float(rz["radius"]) * sc, Color(1.0, 0.15, 0.1, 0.38))
+
+	# Vehicles (green), Airdrops (red crate), Drop Plane (orange)
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if is_instance_valid(v):
+			var vp := org + Vector2(v.global_position.x, v.global_position.z) * sc
+			_map_canvas.draw_rect(Rect2(vp - Vector2(3, 3), Vector2(6, 6)), Color(0.2, 1.0, 0.3))
+	for d in get_tree().get_nodes_in_group("airdrop"):
+		if is_instance_valid(d):
+			var dp := org + Vector2(d.global_position.x, d.global_position.z) * sc
+			_map_canvas.draw_rect(Rect2(dp - Vector2(5, 5), Vector2(10, 10)), Color(1.0, 0.2, 0.15))
+	if game_manager and game_manager.plane and is_instance_valid(game_manager.plane):
+		var pp := org + Vector2(game_manager.plane.global_position.x, game_manager.plane.global_position.z) * sc
+		_map_canvas.draw_circle(pp, 6.0, Color(1.0, 0.55, 0.1))
+
+	# Waypoint & dotted route from player
+	var pl_p := org + Vector2(global_position.x, global_position.z) * sc
+	if has_map_waypoint:
+		var wp := org + Vector2(map_waypoint.x, map_waypoint.z) * sc
+		_map_canvas.draw_line(pl_p, wp, Color(1.0, 0.9, 0.15, 0.65), 1.5)
+		_map_canvas.draw_circle(wp, 6.0, Color(1.0, 0.9, 0.15))
+
+	# Player marker + facing line
+	var fwd := -global_transform.basis.z
+	var f2 := Vector2(fwd.x, fwd.z).normalized() * 14.0
+	_map_canvas.draw_line(pl_p, pl_p + f2, Color(1.0, 1.0, 1.0), 2.5)
+	_map_canvas.draw_circle(pl_p, 5.0, Color(1.0, 1.0, 1.0))
 
 # ---------- input ----------
 
 func apply_look_delta(delta: Vector2) -> void:
 	var zoom_scale: float = camera.fov / max(camera_default_fov, 1.0)
-	var sens := mouse_sensitivity * zoom_scale
+	var sens_mult: float = 1.0
+	if is_scoped:
+		var stier: int = weapon_scope.get(current_weapon, 0)
+		sens_mult = scope_sens_mult if stier >= 2 else ads_sens_mult
+	var sens: float = mouse_sensitivity * zoom_scale * sens_mult
+	var dy: float = -delta.y if invert_y else delta.y
 	if move_state == MoveState.DRIVING:
 		_cam_orbit_yaw = wrapf(_cam_orbit_yaw - delta.x * sens, -PI, PI)
-		_cam_orbit_pitch = clamp(_cam_orbit_pitch - delta.y * sens, -0.85, 0.45)
+		_cam_orbit_pitch = clamp(_cam_orbit_pitch - dy * sens, -0.85, 0.45)
 		_drive_look_idle = 0.0
 		spring_arm.rotation.y = _cam_orbit_yaw
 		spring_arm.rotation.x = _cam_orbit_pitch
 	elif move_state == MoveState.PLANE or freelook_active:
 		spring_arm.rotation.y = wrapf(spring_arm.rotation.y - delta.x * sens, -PI, PI)
-		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x - dy * sens, -1.2, 1.2)
 	else:
 		rotate_y(-delta.x * sens)
-		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
+		spring_arm.rotation.x = clamp(spring_arm.rotation.x - dy * sens, -1.2, 1.2)
 
 func _update_scope_sway(delta: float) -> void:
 	var tier: int = weapon_scope.get(current_weapon, 0)
@@ -914,7 +1653,10 @@ func request_reload() -> void:
 		return
 	if is_scoped:
 		_set_scoped(false)
-	_reload_timer = float(WEAPON_TABLE[current_weapon]["reload_time"])
+	var base_rt: float = float(WEAPON_TABLE[current_weapon]["reload_time"])
+	if weapon_quickdraw.get(current_weapon, false):
+		base_rt *= 0.70
+	_reload_timer = base_rt
 	_footstep_audio.burst(240.0, 0.08, 0.25, false)
 
 func request_interact() -> void:
@@ -966,14 +1708,39 @@ func select_slot(n: int) -> void:
 	_footstep_audio.burst(340.0, 0.05, 0.18, false)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _rebind_action != "" and event is InputEventKey and event.pressed and not event.echo:
+		var kc: int = event.keycode if event.keycode != 0 else event.physical_keycode
+		if kc != KEY_ESCAPE and kc != 0 and InputMap.has_action(_rebind_action):
+			InputMap.action_erase_events(_rebind_action)
+			var ne := InputEventKey.new()
+			ne.keycode = kc
+			InputMap.action_add_event(_rebind_action, ne)
+			if _rebind_btn and is_instance_valid(_rebind_btn):
+				_rebind_btn.text = OS.get_keycode_string(kc)
+		elif _rebind_btn and is_instance_valid(_rebind_btn):
+			_rebind_btn.text = _action_key_label(_rebind_action)
+		_rebind_action = ""
+		_rebind_btn = null
+		get_viewport().set_input_as_handled()
+		return
+
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE and not _is_touch_device():
-			_toggle_pause_menu()
+			if _settings_layer and is_instance_valid(_settings_layer):
+				open_settings_menu()
+			elif _map_layer and is_instance_valid(_map_layer):
+				toggle_map()
+			else:
+				_toggle_pause_menu()
 			return
 		elif event.keycode == KEY_F2 and _touch_hud:
 			_touch_hud.visible = not _touch_hud.visible
 			refresh_input_mode()
 			return
+
+	if event.is_action_pressed("settings_menu"):
+		open_settings_menu()
+		return
 
 	if event.is_action_pressed("freelook"):
 		freelook_active = true
@@ -991,6 +1758,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if event.is_action_pressed("interact") or event.is_action_pressed("skydive"):
 			request_interact()
+		elif event.is_action_pressed("toggle_map"):
+			toggle_map()
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1002,8 +1771,21 @@ func _unhandled_input(event: InputEvent) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			else:
 				set_fire_held(event.pressed)
-		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			request_scope_toggle()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if hold_to_ads:
+				_set_scoped(event.pressed)
+			elif event.pressed:
+				request_scope_toggle()
+
+	if event.is_action_pressed("toggle_map"):
+		toggle_map()
+		return
+	elif event.is_action_pressed("use_boost"):
+		request_use_boost()
+		return
+	elif event.is_action_pressed("cycle_throwable"):
+		request_cycle_throwable()
+		return
 
 	if event.is_action_pressed("skydive"):
 		if move_state == MoveState.PLANE or move_state == MoveState.FREEFALL:
@@ -1017,7 +1799,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("use_bandage"):
 		request_bandage()
 	elif event.is_action_pressed("throw_grenade"):
-		request_throw_grenade()
+		start_cook_grenade()
+	elif event.is_action_released("throw_grenade"):
+		release_cook_grenade()
 	elif event.is_action_pressed("toggle_inventory"):
 		request_inventory_toggle()
 	elif event.is_action_pressed("jump"):
@@ -1028,8 +1812,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		request_sit_toggle()
 	elif event.is_action_pressed("prone"):
 		request_prone_toggle()
-	elif event.is_action_pressed("lean_left") or event.is_action_pressed("lean_right"):
-		_touch_lean = 0.0
+	elif event.is_action_pressed("lean_left"):
+		if not hold_to_lean:
+			request_lean_toggle(-1.0)
+		else:
+			_touch_lean = 0.0
+	elif event.is_action_pressed("lean_right"):
+		if not hold_to_lean:
+			request_lean_toggle(1.0)
+		else:
+			_touch_lean = 0.0
 	elif event.is_action_pressed("holster"):
 		request_holster_toggle()
 	elif event.is_action_pressed("fire_mode"):
@@ -1071,7 +1863,7 @@ func _toggle_pause_menu() -> void:
 	_pause_layer.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(320, 320)
+	panel.custom_minimum_size = Vector2(320, 370)
 	UITheme.apply_panel(panel, UITheme.COL_GOLD, 18)
 	center.add_child(panel)
 
@@ -1093,6 +1885,13 @@ func _toggle_pause_menu() -> void:
 	UITheme.apply_action_button(resume_btn, UITheme.COL_HEAL, 14, 15)
 	resume_btn.pressed.connect(_toggle_pause_menu)
 	vbox.add_child(resume_btn)
+
+	var ctrl_btn := Button.new()
+	ctrl_btn.text = "Controls, Keys & FPS Settings [O]"
+	ctrl_btn.custom_minimum_size = Vector2(230, 40)
+	UITheme.apply_action_button(ctrl_btn, UITheme.COL_GOLD, 14, 14)
+	ctrl_btn.pressed.connect(func(): open_settings_menu())
+	vbox.add_child(ctrl_btn)
 
 	var touch_btn := Button.new()
 	touch_btn.text = "Toggle Touch Controls (F2)"
@@ -1158,6 +1957,40 @@ func _physics_process(delta: float) -> void:
 		_recoil_recover_x -= rx
 		_recoil_recover_y -= ry
 
+	# PUBG Boost regeneration & decay + directional damage timers
+	if boost > 0.0:
+		var heal_rate: float = 3.8 if boost >= 60.0 else 1.8
+		if hp > 0.0 and hp < max_hp:
+			hp = minf(max_hp, hp + heal_rate * delta)
+		boost = maxf(0.0, boost - 1.4 * delta)
+
+	for i in range(_damage_dirs.size() - 1, -1, -1):
+		_damage_dirs[i]["timer"] = float(_damage_dirs[i]["timer"]) - delta
+		if float(_damage_dirs[i]["timer"]) <= 0.0:
+			_damage_dirs.remove_at(i)
+
+	if _cooking_grenade:
+		_cook_fuse_left -= delta
+		if _cook_fuse_left <= 0.05:
+			_cook_fuse_left = 0.05
+			release_cook_grenade()
+
+	_nade_scan_timer -= delta
+	if _nade_scan_timer <= 0.0:
+		_nade_scan_timer = 0.1
+		_near_frag_cached = false
+		for g in get_tree().get_nodes_in_group("grenade"):
+			if is_instance_valid(g) and str(g.get("grenade_type")) == "frag" and global_position.distance_to(g.global_position) <= 9.5:
+				_near_frag_cached = true
+				break
+	if _nade_warn_label:
+		if _cooking_grenade:
+			_nade_warn_label.text = "COOKING FRAG: %.1fs (Release [G] to Throw)" % _cook_fuse_left
+			_nade_warn_label.visible = true
+		else:
+			_nade_warn_label.text = "! FRAG GRENADE NEARBY !"
+			_nade_warn_label.visible = _near_frag_cached
+
 	if not freelook_active and move_state != MoveState.PLANE and move_state != MoveState.DRIVING and abs(spring_arm.rotation.y) > 0.001:
 		spring_arm.rotation.y = lerp_angle(spring_arm.rotation.y, 0.0, min(1.0, delta * 12.0))
 
@@ -1175,6 +2008,8 @@ func _physics_process(delta: float) -> void:
 	match move_state:
 		MoveState.DRIVING:
 			_process_driving(delta)
+		MoveState.SWIMMING:
+			_process_swimming(delta)
 		MoveState.PLANE:
 			_process_plane(delta)
 		MoveState.FREEFALL:
@@ -1184,6 +2019,78 @@ func _physics_process(delta: float) -> void:
 		MoveState.GROUND:
 			_process_ground(delta)
 	_refresh_hud(delta)
+
+func _is_in_deep_water() -> bool:
+	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var cx: float = -m_size * 0.48
+	return absf(global_position.x - cx) < 148.0 and absf(global_position.z - 120.0) < 415.0 and global_position.y <= 0.35
+
+func _enter_swimming() -> void:
+	move_state = MoveState.SWIMMING
+	_set_scoped(false)
+	_set_stance(Stance.STAND)
+	auto_run = false
+	for wn in _weapon_nodes.values():
+		if is_instance_valid(wn):
+			wn.visible = false
+
+func _process_swimming(delta: float) -> void:
+	_idle_time += delta
+	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var cx: float = -m_size * 0.48
+	if absf(global_position.x - cx) > 152.0 or absf(global_position.z - 120.0) > 420.0:
+		move_state = MoveState.GROUND
+		global_position.y = maxf(global_position.y, 0.05)
+		breath = max_breath
+		_update_weapon_visual()
+		return
+
+	var kb := Vector2(Input.get_action_strength("move_right") - Input.get_action_strength("move_left"), Input.get_action_strength("move_back") - Input.get_action_strength("move_forward"))
+	var input_dir := (kb + _touch_move).limit_length(1.0)
+	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	var sprinting: bool = (Input.is_action_pressed("sprint") or _auto_sprint_touch) and stamina > 0.0 and input_dir.length() > 0.1
+	var swim_spd: float = (5.4 if sprinting else 3.8) * speed_mult
+	if sprinting:
+		stamina = maxf(0.0, stamina - 14.0 * delta)
+	else:
+		stamina = minf(max_stamina, stamina + 10.0 * delta)
+
+	var vert: float = 0.0
+	if Input.is_action_pressed("jump"):
+		vert = 2.8
+	elif Input.is_action_pressed("crouch"):
+		vert = -2.4
+	elif global_position.y < -0.15:
+		vert = 0.35 # gentle buoyancy toward surface
+
+	velocity.x = move_toward(velocity.x, direction.x * swim_spd, swim_spd * 6.0 * delta)
+	velocity.z = move_toward(velocity.z, direction.z * swim_spd, swim_spd * 6.0 * delta)
+	velocity.y = move_toward(velocity.y, vert, 8.0 * delta)
+	move_and_slide()
+	global_position.y = clampf(global_position.y, -1.4, 0.08)
+
+	if global_position.y < -0.35:
+		breath = maxf(0.0, breath - 10.0 * delta)
+		if breath <= 0.0:
+			take_damage(8.0 * delta, null, false)
+	else:
+		breath = minf(max_breath, breath + 24.0 * delta)
+
+	var flat_spd: float = Vector2(velocity.x, velocity.z).length()
+	var moving: bool = flat_spd > 0.25
+	if moving:
+		_swim_phase += delta * (7.5 if sprinting else 5.0)
+		_swim_audio_cd -= delta
+		if _swim_audio_cd <= 0.0:
+			_footstep_audio.play_swim(0.75 if sprinting else 0.45)
+			_swim_audio_cd = 0.42 if sprinting else 0.62
+
+	_body_yaw = lerp_angle(_body_yaw, rotation.y, minf(1.0, 9.0 * delta))
+	model_root.rotation.y = wrapf(PI + angle_difference(rotation.y, _body_yaw), -PI, PI)
+	Characters.animate(rig_parts, _swim_phase, flat_spd / 3.8, moving, false, false, false, false, false, 0.0, false, false, 0.0, angle_difference(_body_yaw, rotation.y), spring_arm.rotation.x, input_dir.x, 0.0, 0.0, _idle_time, true, false)
+
+	spring_arm.position.y = lerpf(spring_arm.position.y, 0.95, minf(1.0, 8.0 * delta))
+	spring_arm.position.x = lerpf(spring_arm.position.x, 0.55, minf(1.0, 8.0 * delta))
 
 func _process_driving(delta: float) -> void:
 	if not current_vehicle or not is_instance_valid(current_vehicle):
@@ -1409,6 +2316,8 @@ func _process_ground(delta: float) -> void:
 	var current_speed: float = walk_speed * speed_mult
 	if current_weapon == "unarmed":
 		current_speed *= 1.10 # PUBG unarmed sprint boost
+	if boost >= 60.0:
+		current_speed *= 1.10 # PUBG Energy/Painkiller speed tier
 	if is_sitting:
 		current_speed = 0.0
 	elif is_proning:
@@ -1426,11 +2335,11 @@ func _process_ground(delta: float) -> void:
 	else:
 		stamina = min(max_stamina, stamina + 12.0 * delta)
 
-	# Lean input (Q / E or touch lean buttons; cancelled during sprint or prone)
+	# Lean input (Q / E or touch lean buttons; supports Hold or Toggle mode)
 	var kb_lean: float = Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left")
 	if is_proning or sprinting:
 		lean_target = 0.0
-	elif absf(kb_lean) > 0.05:
+	elif hold_to_lean and absf(kb_lean) > 0.05:
 		lean_target = kb_lean
 	else:
 		lean_target = _touch_lean
@@ -1504,6 +2413,10 @@ func _process_ground(delta: float) -> void:
 	spring_arm.position.x = lerpf(spring_arm.position.x, 0.55 + lean_amount * 0.48, minf(1.0, delta * 12.0))
 	spring_arm.rotation.z = lerpf(spring_arm.rotation.z, -lean_amount * deg_to_rad(2.6), minf(1.0, delta * 12.0))
 
+	if _is_in_deep_water():
+		_enter_swimming()
+		return
+
 	if _fire_held:
 		_fire()
 
@@ -1549,15 +2462,25 @@ func _fire() -> void:
 
 	var chest_h: float = 0.42 if is_proning else (0.72 if is_sitting else (1.0 if is_crouching else 1.4))
 	var chest_origin := global_position + Vector3(0, chest_h, 0) + global_transform.basis.x * (lean_amount * 0.42)
-	var base_dir := (base_target - chest_origin).normalized()
+	var target_dist: float = chest_origin.distance_to(base_target)
+	# Subtle ballistic gravity drop compensation on Sniper/DMR past 55m
+	var bullet_drop_y: float = 0.0
+	if (current_weapon == "sniper" or current_weapon == "dmr") and target_dist > 55.0:
+		var over: float = target_dist - 55.0
+		bullet_drop_y = -over * over * 0.00018
+	var base_dir := ((base_target + Vector3(0.0, bullet_drop_y, 0.0)) - chest_origin).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = cam_dir
 
+	var suppressed: bool = weapon_suppressor.get(current_weapon, false)
 	if current_weapon == "unarmed":
 		_gun_audio.burst(110.0, 0.06, 0.25, true)
 	else:
-		_spawn_muzzle_flash()
-		_gun_audio.play_gun(220.0 if current_weapon == "sniper" else 160.0, 0.44)
+		if not suppressed:
+			_spawn_muzzle_flash()
+		_gun_audio.play_gun(220.0 if current_weapon == "sniper" else 160.0, 0.44, suppressed)
+		if not suppressed and game_manager and game_manager.has_method("report_shot"):
+			game_manager.report_shot(global_position)
 
 	var hit_any := false
 	var headshot_any := false
@@ -1578,6 +2501,7 @@ func _fire() -> void:
 				if is_hs and current_weapon != "unarmed":
 					dmg *= 1.8
 					headshot_any = true
+				damage_dealt += dmg
 				result.collider.take_damage(dmg, self, is_hs and current_weapon != "unarmed")
 				hit_any = true
 		if current_weapon != "unarmed":
@@ -1606,51 +2530,47 @@ func _get_scene_root() -> Node:
 	return null
 
 func _spawn_muzzle_flash() -> void:
-	var scene_root := _get_scene_root()
-	if not scene_root:
+	if _flash_pool.is_empty():
 		return
 	var pos := _muzzle_world_position()
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.8, 0.3)
-	light.light_energy = 3.0
-	light.omni_range = 4.0
-	scene_root.add_child(light)
-	light.global_position = pos
+	var fl: MeshInstance3D = _flash_pool[_flash_idx]
+	_flash_idx = (_flash_idx + 1) % _flash_pool.size()
+	if is_instance_valid(fl):
+		fl.global_position = pos
+		fl.visible = true
+	if _flash_light and is_instance_valid(_flash_light):
+		_flash_light.global_position = pos
+		_flash_light.light_energy = 2.8
 
-	var flash := CSGSphere3D.new()
-	flash.radius = 0.12
-	flash.material = Characters._mat(Color(1.0, 0.9, 0.4))
-	scene_root.add_child(flash)
-	flash.global_position = pos
-
-	var t := get_tree().create_timer(0.05)
+	var t := get_tree().create_timer(0.045)
 	t.timeout.connect(func():
-		if is_instance_valid(light):
-			light.queue_free()
-		if is_instance_valid(flash):
-			flash.queue_free()
+		if is_instance_valid(fl):
+			fl.visible = false
+		if _flash_light and is_instance_valid(_flash_light):
+			_flash_light.light_energy = 0.0
 	)
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
-	var scene_root := _get_scene_root()
-	if not scene_root:
+	if _tracer_pool.is_empty():
 		return
 	var length := from.distance_to(to)
 	if length < 0.05:
 		return
-	var tracer := CSGBox3D.new()
-	tracer.size = Vector3(0.03, 0.03, length)
-	tracer.material = Characters._mat(Color(1.0, 0.95, 0.6))
-	scene_root.add_child(tracer)
-	tracer.global_position = (from + to) * 0.5
+	var tr: MeshInstance3D = _tracer_pool[_tracer_idx]
+	_tracer_idx = (_tracer_idx + 1) % _tracer_pool.size()
+	if not is_instance_valid(tr):
+		return
+	tr.visible = true
+	tr.global_position = (from + to) * 0.5
 	var dir := (to - from).normalized()
 	var up_vec := Vector3.UP if abs(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
-	tracer.look_at(to, up_vec)
+	tr.look_at(to, up_vec)
+	tr.scale = Vector3(1.0, 1.0, length)
 
 	var t := get_tree().create_timer(0.04)
 	t.timeout.connect(func():
-		if is_instance_valid(tracer):
-			tracer.queue_free()
+		if is_instance_valid(tr):
+			tr.visible = false
 	)
 
 func _find_nearby_interactable() -> Node:
@@ -1693,17 +2613,24 @@ func _interact() -> void:
 			current_vehicle.request_exit()
 		return
 
-	if move_state != MoveState.GROUND:
+	if move_state != MoveState.GROUND and move_state != MoveState.SWIMMING:
 		return
 
 	var target := _find_nearby_interactable()
 	if not target or not is_instance_valid(target):
 		return
 	if target.is_in_group("loot_crate") and game_manager:
-		var loot_type: String = game_manager.collect_loot(target)
-		if loot_type != "":
-			_apply_loot(loot_type)
-			_footstep_audio.burst(420.0, 0.08, 0.25, false)
+		if game_manager.has_method("collect_loot_bundle"):
+			var items: Array = game_manager.collect_loot_bundle(target)
+			for item in items:
+				_apply_loot(str(item))
+			if items.size() > 0:
+				_footstep_audio.burst(420.0, 0.08, 0.25, false)
+		else:
+			var loot_type: String = game_manager.collect_loot(target)
+			if loot_type != "":
+				_apply_loot(loot_type)
+				_footstep_audio.burst(420.0, 0.08, 0.25, false)
 	elif target.is_in_group("vehicle"):
 		target.enter(self)
 
@@ -1717,6 +2644,10 @@ func _apply_loot(loot_type: String) -> void:
 			medkits += 1
 		"bandage":
 			bandages += 1
+		"energy_drink":
+			energy_drinks += 1
+		"painkiller":
+			painkillers += 1
 		"armor1":
 			if armor < 30.0:
 				armor_capacity = 30.0
@@ -1743,6 +2674,19 @@ func _apply_loot(loot_type: String) -> void:
 			if current_weapon != "unarmed":
 				var tier: int = {"scope_2x": 1, "scope_4x": 2, "scope_8x": 3}[loot_type]
 				weapon_scope[current_weapon] = max(weapon_scope.get(current_weapon, 0), tier)
+				_update_weapon_visual()
+		"red_dot":
+			if current_weapon != "unarmed":
+				weapon_red_dot[current_weapon] = true
+				weapon_scope[current_weapon] = max(weapon_scope.get(current_weapon, 0), 1)
+				_update_weapon_visual()
+		"suppressor":
+			if current_weapon != "unarmed" and current_weapon != "shotgun":
+				weapon_suppressor[current_weapon] = true
+				_update_weapon_visual()
+		"quickdraw_mag":
+			if current_weapon != "unarmed":
+				weapon_quickdraw[current_weapon] = true
 		"extended_mag":
 			if current_weapon != "unarmed":
 				weapon_mag_bonus[current_weapon] = int(float(WEAPON_TABLE[current_weapon]["ammo_max"]) * 0.3)
@@ -1773,6 +2717,22 @@ func _apply_loot(loot_type: String) -> void:
 			active_slot = -1 # force select_slot to draw the newly looted weapon
 			select_slot(slot)
 
+func request_use_boost() -> void:
+	if painkillers > 0 and boost < 100.0:
+		painkillers -= 1
+		boost = minf(100.0, boost + 60.0)
+		_footstep_audio.burst(640.0, 0.09, 0.24, false)
+	elif energy_drinks > 0 and boost < 100.0:
+		energy_drinks -= 1
+		boost = minf(100.0, boost + 40.0)
+		_footstep_audio.burst(560.0, 0.09, 0.24, false)
+
+func request_cycle_throwable() -> void:
+	var order := ["frag", "smoke", "flashbang"]
+	var cur_i: int = order.find(active_throwable)
+	active_throwable = order[(cur_i + 1) % order.size()]
+	_footstep_audio.burst(460.0, 0.05, 0.18, false)
+
 func _use_medkit() -> void:
 	if medkits > 0 and hp < max_hp:
 		medkits -= 1
@@ -1797,7 +2757,28 @@ func _use_bandage() -> void:
 		hp = min(max_hp * 0.8, hp + 15.0)
 		_footstep_audio.burst(480.0, 0.1, 0.2, false)
 
-func request_throw_grenade() -> void:
+func start_cook_grenade() -> void:
+	if move_state != MoveState.GROUND:
+		return
+	if throwables.get(active_throwable, 0) <= 0:
+		for k in throwables:
+			if throwables[k] > 0:
+				active_throwable = k
+				break
+	if throwables.get(active_throwable, 0) <= 0:
+		return
+	_cooking_grenade = true
+	_cook_fuse_left = Grenade.FUSE_TIME
+	if _footstep_audio:
+		_footstep_audio.play_clink()
+
+func release_cook_grenade() -> void:
+	if not _cooking_grenade:
+		return
+	_cooking_grenade = false
+	request_throw_grenade(_cook_fuse_left)
+
+func request_throw_grenade(fuse_sec: float = Grenade.FUSE_TIME) -> void:
 	if move_state != MoveState.GROUND:
 		return
 	if throwables.get(active_throwable, 0) <= 0:
@@ -1814,7 +2795,7 @@ func request_throw_grenade() -> void:
 	var from_pos := camera.global_position + (-camera.global_transform.basis.z) * 0.6
 	var dir := -camera.global_transform.basis.z
 	var vel := dir * 16.0 + Vector3(0, 4.5, 0) + velocity * 0.4
-	Grenade.spawn(scene_root, active_throwable, from_pos, vel, self)
+	Grenade.spawn(scene_root, active_throwable, from_pos, vel, self, fuse_sec)
 	_footstep_audio.burst(300.0, 0.08, 0.2, false)
 
 func apply_flashbang(intensity: float) -> void:
@@ -1875,12 +2856,20 @@ func add_kill() -> void:
 	kills += 1
 	if game_manager:
 		game_manager.report_kill()
+	if _kill_toast:
+		_kill_toast.text = "ELIMINATED!  |  %d KILLS  |  DMG %.0f" % [kills, damage_dealt]
+		_kill_toast.visible = true
+		_kill_toast_timer = 2.6
 
 func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false) -> void:
 	if hp <= 0.0:
 		return
-	if attacker:
+	if attacker and is_instance_valid(attacker):
 		last_attacker = attacker
+		if attacker is Node3D and attacker != self:
+			_damage_dirs.append({"pos": attacker.global_position, "timer": 1.4})
+			if _damage_dirs.size() > 6:
+				_damage_dirs.remove_at(0)
 	var dmg := amount
 	if is_headshot and helmet > 0.0:
 		var absorbed_h = min(dmg * 0.35, helmet)

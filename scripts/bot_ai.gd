@@ -44,6 +44,13 @@ var _parachute_time: float = 0.0
 var _parachute_stalled_time: float = 0.0
 var _glide_target: Vector3 = Vector3.ZERO
 var _roam_goal: Vector3 = Vector3.ZERO
+var _grenade_cooldown: float = 0.0
+
+const LOOT_CHECK_RANGE := 28.0
+const MAX_TRACER_POOL := 16
+static var _tracer_pool: Array = []
+static var _tracer_pool_index: int = 0
+static var _tracer_root: Node = null
 
 var rig_parts: Dictionary = {}
 var _weapon_nodes: Dictionary = {}
@@ -174,7 +181,8 @@ func _physics_process(delta: float) -> void:
 	var moving := flat_speed > 0.3
 	if moving:
 		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
-	Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true)
+	var taking_cover: bool = (tac_state == TacState.TAKE_COVER)
+	Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover)
 
 # ---------- plane / skydive ----------
 
@@ -286,10 +294,14 @@ func _land() -> void:
 func _check_nearby_loot() -> void:
 	if not game_manager:
 		return
-	for crate in get_tree().get_nodes_in_group("loot_crate"):
+	var crates: Array = game_manager.get_cached_crates() if game_manager.has_method("get_cached_crates") else get_tree().get_nodes_in_group("loot_crate")
+	for crate in crates:
 		if not is_instance_valid(crate):
 			continue
-		if global_position.distance_to(crate.global_position) < 2.2:
+		var d: float = global_position.distance_to(crate.global_position)
+		if d > LOOT_CHECK_RANGE:
+			continue
+		if d < 2.2:
 			var lt: String = game_manager.collect_loot(crate)
 			match lt:
 				"medkit":
@@ -397,7 +409,7 @@ func _do_attack(delta: float) -> void:
 		tac_state = TacState.ROAM_TO_ZONE
 		return
 	var to_enemy := target_enemy.global_position - global_position
-	var flat_dist := Vector2(to_enemy.x, to_enemy.z).length()
+	var flat_dist: float = Vector2(to_enemy.x, to_enemy.z).length()
 	to_enemy.y = 0
 	var dir := to_enemy.normalized()
 	_face_direction(dir)
@@ -416,6 +428,23 @@ func _do_attack(delta: float) -> void:
 	if flat_dist <= fire_range and _fire_timer <= 0.0:
 		_fire_at(target_enemy)
 		_fire_timer = fire_cooldown
+
+	_grenade_cooldown = max(0.0, _grenade_cooldown - delta)
+	if flat_dist >= 14.0 and flat_dist <= 32.0 and _grenade_cooldown <= 0.0 and randf() < 0.02:
+		_toss_grenade(target_enemy.global_position)
+		_grenade_cooldown = randf_range(8.0, 14.0)
+
+func _toss_grenade(target_pos: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene if get_tree().current_scene else (game_manager.get_parent() if game_manager and game_manager.get_parent() else get_parent())
+	if not scene_root:
+		return
+	var g_type: String = "smoke" if randf() < 0.35 else "frag"
+	var from_pos: Vector3 = global_position + Vector3(0, 1.4, 0) + (-global_transform.basis.z) * 0.5
+	var to_target: Vector3 = target_pos - from_pos
+	var dist_f: float = Vector2(to_target.x, to_target.z).length()
+	var dir_v: Vector3 = to_target.normalized()
+	var vel: Vector3 = dir_v * clampf(dist_f * 0.9, 10.0, 18.0) + Vector3(0, 5.0, 0)
+	Grenade.spawn(scene_root, g_type, from_pos, vel, self)
 
 func _do_take_cover(_delta: float) -> void:
 	if not is_instance_valid(target_enemy):
@@ -461,32 +490,56 @@ func _fire_at(target: Node3D) -> void:
 	if result:
 		hit_pt = result.position
 		if result.collider and result.collider.has_method("take_damage"):
-			var dmg := fire_damage
+			var dmg: float = fire_damage
 			var is_hs: bool = result.position.y >= (result.collider.global_position.y + 1.50)
 			if is_hs:
 				dmg *= 1.8
+			var target_hp_before: float = float(result.collider.get("hp")) if result.collider.get("hp") != null else 999.0
 			result.collider.take_damage(dmg, self, is_hs)
+			if dmg >= target_hp_before and game_manager and game_manager.has_method("report_kill_stats"):
+				var kill_dist: float = global_position.distance_to(result.collider.global_position)
+				game_manager.report_kill_stats(is_hs, kill_dist)
 	_spawn_tracer(origin + dir * 0.6, hit_pt)
+
+static func _ensure_tracer_pool(scene_root: Node) -> void:
+	if _tracer_root and is_instance_valid(_tracer_root):
+		return
+	_tracer_pool.clear()
+	_tracer_root = Node3D.new()
+	_tracer_root.name = "SharedBotTracerPool"
+	scene_root.add_child(_tracer_root)
+	for i in range(MAX_TRACER_POOL):
+		var tracer := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.03, 0.03, 1.0)
+		tracer.mesh = box
+		tracer.material_override = Characters._mat(Color(1.0, 0.75, 0.3))
+		tracer.visible = false
+		_tracer_root.add_child(tracer)
+		_tracer_pool.append(tracer)
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	var scene_root: Node = get_tree().current_scene if get_tree().current_scene else (game_manager.get_parent() if game_manager and game_manager.get_parent() else get_parent())
 	if not scene_root:
 		return
-	var length := from.distance_to(to)
+	var length: float = from.distance_to(to)
 	if length < 0.05:
 		return
-	var tracer := CSGBox3D.new()
-	tracer.size = Vector3(0.03, 0.03, length)
-	tracer.material = Characters._mat(Color(1.0, 0.75, 0.3))
-	scene_root.add_child(tracer)
+	_ensure_tracer_pool(scene_root)
+	var tracer: MeshInstance3D = _tracer_pool[_tracer_pool_index]
+	_tracer_pool_index = (_tracer_pool_index + 1) % MAX_TRACER_POOL
+	var box: BoxMesh = tracer.mesh
+	box.size = Vector3(0.03, 0.03, length)
 	tracer.global_position = (from + to) * 0.5
-	var dir := (to - from).normalized()
-	var up_vec := Vector3.UP if abs(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	var dir: Vector3 = (to - from).normalized()
+	var up_vec: Vector3 = Vector3.UP if abs(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
 	tracer.look_at(to, up_vec)
+	tracer.visible = true
+	var captured_tracer: MeshInstance3D = tracer
 	var t := get_tree().create_timer(0.04)
 	t.timeout.connect(func():
-		if is_instance_valid(tracer):
-			tracer.queue_free()
+		if is_instance_valid(captured_tracer):
+			captured_tracer.visible = false
 	)
 
 # ---------- damage ----------

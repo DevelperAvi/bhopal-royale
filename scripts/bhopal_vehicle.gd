@@ -34,9 +34,12 @@ var _splash_timer: float = 0.0
 var _skid_timer: float = 0.0
 var _wave_time: float = 0.0
 var _lake_bounds: Rect2 = Rect2(-642.0, -312.0, 324.0, 864.0)
+var _damage_smoke: MeshInstance3D = null
+var _grip_damaged: bool = false
 
 func _ready() -> void:
 	add_to_group("vehicle")
+	can_sleep = true
 	body_root = Node3D.new()
 	body_root.name = "BodyRoot"
 	add_child(body_root)
@@ -44,6 +47,16 @@ func _ready() -> void:
 	driver_seat = Node3D.new()
 	driver_seat.name = "DriverSeat"
 	add_child(driver_seat)
+
+	_damage_smoke = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.55
+	sm.height = 0.9
+	_damage_smoke.mesh = sm
+	_damage_smoke.position = Vector3(0, 1.35, 0.6 if vehicle_variant == "bhopal_jeep" else 0.0)
+	_damage_smoke.material_override = _mat(Color(0.15, 0.15, 0.16, 0.52), 0.0, 0.95)
+	_damage_smoke.visible = false
+	body_root.add_child(_damage_smoke)
 
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	match vehicle_variant:
@@ -112,6 +125,9 @@ func _ready() -> void:
 	_engine_audio = AudioSynth.spawn(self)
 	_horn_audio = AudioSynth.spawn(self)
 	_fx_audio = AudioSynth.spawn(self)
+	for light in _headlights:
+		if light is SpotLight3D:
+			light.shadow_enabled = false
 
 func get_display_name() -> String:
 	match vehicle_variant:
@@ -656,6 +672,16 @@ func _physics_process(delta: float) -> void:
 			_impact_cooldowns.erase(k)
 
 	var speed: float = linear_velocity.length()
+	if _damage_smoke and _damage_smoke.visible:
+		_damage_smoke.scale = Vector3.ONE * (0.9 + 0.25 * sin(Time.get_ticks_msec() * 0.008))
+
+	if not driver and speed < 0.25 and vehicle_variant != "boat":
+		engine_force = 0.0
+		brake = brake_power
+		if _engine_audio.continuous:
+			_engine_audio.stop_continuous()
+		return
+
 	var forward_speed: float = linear_velocity.dot(global_transform.basis.z)
 
 	# Sync every wheel visual cleanly with VehicleWheel3D physics
@@ -913,6 +939,13 @@ func take_damage(amount: float, _attacker: Node = null, _is_headshot: bool = fal
 	hp = maxf(0.0, hp - amount)
 	if _fx_audio:
 		_fx_audio.play_impact(0.45)
+	if hp < max_hp * 0.35 and _damage_smoke:
+		_damage_smoke.visible = true
+	if hp < max_hp * 0.30 and not _grip_damaged:
+		_grip_damaged = true
+		for wh in _wheels:
+			if wh is VehicleWheel3D:
+				wh.wheel_friction_slip *= 0.55
 	if hp <= 0.0:
 		if _fx_audio:
 			_fx_audio.play_impact(1.0)

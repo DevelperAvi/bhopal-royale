@@ -17,22 +17,31 @@ var _lp_state: float = 0.0
 var _lp_state2: float = 0.0
 var _playback: AudioStreamGeneratorPlayback
 const MIX_RATE := 22050.0
+const MAX_CONCURRENT_VOICES := 14
+static var _active_voices: int = 0
+
+func _enter_tree() -> void:
+	_active_voices += 1
+
+func _exit_tree() -> void:
+	_active_voices = maxi(0, _active_voices - 1)
 
 func _ready() -> void:
 	max_distance = 85.0
 	unit_size = 6.0
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = MIX_RATE
-	gen.buffer_length = 0.18
+	gen.buffer_length = 0.16
 	stream = gen
-	play()
-	_playback = get_stream_playback() as AudioStreamGeneratorPlayback
+	if _active_voices <= MAX_CONCURRENT_VOICES:
+		play()
+		_playback = get_stream_playback() as AudioStreamGeneratorPlayback
 
 func _process(_delta: float) -> void:
 	if continuous and _playback:
 		var avail: int = _playback.get_frames_available()
 		if avail > 0:
-			_fill(mini(avail, 1024), false)
+			_fill(mini(avail, 768), false)
 
 func set_mode(mode_name: String, profile: String = "default") -> void:
 	_mode = mode_name
@@ -99,14 +108,34 @@ func play_horn(variant: String = "jeep") -> void:
 		var count: int = mini(int(MIX_RATE * 0.28), _playback.get_frames_available())
 		_fill(count, true)
 
-func play_gun(caliber_hz: float = 160.0, volume: float = 0.44) -> void:
-	_mode = "gun"
+func play_gun(caliber_hz: float = 160.0, volume: float = 0.44, suppressed: bool = false) -> void:
+	_mode = "suppressed_gun" if suppressed else "gun"
 	_freq = maxf(caliber_hz, 60.0)
 	_cur_freq = _freq
-	_volume = clampf(volume, 0.0, 0.55)
+	_volume = clampf(volume * (0.65 if suppressed else 1.0), 0.0, 0.55)
 	_cur_vol = _volume
 	if _playback:
-		var count: int = mini(int(MIX_RATE * 0.11), _playback.get_frames_available())
+		var count: int = mini(int(MIX_RATE * (0.075 if suppressed else 0.11)), _playback.get_frames_available())
+		_fill(count, true)
+
+func play_swim(intensity: float = 0.6) -> void:
+	_mode = "swim"
+	_freq = 220.0
+	_cur_freq = _freq
+	_volume = clampf(0.12 + intensity * 0.18, 0.0, 0.35)
+	_cur_vol = _volume
+	if _playback:
+		var count: int = mini(int(MIX_RATE * 0.16), _playback.get_frames_available())
+		_fill(count, true)
+
+func play_clink() -> void:
+	_mode = "clink"
+	_freq = 1480.0
+	_cur_freq = _freq
+	_volume = 0.22
+	_cur_vol = _volume
+	if _playback:
+		var count: int = mini(int(MIX_RATE * 0.07), _playback.get_frames_available())
 		_fill(count, true)
 
 func play_impact(intensity: float = 0.7) -> void:
@@ -203,6 +232,22 @@ func _fill(frames: int, envelope: bool) -> void:
 				var punch: float = sin(_phase) * exp(-t * 16.0)
 				var crack: float = clampf(lerpf(_lp_state, raw_noise, 0.42), -1.0, 1.0) * exp(-t * 8.5)
 				sample = (punch * 0.52 + crack * 0.65) * _cur_vol * g_env
+			"suppressed_gun":
+				var sg_env: float = exp(-t * 16.0)
+				var sf: float = _freq * (0.85 + 0.9 * exp(-t * 22.0))
+				_phase = wrapf(_phase + TAU * sf / MIX_RATE, 0.0, TAU)
+				sample = (sin(_phase) * 0.38 + _lp_state2 * 0.65) * _cur_vol * sg_env
+			"swim":
+				var sw_env: float = sin(t * PI)
+				_lp_state = lerpf(_lp_state, raw_noise, 0.14)
+				_lp_state2 = lerpf(_lp_state2, _lp_state, 0.08)
+				sample = (_lp_state2 * 1.3 + sin(_phase) * 0.15) * _cur_vol * sw_env
+				_phase = wrapf(_phase + TAU * 180.0 / MIX_RATE, 0.0, TAU)
+			"clink":
+				var c_env: float = exp(-t * 24.0)
+				_phase = wrapf(_phase + TAU * _cur_freq / MIX_RATE, 0.0, TAU)
+				_phase2 = wrapf(_phase2 + TAU * (_cur_freq * 1.48) / MIX_RATE, 0.0, TAU)
+				sample = (sin(_phase) * 0.55 + sin(_phase2) * 0.45) * _cur_vol * c_env
 			"impact":
 				var i_env: float = exp(-t * 9.0)
 				var imp_freq: float = lerpf(150.0, 38.0, minf(t * 2.2, 1.0))
@@ -223,7 +268,7 @@ func _fill(frames: int, envelope: bool) -> void:
 
 		_playback.push_frame(Vector2(sample, sample))
 
-static func spawn(parent: Node3D) -> AudioSynth:
+static func spawn(parent: Node) -> AudioSynth:
 	var s := AudioSynth.new()
 	parent.add_child(s)
 	return s

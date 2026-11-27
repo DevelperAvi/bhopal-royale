@@ -467,10 +467,26 @@ static func build_weapon_mesh(weapon_id: String) -> Node3D:
 
 static func build_weapon_set(mount: Node3D) -> Dictionary:
 	var nodes := {}
+	var supp_mat := _mat(Color(0.07, 0.07, 0.09), 0.85, 0.25)
+	var rdot_mat := _mat(Color(0.10, 0.11, 0.13), 0.80, 0.30)
+	var rdot_lens := _mat(Color(0.15, 0.85, 1.0), 0.9, 0.1, 1.4)
 	for key in ["assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg"]:
-		nodes[key] = build_weapon_mesh(key)
-		mount.add_child(nodes[key])
-		nodes[key].visible = false
+		var w_node: Node3D = build_weapon_mesh(key)
+		var mpt: Node3D = w_node.get_node_or_null("MuzzlePoint")
+		if mpt and key != "shotgun":
+			var supp := _mesh_part(_cyl(0.026, 0.026, 0.20, 10), mpt.position + Vector3(0, 0, 0.07), supp_mat, Vector3(90, 0, 0))
+			supp.name = "SuppressorMesh"
+			supp.visible = false
+			w_node.add_child(supp)
+		var rdot := _mesh_part(_box(Vector3(0.042, 0.044, 0.075)), Vector3(0, 0.088, 0.16), rdot_mat)
+		rdot.name = "RedDotMesh"
+		rdot.visible = false
+		var rglass := _mesh_part(_box(Vector3(0.028, 0.026, 0.01)), Vector3(0, 0.015, 0.0), rdot_lens)
+		rdot.add_child(rglass)
+		w_node.add_child(rdot)
+		nodes[key] = w_node
+		mount.add_child(w_node)
+		w_node.visible = false
 	return nodes
 
 static func build_parachute_rig(id: String) -> Node3D:
@@ -501,7 +517,7 @@ static func build_parachute_rig(id: String) -> Node3D:
 			root.add_child(cord)
 	return root
 
-static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0, sitting: bool = false, driving: bool = false, lean: float = 0.0, aim_yaw_rel: float = 0.0, aim_pitch: float = 0.0, strafe_x: float = 0.0, turn_rate: float = 0.0, slope_pitch: float = 0.0, idle_time: float = 0.0) -> void:
+static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0, sitting: bool = false, driving: bool = false, lean: float = 0.0, aim_yaw_rel: float = 0.0, aim_pitch: float = 0.0, strafe_x: float = 0.0, turn_rate: float = 0.0, slope_pitch: float = 0.0, idle_time: float = 0.0, swimming: bool = false, knocked: bool = false) -> void:
 	if not parts.has("left_arm") or not is_instance_valid(parts["left_arm"]):
 		return
 	var pelvis: Node3D = parts.get("pelvis") as Node3D
@@ -519,6 +535,69 @@ static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving:
 	var r_ank: Node3D = parts.get("right_ankle") as Node3D
 	var model_root: Node3D = pelvis.get_parent() as Node3D if pelvis else (torso.get_parent() as Node3D if torso else null)
 	var w_mount: Node3D = parts.get("weapon_mount") as Node3D
+
+	if swimming:
+		if model_root:
+			model_root.position.y = 0.0
+			model_root.rotation.x = 0.0
+		var stroke: float = sin(phase)
+		var stroke_c: float = cos(phase)
+		var swim_pitch: float = deg_to_rad(72.0 if moving else 18.0)
+		if pelvis:
+			pelvis.position = Vector3(0.0, 0.35 + sin(idle_time * 2.5) * 0.04, 0.0)
+			pelvis.rotation = Vector3(lerpf(pelvis.rotation.x, swim_pitch, 0.2), sin(phase) * (0.14 if moving else 0.0), 0.0)
+		if torso:
+			torso.position = Vector3(0.0, 0.37, 0.0)
+			torso.rotation = Vector3(deg_to_rad(-14.0), clampf(aim_yaw_rel * 0.3, -0.4, 0.4), 0.0)
+		if head:
+			head.rotation = Vector3(deg_to_rad(-48.0 if moving else -12.0), clampf(aim_yaw_rel * 0.5, -0.7, 0.7), 0.0)
+		if moving:
+			l_arm.rotation = Vector3(deg_to_rad(-95.0) + stroke * 0.75, 0.0, deg_to_rad(-24.0) - stroke_c * 0.25)
+			r_arm.rotation = Vector3(deg_to_rad(-95.0) - stroke * 0.75, 0.0, deg_to_rad(24.0) + stroke_c * 0.25)
+			l_leg.rotation = Vector3(stroke * 0.35, 0.0, deg_to_rad(-6.0))
+			r_leg.rotation = Vector3(-stroke * 0.35, 0.0, deg_to_rad(6.0))
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-35.0)
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-35.0)
+			if l_knee:
+				l_knee.rotation.x = maxf(0.08, 0.22 - stroke * 0.18)
+			if r_knee:
+				r_knee.rotation.x = maxf(0.08, 0.22 + stroke * 0.18)
+		else:
+			var tread: float = sin(idle_time * 3.8)
+			l_arm.rotation = Vector3(deg_to_rad(-38.0), 0.0, deg_to_rad(-34.0) + tread * 0.25)
+			r_arm.rotation = Vector3(deg_to_rad(-38.0), 0.0, deg_to_rad(34.0) - tread * 0.25)
+			l_leg.rotation = Vector3(tread * 0.30, 0.0, deg_to_rad(-8.0))
+			r_leg.rotation = Vector3(-tread * 0.30, 0.0, deg_to_rad(8.0))
+			if l_elb:
+				l_elb.rotation.x = deg_to_rad(-55.0)
+			if r_elb:
+				r_elb.rotation.x = deg_to_rad(-55.0)
+		if w_mount:
+			w_mount.rotation.x = 0.0
+		return
+
+	if knocked:
+		if pelvis:
+			pelvis.position = Vector3(0.0, 0.32, 0.0)
+			pelvis.rotation = Vector3(deg_to_rad(46.0), 0.0, 0.0)
+		if torso:
+			torso.rotation = Vector3(deg_to_rad(18.0), 0.0, 0.0)
+		if head:
+			head.rotation = Vector3(deg_to_rad(-38.0), 0.0, 0.0)
+		var kc: float = sin(phase) * (0.35 if moving else 0.0)
+		l_arm.rotation = Vector3(deg_to_rad(-52.0) + kc, 0.0, deg_to_rad(-8.0))
+		r_arm.rotation = Vector3(deg_to_rad(-52.0) - kc, 0.0, deg_to_rad(8.0))
+		l_leg.rotation = Vector3(deg_to_rad(-65.0) - kc * 0.4, 0.0, deg_to_rad(-8.0))
+		r_leg.rotation = Vector3(deg_to_rad(-65.0) + kc * 0.4, 0.0, deg_to_rad(8.0))
+		if l_knee:
+			l_knee.rotation.x = deg_to_rad(105.0)
+		if r_knee:
+			r_knee.rotation.x = deg_to_rad(105.0)
+		if w_mount:
+			w_mount.rotation.x = 0.0
+		return
 
 	if skydiving:
 		if model_root:

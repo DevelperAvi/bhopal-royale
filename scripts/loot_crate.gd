@@ -22,6 +22,9 @@ const COLOR_BY_TYPE := {
 	"armor1": Color(0.6, 0.6, 0.6),
 	"armor2": Color(0.3, 0.6, 0.9),
 	"armor3": Color(0.9, 0.8, 0.1),
+	"suppressor": Color(0.22, 0.22, 0.26),
+	"red_dot": Color(0.95, 0.15, 0.15),
+	"quickdraw_mag": Color(0.35, 0.78, 0.35),
 	"airdrop": Color(0.85, 0.14, 0.12),
 	"death_crate": Color(0.42, 0.34, 0.20)
 }

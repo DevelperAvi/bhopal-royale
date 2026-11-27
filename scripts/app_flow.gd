@@ -21,7 +21,6 @@ var _lobby: Control
 var _panel_map: Control
 var _panel_clothes: Control
 var _panel_loadout: Control
-var _panel_settings: Control
 
 var _splash_bar: ProgressBar
 var _splash_label: Label
@@ -50,7 +49,6 @@ func _ready() -> void:
 	_build_map_panel()
 	_build_clothes_panel()
 	_build_loadout_panel()
-	_build_settings_panel()
 
 	_show_only(_splash)
 
@@ -64,8 +62,13 @@ func _process(delta: float) -> void:
 			_show_only(_permission)
 
 func _show_only(target: Control) -> void:
-	for c in [_splash, _permission, _login, _lobby, _panel_map, _panel_clothes, _panel_loadout, _panel_settings]:
+	for c in [_splash, _permission, _login, _lobby, _panel_map, _panel_clothes, _panel_loadout]:
 		c.visible = (c == target)
+
+func _open_settings_ui() -> void:
+	var ui := SettingsUI.new()
+	add_child(ui)
+	ui.open_in_lobby()
 
 func _panel_base(title_text: String) -> Dictionary:
 	var panel := Control.new()
@@ -274,7 +277,7 @@ func _build_lobby() -> void:
 	_add_nav_button(nav_row, "MAP", func(): _show_only(_panel_map))
 	_add_nav_button(nav_row, "CLOTHES", func(): _show_only(_panel_clothes))
 	_add_nav_button(nav_row, "LOADOUT", func(): _show_only(_panel_loadout))
-	_add_nav_button(nav_row, "SETTINGS", func(): _show_only(_panel_settings))
+	_add_nav_button(nav_row, "SETTINGS / CONTROLS", func(): _open_settings_ui())
 
 	var filler := Control.new()
 	filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -393,65 +396,6 @@ func _build_loadout_panel() -> void:
 		vbox.add_child(btn)
 
 	_add_back_button(vbox, _lobby)
-
-# ---------- settings panel ----------
-
-func _build_settings_panel() -> void:
-	var built := _panel_base("SETTINGS")
-	_panel_settings = built["panel"]
-	var vbox: VBoxContainer = built["vbox"]
-
-	vbox.add_child(_labeled_slider("Mouse / Look Sensitivity", 0.001, 0.008, 0.003, func(v):
-		var player := get_tree().get_first_node_in_group("player")
-		if player:
-			player.mouse_sensitivity = v
-	))
-
-	vbox.add_child(_labeled_slider("Master Volume", 0.0, 1.0, 0.8, func(v):
-		var idx := AudioServer.get_bus_index("Master")
-		AudioServer.set_bus_volume_db(idx, linear_to_db(max(v, 0.001)))
-	))
-
-	var touch_btn := CheckButton.new()
-	touch_btn.text = "Force Touch Controls On"
-	touch_btn.pressed.connect(func():
-		var player := get_tree().get_first_node_in_group("player")
-		if player and player._touch_hud:
-			player._touch_hud.visible = touch_btn.button_pressed
-	)
-	vbox.add_child(touch_btn)
-
-	var gyro_btn := CheckButton.new()
-	gyro_btn.text = "Gyroscope Aim"
-	gyro_btn.pressed.connect(func():
-		var player := get_tree().get_first_node_in_group("player")
-		if player and player.has_method("set_gyro_enabled"):
-			player.set_gyro_enabled(gyro_btn.button_pressed)
-	)
-	vbox.add_child(gyro_btn)
-
-	vbox.add_child(_labeled_slider("Gyroscope Sensitivity", 0.5, 5.0, 2.0, func(v):
-		var player := get_tree().get_first_node_in_group("player")
-		if player:
-			player.gyro_sensitivity = v
-	))
-
-	_add_back_button(vbox, _lobby)
-
-func _labeled_slider(label_text: String, min_v: float, max_v: float, default_v: float, on_change: Callable) -> VBoxContainer:
-	var box := VBoxContainer.new()
-	var lbl := Label.new()
-	lbl.text = label_text
-	box.add_child(lbl)
-	var slider := HSlider.new()
-	slider.min_value = min_v
-	slider.max_value = max_v
-	slider.step = (max_v - min_v) / 100.0
-	slider.value = default_v
-	slider.custom_minimum_size = Vector2(0, 24)
-	slider.value_changed.connect(on_change)
-	box.add_child(slider)
-	return box
 
 func _add_back_button(vbox: VBoxContainer, target: Control) -> void:
 	var spacer := Control.new()

@@ -49,6 +49,18 @@ var active_redzones: Array = []
 var shot_pings: Array = []
 var _airdrop_timer: Timer = null
 
+# ---- cached group queries so HUD/AI don't call get_nodes_in_group() every frame ----
+var _cached_crates: Array = []
+var _cached_vehicles: Array = []
+var _cache_refresh_timer: float = 0.0
+const CACHE_REFRESH_INTERVAL := 1.0
+
+# ---- match stats ----
+var headshots: int = 0
+var longest_kill_m: float = 0.0
+var survival_bonus: int = 0
+var _zone_warning_sent: bool = false
+
 var plane: Node3D = null
 var plane_velocity: Vector3 = Vector3.ZERO
 var _plane_start: Vector3 = Vector3.ZERO
@@ -72,11 +84,13 @@ const LOOT_TABLE := [
 	"medkit", "medkit", "bandage", "bandage", "energy_drink", "energy_drink", "painkiller",
 	"armor1", "armor2", "armor3", "helmet1", "helmet2", "helmet3",
 	"scope_2x", "scope_4x", "scope_8x", "extended_mag",
+	"suppressor", "red_dot", "quickdraw_mag",
 	"grenade_frag", "grenade_smoke", "grenade_flash"
 ]
 
 func _ready() -> void:
 	add_to_group("game_manager")
+	SettingsManager.ensure_loaded()
 	is_mobile = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 	if is_mobile:
 		effective_max_players = 12
@@ -85,6 +99,8 @@ func _ready() -> void:
 		effective_max_props = 40
 		effective_max_hero_interiors = 10
 		_reduce_shadow_cost()
+		if SettingsManager.quality_preset == "balanced":
+			SettingsManager.set_quality_preset("low")
 
 	safe_zone_radius = map_size * 0.5
 	zone_countdown = shrink_interval + 20.0
@@ -97,7 +113,28 @@ func _ready() -> void:
 	_spawn_loot_crates()
 	_setup_zone_visual()
 	match_ended.connect(_on_match_ended)
+	SettingsManager.apply_graphics(_get_scene_root())
+	_refresh_caches()
 	_show_app_flow()
+
+func set_graphics_preset(preset: String) -> void:
+	SettingsManager.set_quality_preset(preset)
+	SettingsManager.apply_graphics(_get_scene_root())
+
+func get_cached_crates() -> Array:
+	return _cached_crates
+
+func get_cached_vehicles() -> Array:
+	return _cached_vehicles
+
+func _refresh_caches() -> void:
+	_cached_crates = get_tree().get_nodes_in_group("loot_crate")
+	_cached_vehicles = get_tree().get_nodes_in_group("vehicle")
+
+func report_kill_stats(is_headshot: bool, distance_m: float) -> void:
+	if is_headshot:
+		headshots += 1
+	longest_kill_m = max(longest_kill_m, distance_m)
 
 func _show_app_flow() -> void:
 	get_tree().paused = true
@@ -169,8 +206,17 @@ func _process(delta: float) -> void:
 		return
 	match_elapsed += delta
 	zone_countdown = max(0.0, zone_countdown - delta)
+	if zone_countdown <= 10.0 and not _zone_warning_sent:
+		_zone_warning_sent = true
+		kill_feed.emit("Blue Zone shrinking in 10s — move to safety!")
 	_apply_zone_damage(delta)
 	_update_plane(delta)
+
+	_cache_refresh_timer -= delta
+	if _cache_refresh_timer <= 0.0:
+		_cache_refresh_timer = CACHE_REFRESH_INTERVAL
+		_refresh_caches()
+
 	for i in range(shot_pings.size() - 1, -1, -1):
 		shot_pings[i]["timer"] = float(shot_pings[i]["timer"]) - delta
 		if float(shot_pings[i]["timer"]) <= 0.0:
@@ -399,25 +445,33 @@ func _build_plane_mesh(p: Node3D) -> void:
 	var accent := StandardMaterial3D.new()
 	accent.albedo_color = Color(0.9, 0.55, 0.15)
 
-	var fuselage := CSGBox3D.new()
-	fuselage.size = Vector3(2.4, 2.2, 12.0)
-	fuselage.material = mat
+	var fuselage := MeshInstance3D.new()
+	var fuselage_mesh := BoxMesh.new()
+	fuselage_mesh.size = Vector3(2.4, 2.2, 12.0)
+	fuselage.mesh = fuselage_mesh
+	fuselage.material_override = mat
 	p.add_child(fuselage)
 
-	var stripe := CSGBox3D.new()
-	stripe.size = Vector3(2.5, 0.4, 11.5)
-	stripe.material = accent
+	var stripe := MeshInstance3D.new()
+	var stripe_mesh := BoxMesh.new()
+	stripe_mesh.size = Vector3(2.5, 0.4, 11.5)
+	stripe.mesh = stripe_mesh
+	stripe.material_override = accent
 	p.add_child(stripe)
 
-	var wing := CSGBox3D.new()
-	wing.size = Vector3(16.0, 0.35, 2.6)
-	wing.material = mat
+	var wing := MeshInstance3D.new()
+	var wing_mesh := BoxMesh.new()
+	wing_mesh.size = Vector3(16.0, 0.35, 2.6)
+	wing.mesh = wing_mesh
+	wing.material_override = mat
 	p.add_child(wing)
 
-	var tail := CSGBox3D.new()
-	tail.size = Vector3(0.3, 2.4, 2.0)
+	var tail := MeshInstance3D.new()
+	var tail_mesh := BoxMesh.new()
+	tail_mesh.size = Vector3(0.3, 2.4, 2.0)
+	tail.mesh = tail_mesh
 	tail.position = Vector3(0, 1.4, 5.2)
-	tail.material = accent
+	tail.material_override = accent
 	p.add_child(tail)
 
 func get_plane_progress() -> float:
@@ -446,6 +500,15 @@ func register_combatant(node: Node3D) -> void:
 		alive_count_changed.emit(alive_count)
 
 func report_death(node: Node3D) -> void:
+	if not node.is_in_group("player") and match_active and is_instance_valid(node):
+		var weap_var: Variant = node.get("current_weapon")
+		var weap_str: String = str(weap_var) if weap_var != null else ""
+		var armor_var: Variant = node.get("armor")
+		var armor_f: float = float(armor_var) if armor_var != null else 0.0
+		var helmet_var: Variant = node.get("helmet")
+		var helmet_f: float = float(helmet_var) if helmet_var != null else 0.0
+		spawn_death_crate(node.global_position, weap_str, armor_f, helmet_f)
+
 	if combatants.has(node):
 		combatants.erase(node)
 	alive_count = combatants.size()
@@ -470,6 +533,7 @@ func _end_match(won: bool) -> void:
 		return
 	_end_screen_shown = true
 	match_active = false
+	survival_bonus = int(match_elapsed * 0.5) + (100 if won else 0)
 	match_ended.emit(won)
 
 func _on_match_ended(won: bool) -> void:
@@ -510,10 +574,18 @@ func _on_match_ended(won: bool) -> void:
 		player_kills = int(player.get("kills"))
 
 	var stats := Label.new()
-	stats.text = "Rank: #%d / %d   |   Eliminations: %d   |   Time: %ds" % [placement, max(total_combatants, alive_count), player_kills, int(match_elapsed)]
+	var p_dmg: float = float(player.get("damage_dealt")) if player and is_instance_valid(player) and player.get("damage_dealt") != null else 0.0
+	stats.text = "Rank: #%d / %d   |   Elims: %d   |   Dmg: %.0f   |   Time: %ds" % [placement, max(total_combatants, alive_count), player_kills, p_dmg, int(match_elapsed)]
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stats.add_theme_font_size_override("font_size", 18)
 	vbox.add_child(stats)
+
+	var highlights := Label.new()
+	highlights.text = "Match Headshots: %d   |   Longest Kill: %.0fm   |   Survival Bonus: +%d" % [headshots, longest_kill_m, survival_bonus]
+	highlights.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	highlights.add_theme_font_size_override("font_size", 13)
+	highlights.add_theme_color_override("font_color", Color(0.7, 0.8, 0.95))
+	vbox.add_child(highlights)
 
 	var xp_lbl := Label.new()
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
@@ -586,26 +658,81 @@ func _start_shrink_timer() -> void:
 			_shrink_timer.start()
 	)
 
+func _compute_next_zone() -> void:
+	next_zone_radius = max(min_radius, safe_zone_radius - shrink_amount)
+	var max_shift: float = max(0.0, (safe_zone_radius - next_zone_radius) * 0.45)
+	next_zone_center = safe_zone_center
+	if max_shift > 0.5:
+		var ang := randf_range(0.0, TAU)
+		next_zone_center += Vector3(cos(ang), 0.0, sin(ang)) * randf_range(0.0, max_shift)
+		var clamp_lim := map_size * 0.35
+		next_zone_center.x = clamp(next_zone_center.x, -clamp_lim, clamp_lim)
+		next_zone_center.z = clamp(next_zone_center.z, -clamp_lim, clamp_lim)
+
 func _shrink_safe_zone() -> void:
 	if not match_active:
 		return
 	zone_phase += 1
-	var prev_radius := safe_zone_radius
-	safe_zone_radius = max(min_radius, safe_zone_radius - shrink_amount)
-	var max_shift: float = max(0.0, (prev_radius - safe_zone_radius) * 0.45)
-	if max_shift > 0.5:
-		var ang := randf_range(0.0, TAU)
-		safe_zone_center += Vector3(cos(ang), 0.0, sin(ang)) * randf_range(0.0, max_shift)
-		var clamp_lim := map_size * 0.35
-		safe_zone_center.x = clamp(safe_zone_center.x, -clamp_lim, clamp_lim)
-		safe_zone_center.z = clamp(safe_zone_center.z, -clamp_lim, clamp_lim)
+	safe_zone_radius = next_zone_radius
+	safe_zone_center = next_zone_center
+	_compute_next_zone()
 
 	var cyl: CylinderMesh = zone_mesh.mesh
 	cyl.top_radius = safe_zone_radius
 	cyl.bottom_radius = safe_zone_radius
 	zone_mesh.position = safe_zone_center + Vector3(0, 175.0, 0)
 	zone_countdown = shrink_interval
+	_zone_warning_sent = false
 	safe_zone_updated.emit(safe_zone_center, safe_zone_radius)
+
+func _start_airdrop_timer() -> void:
+	if _airdrop_timer:
+		return
+	_airdrop_timer = Timer.new()
+	_airdrop_timer.wait_time = 36.0
+	_airdrop_timer.timeout.connect(_spawn_supply_airdrop)
+	add_child(_airdrop_timer)
+	# Drop the first Care Package 18s after match starts
+	var first := get_tree().create_timer(18.0)
+	first.timeout.connect(func():
+		if match_active:
+			_spawn_supply_airdrop()
+		if is_instance_valid(_airdrop_timer) and match_active:
+			_airdrop_timer.start()
+	)
+
+func _spawn_supply_airdrop() -> void:
+	if not match_active:
+		return
+	var ang := randf_range(0.0, TAU)
+	var dist := randf_range(0.0, safe_zone_radius * 0.6)
+	var raw_pos := safe_zone_center + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+	var land_pos := get_safe_spawn_position(raw_pos.x, raw_pos.z, true)
+
+	var crate := StaticBody3D.new()
+	crate.set_script(load("res://scripts/loot_crate.gd"))
+	crate.position = land_pos + Vector3(0.0, 110.0, 0.0)
+	add_child(crate)
+	var rare_gun: String = "sniper" if randf() < 0.55 else "lmg"
+	var rare_attachment: String = "suppressor" if randf() < 0.5 else "quickdraw_mag"
+	crate.setup("airdrop", [rare_gun, "armor3", "helmet3", "scope_8x", rare_attachment, "painkiller", "grenade_frag"])
+	loot_crates.append(crate)
+
+	# Visual parachute canopy gliding down with the supply crate
+	var chute := Characters.build_parachute_rig("bpl_scout")
+	chute.position = Vector3(0, 2.2, 0)
+	crate.add_child(chute)
+	kill_feed.emit("SUPPLY DROP INBOUND — Follow the Red Flare!")
+
+	var tw := create_tween()
+	tw.tween_property(crate, "position", land_pos, 7.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.finished.connect(func():
+		if is_instance_valid(chute):
+			chute.queue_free()
+		if is_instance_valid(crate):
+			crate.set("_base_y", land_pos.y)
+			kill_feed.emit("CARE PACKAGE LANDED (Check Map)")
+	)
 
 func _start_redzone_timer() -> void:
 	if _redzone_timer:
@@ -623,6 +750,7 @@ func _trigger_redzone_strike() -> void:
 	var dist := randf_range(0.0, safe_zone_radius * 0.85)
 	var raw_pos := safe_zone_center + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
 	var strike_pos := get_safe_spawn_position(raw_pos.x, raw_pos.z, true)
+	active_redzones.append({"pos": strike_pos, "radius": REDZONE_RADIUS, "timer": REDZONE_WARNING})
 	_show_redzone_warning(strike_pos)
 	var t := get_tree().create_timer(REDZONE_WARNING)
 	t.timeout.connect(func(): _detonate_redzone(strike_pos))
@@ -653,6 +781,10 @@ func _show_redzone_warning(pos: Vector3) -> void:
 func _detonate_redzone(pos: Vector3) -> void:
 	if not match_active:
 		return
+	var sfx_parent: Node = _get_scene_root() if _get_scene_root() else self
+	var sfx := AudioSynth.spawn(sfx_parent)
+	sfx.global_position = pos + Vector3(0, 1.5, 0)
+	sfx.play_impact(1.0)
 	for c in combatants:
 		if not is_instance_valid(c):
 			continue
@@ -671,6 +803,8 @@ func _detonate_redzone(pos: Vector3) -> void:
 	t.timeout.connect(func():
 		if is_instance_valid(boom):
 			boom.queue_free()
+		if is_instance_valid(sfx):
+			sfx.queue_free()
 	)
 
 func _apply_zone_damage(delta: float) -> void:
@@ -697,6 +831,31 @@ func _spawn_crate(pos: Vector3) -> void:
 	crate.setup(LOOT_TABLE[randi() % LOOT_TABLE.size()])
 	loot_crates.append(crate)
 
+func spawn_death_crate(pos: Vector3, weapon_id: String = "", armor_amt: float = 0.0, helmet_amt: float = 0.0) -> void:
+	var crate := StaticBody3D.new()
+	crate.set_script(load("res://scripts/loot_crate.gd"))
+	crate.position = get_safe_spawn_position(pos.x, pos.z, true)
+	add_child(crate)
+	var extras: Array = ["bandage", "energy_drink"]
+	if weapon_id != "" and weapon_id != "unarmed":
+		extras.insert(0, weapon_id)
+	if armor_amt >= 90.0:
+		extras.append("armor3")
+	elif armor_amt >= 50.0:
+		extras.append("armor2")
+	elif armor_amt > 0.0:
+		extras.append("armor1")
+	elif randf() < 0.45:
+		extras.append("armor2")
+	if helmet_amt >= 90.0:
+		extras.append("helmet3")
+	elif helmet_amt >= 50.0:
+		extras.append("helmet2")
+	elif helmet_amt > 0.0:
+		extras.append("helmet1")
+	crate.setup("death_crate", extras)
+	loot_crates.append(crate)
+
 func collect_loot(crate: Node) -> String:
 	if not is_instance_valid(crate):
 		return ""
@@ -705,5 +864,25 @@ func collect_loot(crate: Node) -> String:
 	crate.queue_free()
 	return loot_type
 
+func collect_loot_bundle(crate: Node) -> Array:
+	if not is_instance_valid(crate):
+		return []
+	var bundle: Array = []
+	var main_type: String = str(crate.get("loot_type"))
+	var extras = crate.get("extra_loot")
+	if extras is Array and extras.size() > 0:
+		for item in extras:
+			bundle.append(item)
+	elif main_type != "" and main_type != "airdrop" and main_type != "death_crate":
+		bundle.append(main_type)
+	loot_crates.erase(crate)
+	crate.queue_free()
+	return bundle
+
 func get_safe_zone_info() -> Dictionary:
-	return {"center": safe_zone_center, "radius": safe_zone_radius}
+	return {
+		"center": safe_zone_center,
+		"radius": safe_zone_radius,
+		"next_center": next_zone_center,
+		"next_radius": next_zone_radius
+	}

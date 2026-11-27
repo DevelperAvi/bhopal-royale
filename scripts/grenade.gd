@@ -14,11 +14,13 @@ var thrower: Node = null
 
 var _fuse: float = FUSE_TIME
 var _mesh: MeshInstance3D
+var _bounce_cd: float = 0.0
 
-static func spawn(parent: Node, g_type: String, from_pos: Vector3, vel: Vector3, thrower_node: Node) -> Grenade:
+static func spawn(parent: Node, g_type: String, from_pos: Vector3, vel: Vector3, thrower_node: Node, fuse_sec: float = FUSE_TIME) -> Grenade:
 	var g := Grenade.new()
 	g.grenade_type = g_type
 	g.thrower = thrower_node
+	g._fuse = clampf(fuse_sec, 0.08, FUSE_TIME)
 	parent.add_child(g)
 	g.global_position = from_pos
 	g.linear_velocity = vel
@@ -29,6 +31,9 @@ func _ready() -> void:
 	gravity_scale = 1.0
 	collision_layer = 1
 	collision_mask = 1
+	contact_monitor = true
+	max_contacts_reported = 2
+	body_entered.connect(_on_body_entered)
 
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
@@ -52,7 +57,23 @@ func _ready() -> void:
 	_mesh.material_override = mat
 	add_child(_mesh)
 
+func _on_body_entered(_body: Node) -> void:
+	if _bounce_cd > 0.0 or linear_velocity.length() < 2.2:
+		return
+	_bounce_cd = 0.14
+	var scene_root := _get_scene_root()
+	if scene_root:
+		var sfx := AudioSynth.spawn(scene_root)
+		sfx.global_position = global_position
+		sfx.play_clink()
+		var t := get_tree().create_timer(0.18)
+		t.timeout.connect(func():
+			if is_instance_valid(sfx):
+				sfx.queue_free()
+		)
+
 func _physics_process(delta: float) -> void:
+	_bounce_cd = maxf(0.0, _bounce_cd - delta)
 	_fuse -= delta
 	if _mesh:
 		_mesh.rotate_x(delta * 6.0)

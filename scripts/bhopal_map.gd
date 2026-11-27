@@ -290,6 +290,8 @@ static func _add_hero_interior(parent: Node3D, ground_pos: Vector3, footprint: V
 		crate.position = Vector3(rng.randf_range(-w * 0.3, w * 0.3), 0.2, rng.randf_range(-d * 0.3, d * 0.3))
 		crate.setup(GameManager.LOOT_TABLE[rng.randi() % GameManager.LOOT_TABLE.size()])
 
+const PROP_LOD_RANGE := 260.0
+
 static func _add_water_tank_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) -> void:
 	var stand := MeshInstance3D.new()
 	var sbox := BoxMesh.new()
@@ -297,6 +299,7 @@ static func _add_water_tank_prop(parent: Node3D, pos: Vector3, prop_mats: Dictio
 	stand.mesh = sbox
 	stand.position = pos + Vector3(0, 0.175, 0)
 	stand.material_override = prop_mats["hvac"]
+	stand.visibility_range_end = PROP_LOD_RANGE
 	parent.add_child(stand)
 
 	var tank := MeshInstance3D.new()
@@ -308,6 +311,7 @@ static func _add_water_tank_prop(parent: Node3D, pos: Vector3, prop_mats: Dictio
 	tank.mesh = tcyl
 	tank.position = pos + Vector3(0, 0.95, 0)
 	tank.material_override = prop_mats["tank"]
+	tank.visibility_range_end = PROP_LOD_RANGE
 	parent.add_child(tank)
 
 static func _add_hvac_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) -> void:
@@ -317,6 +321,7 @@ static func _add_hvac_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) 
 	hvac.mesh = hbox
 	hvac.position = pos + Vector3(0, 0.45, 0)
 	hvac.material_override = prop_mats["hvac"]
+	hvac.visibility_range_end = PROP_LOD_RANGE
 	parent.add_child(hvac)
 
 static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mats: Dictionary) -> void:
@@ -330,6 +335,7 @@ static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mat
 	base.mesh = bcyl
 	base.position = pos + Vector3(0, r * 0.45, 0)
 	base.material_override = prop_mats["dome"]
+	base.visibility_range_end = PROP_LOD_RANGE + 60.0
 	parent.add_child(base)
 
 	var dome := MeshInstance3D.new()
@@ -341,6 +347,7 @@ static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mat
 	dome.mesh = dsph
 	dome.position = pos + Vector3(0, r * 0.9, 0)
 	dome.material_override = prop_mats["dome"]
+	dome.visibility_range_end = PROP_LOD_RANGE + 60.0
 	parent.add_child(dome)
 
 	var finial := MeshInstance3D.new()
@@ -352,6 +359,7 @@ static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mat
 	finial.mesh = fcyl
 	finial.position = pos + Vector3(0, r * 1.95, 0)
 	finial.material_override = prop_mats["gold"]
+	finial.visibility_range_end = PROP_LOD_RANGE
 	parent.add_child(finial)
 
 static func _scatter_real_map_scenery(parent: Node3D, space_state: PhysicsDirectSpaceState3D, max_trees: int = 48) -> void:
@@ -402,43 +410,112 @@ static func _spawn_stylized_tree(parent: Node3D, pos: Vector3, trunk_mat: Materi
 		parent.add_child(crown)
 
 # ---------- PROCEDURAL FALLBACK MAP ----------
+# MeshInstance3D + a separate StaticBody3D/CollisionShape3D instead of
+# CSGBox3D/CSGCylinder3D/CSGSphere3D: CSG nodes run boolean mesh rebuilds at
+# runtime, which is fine for a handful of shapes but far too costly for the
+# hundreds spawned across this fallback map (only used when the real .glb is
+# missing, but should still run cleanly on mobile when it is the active path).
+
+var _shared_lamp_mat: StandardMaterial3D
+var _shared_pillar_mat: StandardMaterial3D
+var _shared_dash_mat: StandardMaterial3D
+
+func _add_mesh_box(parent: Node, size: Vector3, pos: Vector3, mat: Material, collide: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	mi.mesh = box
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	if collide:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		var bshape := BoxShape3D.new()
+		bshape.size = size
+		shape.shape = bshape
+		body.add_child(shape)
+		parent.add_child(body)
+		body.position = pos
+	return mi
+
+func _add_mesh_cyl(parent: Node, radius: float, height: float, pos: Vector3, mat: Material, collide: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = height
+	mi.mesh = cyl
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	if collide:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		var cshape := CylinderShape3D.new()
+		cshape.radius = radius
+		cshape.height = height
+		shape.shape = cshape
+		body.add_child(shape)
+		parent.add_child(body)
+		body.position = pos
+	return mi
+
+func _add_mesh_sphere(parent: Node, radius: float, pos: Vector3, mat: Material, collide: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = radius
+	sph.height = radius * 2.0
+	mi.mesh = sph
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	if collide:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		var sshape := SphereShape3D.new()
+		sshape.radius = radius
+		shape.shape = sshape
+		body.add_child(shape)
+		parent.add_child(body)
+		body.position = pos
+	return mi
 
 func _ready() -> void:
 	randomize()
 	_pal = create_architecture_palette()
+
+	_shared_pillar_mat = StandardMaterial3D.new()
+	_shared_pillar_mat.albedo_color = Color(0.2, 0.22, 0.24)
+	_shared_pillar_mat.metallic = 0.5
+
+	_shared_lamp_mat = StandardMaterial3D.new()
+	_shared_lamp_mat.albedo_color = Color(1.0, 0.9, 0.5)
+	_shared_lamp_mat.emission_enabled = true
+	_shared_lamp_mat.emission = Color(1.0, 0.9, 0.5)
+	_shared_lamp_mat.emission_energy_multiplier = 2.0
+
+	_shared_dash_mat = StandardMaterial3D.new()
+	_shared_dash_mat.albedo_color = Color(0.95, 0.9, 0.3)
+
 	_build_ground()
 	_build_water_and_vip_road()
 	_build_old_bhopal()
 	_build_van_vihar()
 
 func _build_ground() -> void:
-	var ground := CSGBox3D.new()
-	ground.size = Vector3(map_size * 1.4, 2.0, map_size * 1.4)
-	ground.position = Vector3(0, -1.0, 0)
-	ground.use_collision = true
-	ground.material = _pal["ground"]
-	add_child(ground)
+	_add_mesh_box(self, Vector3(map_size * 1.4, 2.0, map_size * 1.4), Vector3(0, -1.0, 0), _pal["ground"])
 
 func _build_water_and_vip_road() -> void:
-	var water := CSGBox3D.new()
-	water.size = Vector3(map_size * 0.35, 0.2, map_size)
-	water.position = Vector3(-map_size * 0.3, 0.05, 0)
-	water.use_collision = true
 	var wmat := StandardMaterial3D.new()
 	wmat.albedo_color = Color(0.10, 0.42, 0.76, 0.84)
 	wmat.roughness = 0.2
 	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water.material = wmat
-	add_child(water)
+	_add_mesh_box(self, Vector3(map_size * 0.35, 0.2, map_size), Vector3(-map_size * 0.3, 0.05, 0), wmat)
 
-	var road := CSGBox3D.new()
-	road.size = Vector3(20.0, 0.3, map_size)
-	road.position = Vector3(-map_size * 0.12, 0.05, 0)
-	road.use_collision = true
 	var rmat := StandardMaterial3D.new()
 	rmat.albedo_color = Color(0.16, 0.16, 0.18)
-	road.material = rmat
-	add_child(road)
+	_add_mesh_box(self, Vector3(20.0, 0.3, map_size), Vector3(-map_size * 0.12, 0.05, 0), rmat)
 
 	var lamp_count := 20
 	for i in range(lamp_count):
@@ -446,38 +523,16 @@ func _build_water_and_vip_road() -> void:
 		_spawn_streetlamp(Vector3(-map_size * 0.12 - 11.0, 0.0, z))
 		_spawn_streetlamp(Vector3(-map_size * 0.12 + 11.0, 0.0, z))
 
-	var dash_mat := StandardMaterial3D.new()
-	dash_mat.albedo_color = Color(0.95, 0.9, 0.3)
 	var dash_count := int(map_size / 8.0)
 	for i in range(dash_count):
-		var dash := CSGBox3D.new()
-		dash.size = Vector3(0.3, 0.05, 2.5)
-		dash.position = Vector3(-map_size * 0.12, 0.21, -map_size * 0.5 + i * 8.0)
-		dash.material = dash_mat
-		add_child(dash)
+		var dash_mi := _add_mesh_box(self, Vector3(0.3, 0.05, 2.5), Vector3(-map_size * 0.12, 0.21, -map_size * 0.5 + i * 8.0), _shared_dash_mat, false)
+		dash_mi.visibility_range_end = PROP_LOD_RANGE
 
 func _spawn_streetlamp(pos: Vector3) -> void:
-	var pillar := CSGCylinder3D.new()
-	pillar.radius = 0.18
-	pillar.height = 6.0
-	pillar.position = pos + Vector3(0, 3.0, 0)
-	pillar.use_collision = true
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = Color(0.2, 0.22, 0.24)
-	pmat.metallic = 0.5
-	pillar.material = pmat
-	add_child(pillar)
-
-	var lamp := CSGSphere3D.new()
-	lamp.radius = 0.38
-	lamp.position = pos + Vector3(0, 6.2, 0)
-	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(1.0, 0.9, 0.5)
-	lmat.emission_enabled = true
-	lmat.emission = Color(1.0, 0.9, 0.5)
-	lmat.emission_energy_multiplier = 2.0
-	lamp.material = lmat
-	add_child(lamp)
+	var pillar := _add_mesh_cyl(self, 0.18, 6.0, pos + Vector3(0, 3.0, 0), _shared_pillar_mat)
+	pillar.visibility_range_end = PROP_LOD_RANGE
+	var lamp := _add_mesh_sphere(self, 0.38, pos + Vector3(0, 6.2, 0), _shared_lamp_mat, false)
+	lamp.visibility_range_end = PROP_LOD_RANGE
 
 func _build_old_bhopal() -> void:
 	var cluster_origin := Vector3(map_size * 0.3, 0, -map_size * 0.3)
@@ -497,20 +552,10 @@ func _spawn_building(pos: Vector3, idx: int) -> void:
 	var prop_mats: Dictionary = _pal["props"]
 	var height := randf_range(8.0, 24.0)
 	var width := randf_range(7.0, 14.0)
-	var building := CSGBox3D.new()
-	building.size = Vector3(width, height, width)
-	building.position = pos + Vector3(0, height * 0.5, 0)
-	building.use_collision = true
-	building.material = facade_mats[idx % facade_mats.size()]
-	add_child(building)
+	_add_mesh_box(self, Vector3(width, height, width), pos + Vector3(0, height * 0.5, 0), facade_mats[idx % facade_mats.size()])
 
 	var top := pos + Vector3(0, height, 0)
-	var slab := CSGBox3D.new()
-	slab.size = Vector3(width + 0.5, 0.45, width + 0.5)
-	slab.position = top + Vector3(0, 0.22, 0)
-	slab.use_collision = true
-	slab.material = roof_mats[idx % roof_mats.size()]
-	add_child(slab)
+	_add_mesh_box(self, Vector3(width + 0.5, 0.45, width + 0.5), top + Vector3(0, 0.22, 0), roof_mats[idx % roof_mats.size()])
 
 	if idx % 3 == 0:
 		_add_chhatri_dome(self, top + Vector3(0, 0.45, 0), width * 0.22, prop_mats)
@@ -521,45 +566,14 @@ func _spawn_building(pos: Vector3, idx: int) -> void:
 
 func _spawn_dome(pos: Vector3) -> void:
 	var prop_mats: Dictionary = _pal["props"]
-	var base := CSGCylinder3D.new()
-	base.radius = 6.0
-	base.height = 10.0
-	base.position = pos + Vector3(0, 5.0, 0)
-	base.use_collision = true
-	base.material = prop_mats["dome"]
-	add_child(base)
-
-	var dome := CSGSphere3D.new()
-	dome.radius = 6.0
-	dome.position = pos + Vector3(0, 10.0, 0)
-	dome.use_collision = true
-	dome.material = prop_mats["dome"]
-	add_child(dome)
-
-	var finial := CSGCylinder3D.new()
-	finial.radius = 0.25
-	finial.height = 3.0
-	finial.position = pos + Vector3(0, 17.0, 0)
-	finial.material = prop_mats["gold"]
-	add_child(finial)
-
-	var minaret := CSGCylinder3D.new()
-	minaret.radius = 1.0
-	minaret.height = 20.0
-	minaret.position = pos + Vector3(8.0, 10.0, 0)
-	minaret.use_collision = true
-	minaret.material = prop_mats["dome"]
-	add_child(minaret)
+	_add_mesh_cyl(self, 6.0, 10.0, pos + Vector3(0, 5.0, 0), prop_mats["dome"])
+	_add_mesh_sphere(self, 6.0, pos + Vector3(0, 10.0, 0), prop_mats["dome"])
+	_add_mesh_cyl(self, 0.25, 3.0, pos + Vector3(0, 17.0, 0), prop_mats["gold"], false)
+	_add_mesh_cyl(self, 1.0, 20.0, pos + Vector3(8.0, 10.0, 0), prop_mats["dome"])
 
 func _build_van_vihar() -> void:
 	var hill_origin := Vector3(-map_size * 0.3, 0, map_size * 0.3)
-	var hill := CSGCylinder3D.new()
-	hill.radius = 150.0
-	hill.height = 15.0
-	hill.position = hill_origin + Vector3(0, 6.0, 0)
-	hill.use_collision = true
-	hill.material = _pal["veg"]
-	add_child(hill)
+	_add_mesh_cyl(self, 150.0, 15.0, hill_origin + Vector3(0, 6.0, 0), _pal["veg"])
 
 	var trunk_mat := StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color(0.36, 0.24, 0.14)

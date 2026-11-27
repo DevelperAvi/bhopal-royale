@@ -177,6 +177,10 @@ use_boost={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"keycode":53,"physical_keycode":0,"key_label":0,"unicode":53,"pressed":true)]
 }
+settings_menu={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":79,"physical_keycode":0,"key_label":0,"unicode":111,"pressed":true)]
+}
 
 [input_devices]
 
