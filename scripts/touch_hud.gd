@@ -73,6 +73,7 @@ var _map_btn: Button
 var _lean_l_btn: Button
 var _lean_r_btn: Button
 var _slot_btns: Array = []
+var _slot_cards: Array = []  # Array of weapon card Control nodes (slots 0 and 1)
 var _slots_row: Control
 
 func bind_player(p: Node) -> void:
@@ -265,23 +266,30 @@ func _build() -> void:
 	_slots_row.anchor_right = 0.5
 	_slots_row.anchor_bottom = 1.0
 	_slots_row.position = _pos("slots")
-	_slots_row.size = Vector2(290, 50)
-	_slots_row.add_theme_constant_override("separation", 8)
+	_slots_row.size = Vector2(312, 56)
+	_slots_row.add_theme_constant_override("separation", 6)
 	add_child(_slots_row)
 	_register("slots", _slots_row)
 
-	for i in range(3):
+	# Primary weapon slots 0 and 1 → custom drawn weapon cards
+	for i in range(2):
 		var idx := i
-		var btn := Button.new()
-		btn.text = "FISTS" if i == 2 else ("%d: --" % (i + 1))
-		btn.custom_minimum_size = Vector2(102 if i < 2 else 66, 46)
-		UITheme.apply_action_button(btn, UITheme.COL_GOLD, 12, 12)
-		btn.pressed.connect(func():
-			if not _edit_mode:
-				player.select_slot(idx)
-		)
-		_slots_row.add_child(btn)
-		_slot_btns.append(btn)
+		var card := _make_weapon_card(idx)
+		_slots_row.add_child(card)
+		_slot_cards.append(card)
+		_slot_btns.append(card)
+
+	# Fists / melee slot (slot index 2) → compact button
+	var fists_btn := Button.new()
+	fists_btn.text = "✊"
+	fists_btn.custom_minimum_size = Vector2(52, 52)
+	UITheme.apply_action_button(fists_btn, UITheme.COL_NEUTRAL, 20, 20)
+	fists_btn.pressed.connect(func():
+		if not _edit_mode:
+			player.select_slot(2)
+	)
+	_slots_row.add_child(fists_btn)
+	_slot_btns.append(fists_btn)
 
 	_build_menu_button()
 	_build_edit_banner()
@@ -574,17 +582,28 @@ func sync_hud(p: Node) -> void:
 			else:
 				_use_btn.text = "USE"
 
-	for i in range(min(3, _slot_btns.size())):
-		var b: Button = _slot_btns[i]
+	# Update primary weapon cards (slots 0 and 1)
+	for i in range(min(2, _slot_cards.size())):
+		var card: Control = _slot_cards[i]
+		if not is_instance_valid(card):
+			continue
+		var state: Dictionary = card.get_meta("slot_state", {})
 		var wname: String = p.weapon_slots[i]
-		if i == 2:
-			b.text = "FISTS"
-		elif wname == "unarmed":
-			b.text = "%d: --" % (i + 1)
-		else:
-			var lbl: String = p.WEAPON_TABLE[wname]["label"]
-			b.text = "%d:%s %d" % [i + 1, lbl, p.ammo.get(wname, 0)]
-		UITheme.apply_action_button(b, UITheme.COL_GOLD if i == p.active_slot else UITheme.COL_NEUTRAL, 12, 12)
+		state["weapon"] = wname
+		state["ammo"] = p.ammo.get(wname, 0)
+		state["reserve"] = p.reserve_ammo.get(wname, 0)
+		state["active"] = (i == p.active_slot)
+		state["auto"] = p.fire_mode_auto.get(wname, false)
+		state["label"] = p.WEAPON_TABLE[wname].get("label", "?") if wname != "unarmed" else ""
+		card.set_meta("slot_state", state)
+		card.queue_redraw()
+
+	# Update fists button (slot 2, index 2 in _slot_btns)
+	if _slot_btns.size() >= 3:
+		var fists_b = _slot_btns[2]
+		if is_instance_valid(fists_b):
+			UITheme.apply_action_button(fists_b,
+				UITheme.COL_GOLD if p.active_slot == 2 else UITheme.COL_NEUTRAL, 20, 20)
 
 func _on_stick_input(event: InputEvent) -> void:
 	if not visible or _edit_mode:
