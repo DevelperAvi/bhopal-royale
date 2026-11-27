@@ -1,0 +1,58 @@
+extends Node
+
+const SAVE_PATH := "user://profile.save"
+const XP_PER_LEVEL := 500
+
+var xp: int = 0
+var level: int = 1
+var matches_played: int = 0
+var total_kills: int = 0
+var best_placement: int = 999
+var last_xp_gain: int = 0
+var last_leveled_up: bool = false
+
+func _ready() -> void:
+	load_profile()
+
+func load_profile() -> void:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if not f:
+		return
+	var data = f.get_var()
+	f.close()
+	if typeof(data) == TYPE_DICTIONARY:
+		xp = data.get("xp", 0)
+		level = data.get("level", 1)
+		matches_played = data.get("matches_played", 0)
+		total_kills = data.get("total_kills", 0)
+		best_placement = data.get("best_placement", 999)
+
+func save_profile() -> void:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if not f:
+		return
+	f.store_var({
+		"xp": xp, "level": level, "matches_played": matches_played,
+		"total_kills": total_kills, "best_placement": best_placement
+	})
+	f.close()
+
+func record_match(match_kills: int, placement: int, won: bool) -> void:
+	matches_played += 1
+	total_kills += match_kills
+	best_placement = min(best_placement, placement)
+
+	var gained := 50 + match_kills * 25 + (200 if won else 0)
+	last_xp_gain = gained
+	last_leveled_up = false
+	xp += gained
+	while xp >= level * XP_PER_LEVEL:
+		xp -= level * XP_PER_LEVEL
+		level += 1
+		last_leveled_up = true
+	save_profile()
+
+func xp_for_next_level() -> int:
+	return level * XP_PER_LEVEL

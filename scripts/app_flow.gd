@@ -9,7 +9,7 @@ var selected_weapon_id: String = ""
 
 const MAPS := [
 	{"id": "bhopal_royale", "name": "Bhopal Royale", "desc": "Upper Lake to Old Bhopal — the full 1km warzone", "locked": false},
-	{"id": "van_vihar", "name": "Van Vihar Wilds", "desc": "Dense jungle map", "locked": true},
+	{"id": "van_vihar", "name": "Van Vihar Wilds", "desc": "Same warzone under a dense foggy jungle atmosphere", "locked": false},
 	{"id": "mp_nagar", "name": "MP Nagar Metro", "desc": "Urban high-rise map", "locked": true}
 ]
 
@@ -239,7 +239,7 @@ func _build_lobby() -> void:
 	outer.add_child(top_row)
 
 	var welcome := Label.new()
-	welcome.text = "Welcome, %s" % player_name
+	welcome.text = "Welcome, %s  (Level %d, %d XP)" % [player_name, PlayerProfile.level, PlayerProfile.xp]
 	welcome.add_theme_font_size_override("font_size", 22)
 	welcome.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
 	welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -303,7 +303,7 @@ func _refresh_lobby_labels() -> void:
 func _on_start_match() -> void:
 	_root.visible = false
 	if game_manager and game_manager.has_method("begin_match"):
-		game_manager.begin_match(selected_character_id, selected_weapon_id)
+		game_manager.begin_match(selected_character_id, selected_weapon_id, selected_map_id)
 	queue_free()
 
 # ---------- map panel ----------
@@ -417,6 +417,21 @@ func _build_settings_panel() -> void:
 			player._touch_hud.visible = touch_btn.button_pressed
 	)
 	vbox.add_child(touch_btn)
+
+	var gyro_btn := CheckButton.new()
+	gyro_btn.text = "Gyroscope Aim"
+	gyro_btn.pressed.connect(func():
+		var player := get_tree().get_first_node_in_group("player")
+		if player and player.has_method("set_gyro_enabled"):
+			player.set_gyro_enabled(gyro_btn.button_pressed)
+	)
+	vbox.add_child(gyro_btn)
+
+	vbox.add_child(_labeled_slider("Gyroscope Sensitivity", 0.5, 5.0, 2.0, func(v):
+		var player := get_tree().get_first_node_in_group("player")
+		if player:
+			player.gyro_sensitivity = v
+	))
 
 	_add_back_button(vbox, _lobby)
 

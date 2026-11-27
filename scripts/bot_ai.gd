@@ -18,6 +18,7 @@ const PARACHUTE_FORCE_LAND_TIMEOUT := 14.0
 var gravity: float = 9.8
 var hp: float
 var armor: float = 0.0
+var helmet: float = 0.0
 var character_id: String
 var display_name: String = "Bot"
 var kills: int = 0
@@ -32,6 +33,8 @@ var safe_zone_center: Vector3 = Vector3.ZERO
 var safe_zone_radius: float = 500.0
 var _fire_timer: float = 0.0
 var _repath_timer: float = 0.0
+var _ai_tick_timer: float = 0.0
+const AI_TICK_INTERVAL := 0.15
 var _heal_timer: float = 0.0
 var _strafe_dir: float = 1.0
 var _strafe_timer: float = 0.0
@@ -54,6 +57,7 @@ var _gun_audio: AudioSynth
 func _ready() -> void:
 	add_to_group("bot")
 	add_to_group("enemy")
+	_ai_tick_timer = randf_range(0.0, AI_TICK_INTERVAL)
 	floor_max_angle = deg_to_rad(52.0)
 	floor_snap_length = 0.25
 	hp = max_hp
@@ -145,9 +149,14 @@ func _physics_process(delta: float) -> void:
 		global_position = game_manager.get_safe_spawn_position(global_position.x, global_position.z, false) if game_manager else Vector3(global_position.x, 0.25, global_position.z)
 		velocity.y = 0.0
 
-	_check_nearby_loot()
-	_scan_for_enemy()
-	_decide_state()
+	# Throttle the expensive raycast-heavy scan/decision pass; movement below
+	# still runs every physics frame against the last known target for smoothness.
+	_ai_tick_timer -= delta
+	if _ai_tick_timer <= 0.0:
+		_ai_tick_timer = AI_TICK_INTERVAL
+		_check_nearby_loot()
+		_scan_for_enemy()
+		_decide_state()
 
 	match tac_state:
 		TacState.ROAM_TO_ZONE:
@@ -290,7 +299,15 @@ func _check_nearby_loot() -> void:
 					armor = max(armor, 60.0)
 				"armor3":
 					armor = max(armor, 100.0)
-				"assault_rifle", "sniper", "shotgun":
+				"helmet1":
+					helmet = max(helmet, 30.0)
+				"helmet2":
+					helmet = max(helmet, 60.0)
+				"helmet3":
+					helmet = max(helmet, 100.0)
+				"bandage":
+					medkits += 1
+				"assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg":
 					current_weapon = lt
 					_update_weapon_visual()
 			return
@@ -440,7 +457,11 @@ func _fire_at(target: Node3D) -> void:
 	if result:
 		hit_pt = result.position
 		if result.collider and result.collider.has_method("take_damage"):
-			result.collider.take_damage(fire_damage, self)
+			var dmg := fire_damage
+			var is_hs: bool = result.position.y >= (result.collider.global_position.y + 1.50)
+			if is_hs:
+				dmg *= 1.8
+			result.collider.take_damage(dmg, self, is_hs)
 	_spawn_tracer(origin + dir * 0.6, hit_pt)
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -469,12 +490,16 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 func add_kill() -> void:
 	kills += 1
 
-func take_damage(amount: float, attacker: Node = null) -> void:
+func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false) -> void:
 	if hp <= 0.0:
 		return
 	if attacker:
 		last_attacker = attacker
 	var dmg := amount
+	if is_headshot and helmet > 0.0:
+		var absorbed_h = min(dmg * 0.35, helmet)
+		helmet -= absorbed_h
+		dmg -= absorbed_h
 	if armor > 0.0:
 		var absorbed = min(dmg * 0.5, armor)
 		armor -= absorbed

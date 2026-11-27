@@ -389,11 +389,49 @@ static func build_weapon_mesh(weapon_id: String) -> Node3D:
 			muzzle.name = "MuzzlePoint"
 			muzzle.position = Vector3(0, 0.025, 0.71)
 			root.add_child(muzzle)
+		"smg":
+			root.add_child(_mesh_part(_box(Vector3(0.06, 0.08, 0.26)), Vector3(0, 0.0, 0.10), gunmetal))
+			root.add_child(_mesh_part(_box(Vector3(0.045, 0.14, 0.09)), Vector3(0, -0.08, 0.04), dark_steel, Vector3(10, 0, 0)))
+			root.add_child(_mesh_part(_box(Vector3(0.04, 0.10, 0.17)), Vector3(0, -0.02, -0.14), dark_steel))
+			root.add_child(_mesh_part(_cyl(0.016, 0.016, 0.14, 8), Vector3(0, 0.0, 0.42), dark_steel, Vector3(90, 0, 0)))
+			var muzzle_smg := Node3D.new()
+			muzzle_smg.name = "MuzzlePoint"
+			muzzle_smg.position = Vector3(0, 0.0, 0.5)
+			root.add_child(muzzle_smg)
+		"dmr":
+			root.add_child(_mesh_part(_box(Vector3(0.062, 0.088, 0.50)), Vector3(0, 0.0, 0.20), gunmetal))
+			root.add_child(_mesh_part(_box(Vector3(0.05, 0.11, 0.22)), Vector3(0, -0.02, -0.12), wood))
+			root.add_child(_mesh_part(_cyl(0.018, 0.02, 0.5, 10), Vector3(0, 0.02, 0.60), dark_steel, Vector3(90, 0, 0)))
+			root.add_child(_mesh_part(_cyl(0.024, 0.024, 0.22, 10), Vector3(0, 0.075, 0.30), dark_steel, Vector3(90, 0, 0)))
+			root.add_child(_mesh_part(_cyl(0.028, 0.028, 0.03, 10), Vector3(0, 0.075, 0.40), optic_lens, Vector3(90, 0, 0)))
+			var muzzle_dmr := Node3D.new()
+			muzzle_dmr.name = "MuzzlePoint"
+			muzzle_dmr.position = Vector3(0, 0.02, 0.86)
+			root.add_child(muzzle_dmr)
+		"pistol":
+			root.add_child(_mesh_part(_box(Vector3(0.05, 0.065, 0.20)), Vector3(0, 0.03, 0.06), gunmetal))
+			root.add_child(_mesh_part(_box(Vector3(0.04, 0.13, 0.07)), Vector3(0, -0.07, -0.04), dark_steel, Vector3(8, 0, 0)))
+			root.add_child(_mesh_part(_cyl(0.015, 0.015, 0.10, 8), Vector3(0, 0.03, 0.26), dark_steel, Vector3(90, 0, 0)))
+			var muzzle_pst := Node3D.new()
+			muzzle_pst.name = "MuzzlePoint"
+			muzzle_pst.position = Vector3(0, 0.03, 0.32)
+			root.add_child(muzzle_pst)
+		"lmg":
+			root.add_child(_mesh_part(_box(Vector3(0.07, 0.10, 0.48)), Vector3(0, 0.01, 0.20), gunmetal))
+			root.add_child(_mesh_part(_box(Vector3(0.055, 0.12, 0.22)), Vector3(0, -0.03, -0.16), dark_steel))
+			root.add_child(_mesh_part(_box(Vector3(0.06, 0.16, 0.10)), Vector3(0, -0.14, 0.10), dark_steel))
+			root.add_child(_mesh_part(_cyl(0.02, 0.022, 0.56, 10), Vector3(0, 0.02, 0.64), dark_steel, Vector3(90, 0, 0)))
+			for side in [-1, 1]:
+				root.add_child(_mesh_part(_cyl(0.01, 0.01, 0.18, 6), Vector3(side * 0.06, -0.09, 0.56), dark_steel, Vector3(0, 0, side * 22)))
+			var muzzle_lmg := Node3D.new()
+			muzzle_lmg.name = "MuzzlePoint"
+			muzzle_lmg.position = Vector3(0, 0.02, 0.94)
+			root.add_child(muzzle_lmg)
 	return root
 
 static func build_weapon_set(mount: Node3D) -> Dictionary:
 	var nodes := {}
-	for key in ["assault_rifle", "sniper", "shotgun"]:
+	for key in ["assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg"]:
 		nodes[key] = build_weapon_mesh(key)
 		mount.add_child(nodes[key])
 		nodes[key].visible = false

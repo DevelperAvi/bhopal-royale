@@ -12,6 +12,16 @@ const LOOT_CRATE_SCENE_COUNT := 55
 const EXTRA_VEHICLE_COUNT := 4
 const MAX_PLAYERS := 20
 
+# Mobile performance tier: mid-range Android GPUs/CPUs choke on 19 fully-simulated
+# bots, 55 lit crates, and hundreds of rooftop props. Scale everything down when
+# running on a touch/mobile device rather than desktop.
+var is_mobile: bool = false
+var effective_max_players: int = MAX_PLAYERS
+var effective_loot_count: int = LOOT_CRATE_SCENE_COUNT
+var effective_vehicle_count: int = EXTRA_VEHICLE_COUNT
+var effective_max_props: int = 120
+var effective_max_hero_interiors: int = 8
+
 @export var shrink_interval: float = 45.0
 @export var shrink_amount: float = 85.0
 @export var min_radius: float = 45.0
@@ -40,20 +50,41 @@ var _plane_start: Vector3 = Vector3.ZERO
 var _plane_end: Vector3 = Vector3.ZERO
 var _plane_total_dist: float = 1.0
 var _shrink_timer: Timer = null
+var _redzone_timer: Timer = null
 var _end_screen_shown: bool = false
+
+const REDZONE_INTERVAL := 28.0
+const REDZONE_WARNING := 3.5
+const REDZONE_RADIUS := 14.0
+const REDZONE_DAMAGE := 45.0
 
 @onready var zone_mesh: MeshInstance3D = MeshInstance3D.new()
 
-const LOOT_TABLE := ["assault_rifle", "sniper", "shotgun", "medkit", "armor1", "armor2", "armor3"]
+const LOOT_TABLE := [
+	"assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg",
+	"medkit", "armor1", "armor2", "armor3",
+	"bandage", "helmet1", "helmet2", "helmet3",
+	"scope_2x", "scope_4x", "scope_8x", "extended_mag",
+	"grenade_frag", "grenade_smoke", "grenade_flash"
+]
 
 func _ready() -> void:
 	add_to_group("game_manager")
+	is_mobile = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
+	if is_mobile:
+		effective_max_players = 12
+		effective_loot_count = 30
+		effective_vehicle_count = 3
+		effective_max_props = 40
+		effective_max_hero_interiors = 4
+		_reduce_shadow_cost()
+
 	safe_zone_radius = map_size * 0.5
 	zone_countdown = shrink_interval + 20.0
 	_load_map()
 	await get_tree().physics_frame
 	if ResourceLoader.exists(REAL_MAP_PATH) and map_root:
-		BhopalMap.enhance_real_map(map_root, get_viewport().world_3d.direct_space_state)
+		BhopalMap.enhance_real_map(map_root, get_viewport().world_3d.direct_space_state, effective_max_props, effective_max_hero_interiors)
 	_ensure_bot_population()
 	_spawn_extra_vehicles()
 	_spawn_loot_crates()
@@ -69,11 +100,29 @@ func _show_app_flow() -> void:
 	flow.game_manager = self
 	add_child(flow)
 
-func begin_match(char_id: String, weapon_id: String = "") -> void:
+func begin_match(char_id: String, weapon_id: String = "", map_id: String = "bhopal_royale") -> void:
+	_apply_map_biome(map_id)
 	var player := get_tree().get_first_node_in_group("player")
 	if player and weapon_id != "" and player.has_method("set_starting_loadout"):
 		player.set_starting_loadout(weapon_id)
 	_on_character_selected(char_id)
+
+func _apply_map_biome(map_id: String) -> void:
+	var scene_root := _get_scene_root()
+	var world_env: WorldEnvironment = scene_root.get_node_or_null("WorldEnvironment") if scene_root else null
+	if not world_env or not world_env.environment:
+		return
+	var env: Environment = world_env.environment
+	if map_id == "van_vihar":
+		env.fog_enabled = true
+		env.fog_light_color = Color(0.45, 0.55, 0.35)
+		env.fog_density = 0.012
+		env.ambient_light_color = Color(0.5, 0.65, 0.45)
+		env.background_color = Color(0.30, 0.38, 0.28)
+	else:
+		env.fog_enabled = false
+		env.ambient_light_color = Color(1, 1, 1)
+		env.background_color = Color(0.55, 0.75, 0.95)
 
 func _show_character_select() -> void:
 	get_tree().paused = true
@@ -100,6 +149,7 @@ func _start_match() -> void:
 		if is_instance_valid(c) and c.has_method("on_match_started"):
 			c.on_match_started()
 	_start_shrink_timer()
+	_start_redzone_timer()
 	var player := get_tree().get_first_node_in_group("player")
 	if player and player.has_method("refresh_input_mode"):
 		player.refresh_input_mode()
@@ -112,6 +162,14 @@ func _process(delta: float) -> void:
 	zone_countdown = max(0.0, zone_countdown - delta)
 	_apply_zone_damage(delta)
 	_update_plane(delta)
+
+func _reduce_shadow_cost() -> void:
+	var scene_root := _get_scene_root()
+	if not scene_root:
+		return
+	var sun: DirectionalLight3D = scene_root.get_node_or_null("DirectionalLight3D")
+	if sun:
+		sun.shadow_enabled = false
 
 func _get_scene_root() -> Node:
 	if get_parent() and get_parent() != get_tree().root:
@@ -240,7 +298,7 @@ func get_random_safe_spawn(ground_only: bool = true) -> Vector3:
 
 func _ensure_bot_population() -> void:
 	var existing_bots := get_tree().get_nodes_in_group("bot").size()
-	var needed: int = max(0, (MAX_PLAYERS - 1) - existing_bots)
+	var needed: int = max(0, (effective_max_players - 1) - existing_bots)
 	var bots_parent := _get_scene_root().get_node_or_null("Bots")
 	if not bots_parent:
 		bots_parent = self
@@ -275,15 +333,29 @@ func _spawn_extra_vehicles() -> void:
 	if not spawns_parent:
 		spawns_parent = self
 	var v_script: Script = load("res://scripts/bhopal_vehicle.gd")
-	for i in range(EXTRA_VEHICLE_COUNT):
+	var variants := ["auto_rickshaw", "bhopal_jeep", "motorcycle"]
+	for i in range(effective_vehicle_count):
 		var pos := get_random_safe_spawn(true)
 		var veh := VehicleBody3D.new()
-		var is_jeep := (i % 2 == 1)
-		veh.name = ("BhopalJeep_%d" if is_jeep else "RickshawAuto_%d") % (i + 1)
+		var variant: String = variants[i % variants.size()]
+		veh.name = "%s_%d" % [variant, i + 1]
 		veh.position = pos + Vector3(0, 0.5, 0)
 		veh.rotation.y = randf_range(0.0, TAU)
 		veh.set_script(v_script)
-		veh.set("vehicle_variant", "bhopal_jeep" if is_jeep else "auto_rickshaw")
+		veh.set("vehicle_variant", variant)
+		spawns_parent.add_child(veh)
+	_spawn_boats(spawns_parent, v_script)
+
+func _spawn_boats(spawns_parent: Node, v_script: Script) -> void:
+	for i in range(1 if is_mobile else 2):
+		var x := -map_size * 0.48 + randf_range(-130.0, 130.0)
+		var z := 120.0 + randf_range(-380.0, 380.0)
+		var veh := VehicleBody3D.new()
+		veh.name = "Boat_%d" % (i + 1)
+		veh.position = Vector3(x, 0.3, z)
+		veh.rotation.y = randf_range(0.0, TAU)
+		veh.set_script(v_script)
+		veh.set("vehicle_variant", "boat")
 		spawns_parent.add_child(veh)
 
 func _spawn_plane() -> void:
@@ -421,6 +493,14 @@ func _on_match_ended(won: bool) -> void:
 	stats.add_theme_font_size_override("font_size", 18)
 	vbox.add_child(stats)
 
+	PlayerProfile.record_match(player_kills, placement, won)
+	var xp_lbl := Label.new()
+	xp_lbl.text = "+%d XP  —  Level %d%s" % [PlayerProfile.last_xp_gain, PlayerProfile.level, "  (LEVEL UP!)" if PlayerProfile.last_leveled_up else ""]
+	xp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	xp_lbl.add_theme_font_size_override("font_size", 15)
+	xp_lbl.add_theme_color_override("font_color", Color(0.4, 0.95, 0.5))
+	vbox.add_child(xp_lbl)
+
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	btn_row.add_theme_constant_override("separation", 12)
@@ -498,6 +578,72 @@ func _shrink_safe_zone() -> void:
 	zone_countdown = shrink_interval
 	safe_zone_updated.emit(safe_zone_center, safe_zone_radius)
 
+func _start_redzone_timer() -> void:
+	if _redzone_timer:
+		return
+	_redzone_timer = Timer.new()
+	_redzone_timer.wait_time = REDZONE_INTERVAL
+	_redzone_timer.timeout.connect(_trigger_redzone_strike)
+	add_child(_redzone_timer)
+	_redzone_timer.start()
+
+func _trigger_redzone_strike() -> void:
+	if not match_active:
+		return
+	var ang := randf_range(0.0, TAU)
+	var dist := randf_range(0.0, safe_zone_radius * 0.85)
+	var raw_pos := safe_zone_center + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+	var strike_pos := get_safe_spawn_position(raw_pos.x, raw_pos.z, true)
+	_show_redzone_warning(strike_pos)
+	var t := get_tree().create_timer(REDZONE_WARNING)
+	t.timeout.connect(func(): _detonate_redzone(strike_pos))
+
+func _show_redzone_warning(pos: Vector3) -> void:
+	var marker := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = REDZONE_RADIUS
+	cyl.bottom_radius = REDZONE_RADIUS
+	cyl.height = 0.3
+	marker.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.1, 0.05, 0.35)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.1, 0.05)
+	mat.emission_energy_multiplier = 1.5
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	marker.material_override = mat
+	add_child(marker)
+	marker.global_position = pos + Vector3(0, 0.2, 0)
+
+	var t := get_tree().create_timer(REDZONE_WARNING)
+	t.timeout.connect(func():
+		if is_instance_valid(marker):
+			marker.queue_free()
+	)
+
+func _detonate_redzone(pos: Vector3) -> void:
+	if not match_active:
+		return
+	for c in combatants:
+		if not is_instance_valid(c):
+			continue
+		var d: float = c.global_position.distance_to(pos)
+		if d <= REDZONE_RADIUS and c.has_method("take_damage"):
+			var falloff: float = clamp(1.0 - d / REDZONE_RADIUS, 0.0, 1.0)
+			c.take_damage(REDZONE_DAMAGE * falloff)
+
+	var boom := OmniLight3D.new()
+	boom.light_color = Color(1.0, 0.4, 0.1)
+	boom.light_energy = 6.0
+	boom.omni_range = REDZONE_RADIUS * 1.5
+	add_child(boom)
+	boom.global_position = pos + Vector3(0, 2.0, 0)
+	var t := get_tree().create_timer(0.3)
+	t.timeout.connect(func():
+		if is_instance_valid(boom):
+			boom.queue_free()
+	)
+
 func _apply_zone_damage(delta: float) -> void:
 	var dmg := (zone_damage_per_sec + zone_phase * 2.0) * delta
 	for c in combatants:
@@ -510,7 +656,7 @@ func _apply_zone_damage(delta: float) -> void:
 			c.take_damage(dmg)
 
 func _spawn_loot_crates() -> void:
-	for i in range(LOOT_CRATE_SCENE_COUNT):
+	for i in range(effective_loot_count):
 		var pos := get_random_safe_spawn(true)
 		_spawn_crate(pos)
 

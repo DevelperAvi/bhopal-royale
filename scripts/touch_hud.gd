@@ -23,6 +23,8 @@ var _use_btn: Button
 var _scope_btn: Button
 var _reload_btn: Button
 var _mode_btn: Button
+var _grenade_btn: Button
+var _bandage_btn: Button
 var _slot_btns: Array = []
 
 func bind_player(p: Node) -> void:
@@ -94,6 +96,9 @@ func _build() -> void:
 	_use_btn = _add_tap_button(buttons, "LOOT", Vector2(30, 32), Vector2(82, 54), func(): player.request_interact())
 	_add_tap_button(buttons, "MED", Vector2(30, 102), Vector2(74, 54), func(): player.request_medkit())
 	_mode_btn = _add_tap_button(buttons, "AUTO", Vector2(215, -24), Vector2(76, 42), func(): player.request_fire_mode_toggle())
+	_bandage_btn = _add_tap_button(buttons, "BND", Vector2(30, -24), Vector2(74, 42), func(): player.request_bandage())
+	_grenade_btn = _add_tap_button(buttons, "NADE", Vector2(125, -24), Vector2(76, 42), func(): player.request_throw_grenade())
+	_add_tap_button(buttons, "BAG", Vector2(125, -80), Vector2(76, 42), func(): player.request_inventory_toggle())
 
 	var slots := HBoxContainer.new()
 	slots.anchor_left = 0.5
@@ -187,6 +192,10 @@ func sync_hud(p: Node) -> void:
 	_mode_btn.visible = (ms == 3 and p.current_weapon == "assault_rifle")
 	if _mode_btn.visible:
 		_mode_btn.text = "AUTO" if p.fire_mode_auto.get("assault_rifle", true) else "SINGLE"
+	_bandage_btn.visible = (ms == 3)
+	_bandage_btn.text = "BND:%d" % p.bandages
+	_grenade_btn.visible = (ms == 3)
+	_grenade_btn.text = "%s:%d" % [p.active_throwable.substr(0, 4).to_upper(), p.throwables.get(p.active_throwable, 0)]
 
 	match ms:
 		0: # PLANE

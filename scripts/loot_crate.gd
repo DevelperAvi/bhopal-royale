@@ -24,28 +24,26 @@ func setup(type: String) -> void:
 
 	var col: Color = COLOR_BY_TYPE.get(type, Color(0.8, 0.6, 0.1))
 
-	var mesh := CSGBox3D.new()
-	mesh.size = Vector3(0.8, 0.8, 0.8)
+	# Plain MeshInstance3D + emissive material instead of CSGBox3D/OmniLight3D:
+	# with 50+ crates on screen, per-crate CSG rebuilds and real-time point lights
+	# are a major mobile GPU/CPU cost for a purely cosmetic glow effect.
+	var mesh := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(0.8, 0.8, 0.8)
+	mesh.mesh = box_mesh
 	mesh.position = Vector3(0, 0.4, 0)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
 	mat.emission = col
-	mat.emission_energy_multiplier = 1.5
-	mesh.material = mat
+	mat.emission_energy_multiplier = 1.8
+	mesh.material_override = mat
 	add_child(mesh)
 
-	var light := OmniLight3D.new()
-	light.light_color = col
-	light.light_energy = 1.2
-	light.omni_range = 4.0
-	light.position = Vector3(0, 0.6, 0)
-	add_child(light)
-
 	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(0.8, 0.8, 0.8)
-	shape.shape = box
+	var box_shape := BoxShape3D.new()
+	box_shape.size = Vector3(0.8, 0.8, 0.8)
+	shape.shape = box_shape
 	shape.position = Vector3(0, 0.4, 0)
 	add_child(shape)
 

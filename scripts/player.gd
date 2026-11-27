@@ -20,12 +20,39 @@ const WEAPON_TABLE := {
 		"pellets": 7, "spread": 0.075, "fire_cooldown": 0.65, "reload_time": 1.5,
 		"recoil_v": 0.042, "recoil_h": 0.015, "auto": false
 	},
+	"smg": {
+		"label": "SMG", "damage": 14.0, "range": 45.0, "ammo_max": 35, "reserve_init": 70, "reserve_pack": 35,
+		"pellets": 1, "spread": 0.035, "fire_cooldown": 0.07, "reload_time": 1.1,
+		"recoil_v": 0.012, "recoil_h": 0.010, "auto": true
+	},
+	"dmr": {
+		"label": "DMR", "damage": 42.0, "range": 160.0, "ammo_max": 10, "reserve_init": 30, "reserve_pack": 20,
+		"pellets": 1, "spread": 0.008, "fire_cooldown": 0.28, "reload_time": 1.6,
+		"recoil_v": 0.030, "recoil_h": 0.009, "auto": false
+	},
+	"pistol": {
+		"label": "PST", "damage": 20.0, "range": 35.0, "ammo_max": 12, "reserve_init": 24, "reserve_pack": 12,
+		"pellets": 1, "spread": 0.030, "fire_cooldown": 0.18, "reload_time": 0.9,
+		"recoil_v": 0.020, "recoil_h": 0.012, "auto": false
+	},
+	"lmg": {
+		"label": "LMG", "damage": 20.0, "range": 90.0, "ammo_max": 45, "reserve_init": 90, "reserve_pack": 45,
+		"pellets": 1, "spread": 0.030, "fire_cooldown": 0.095, "reload_time": 2.1,
+		"recoil_v": 0.020, "recoil_h": 0.009, "auto": true
+	},
 	"unarmed": {
 		"label": "Fists", "damage": 22.0, "range": 2.6, "ammo_max": 0, "reserve_init": 0, "reserve_pack": 0,
 		"pellets": 1, "spread": 0.0, "fire_cooldown": 0.42, "reload_time": 0.0,
 		"recoil_v": 0.0, "recoil_h": 0.0, "auto": false
 	}
 }
+
+const THROWABLE_TABLE := {
+	"frag": {"label": "Frag"},
+	"smoke": {"label": "Smoke"},
+	"flashbang": {"label": "Flash"}
+}
+const SCOPE_FOV := {0: 55.0, 1: 38.0, 2: 22.0, 3: 12.0}
 
 const COMPASS_DIRS := {0.0: "N", 45.0: "NE", 90.0: "E", 135.0: "SE", 180.0: "S", 225.0: "SW", 270.0: "W", 315.0: "NW"}
 const RADAR_WORLD_RADIUS := 180.0
@@ -50,8 +77,13 @@ var speed_mult: float = 1.0
 var accuracy_mult: float = 1.0
 var hp_regen: float = 0.0
 var medkits: int = 1
+var bandages: int = 2
 var armor: float = 0.0
 var armor_capacity: float = 0.0
+var helmet: float = 0.0
+var helmet_capacity: float = 0.0
+var throwables: Dictionary = {"frag": 0, "smoke": 0, "flashbang": 0}
+var active_throwable: String = "frag"
 var kills: int = 0
 var display_name: String = "Player"
 var last_attacker: Node = null
@@ -69,9 +101,14 @@ var camera_default_fov: float = 75.0
 var weapon_slots: Array = ["unarmed", "unarmed", "unarmed"]
 var active_slot: int = 2
 var current_weapon: String = "unarmed"
-var fire_mode_auto: Dictionary = {"assault_rifle": true, "sniper": false, "shotgun": false, "unarmed": false}
-var ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0}
-var reserve_ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0}
+var fire_mode_auto: Dictionary = {
+	"assault_rifle": true, "sniper": false, "shotgun": false, "unarmed": false,
+	"smg": true, "dmr": false, "pistol": false, "lmg": true
+}
+var ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0, "smg": 0, "dmr": 0, "pistol": 0, "lmg": 0}
+var reserve_ammo: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0, "smg": 0, "dmr": 0, "pistol": 0, "lmg": 0}
+var weapon_scope: Dictionary = {"assault_rifle": 0, "sniper": 2, "shotgun": 0, "smg": 0, "dmr": 1, "pistol": 0, "lmg": 0}
+var weapon_mag_bonus: Dictionary = {"assault_rifle": 0, "sniper": 0, "shotgun": 0, "smg": 0, "dmr": 0, "pistol": 0, "lmg": 0}
 
 var _fire_timer: float = 0.0
 var _reload_timer: float = 0.0
@@ -83,6 +120,9 @@ var _recoil_recover_y: float = 0.0
 var _bloom: float = 0.0
 var _footstep_timer: float = 0.0
 var _anim_phase: float = 0.0
+var _bob_timer: float = 0.0
+var _cam_base_y: float = 1.65
+var _land_dip: float = 0.0
 var rig_parts: Dictionary = {}
 var _weapon_nodes: Dictionary = {}
 var _parachute_mesh: Node3D = null
@@ -97,6 +137,11 @@ var _touch_hud: TouchHUD = null
 
 var _touch_move: Vector2 = Vector2.ZERO
 var _auto_sprint_touch: bool = false
+
+var gyro_enabled: bool = false
+var gyro_sensitivity: float = 2.0
+var _gyro_calibrated: bool = false
+var _gyro_bias: Vector3 = Vector3.ZERO
 
 var game_manager: Node = null
 var safe_zone_center: Vector3 = Vector3.ZERO
@@ -136,7 +181,10 @@ var _hitmarker_headshot: bool = false
 var _vignette: ColorRect
 var _vignette_alpha: float = 0.0
 var _zone_vignette: ColorRect
+var _flash_overlay: ColorRect
+var _flash_alpha: float = 0.0
 var _pause_layer: CanvasLayer = null
+var _inventory_ui: InventoryUI = null
 
 func _ready() -> void:
 	add_to_group("player")
@@ -437,6 +485,12 @@ func _build_hud() -> void:
 	_hitmarker.draw.connect(_draw_hitmarker)
 	_hud_root.add_child(_hitmarker)
 
+	_flash_overlay = ColorRect.new()
+	_flash_overlay.color = Color(1.0, 1.0, 1.0, 0.0)
+	_flash_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_flash_overlay)
+
 func _draw_compass() -> void:
 	var w := 300.0
 	var ppd := w / 180.0
@@ -565,7 +619,7 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		mode_str = " [AUTO]" if fire_mode_auto.get("assault_rifle", true) else " [SINGLE]"
 	var ammo_str := "%d/%d" % [ammo.get(current_weapon, 0), reserve_ammo.get(current_weapon, 0)] if current_weapon != "unarmed" else "--"
 	var stance_str := "PRONE" if is_proning else ("CROUCH" if is_crouching else "STAND")
-	_weapon_label.text = "%s (%s)%s%s | %s | Med: %d | Arm: %d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, status_str, stance_str, medkits, int(armor)]
+	_weapon_label.text = "%s (%s)%s%s | %s | Med:%d Bnd:%d | Arm:%d Hlm:%d | %s:%d" % [current_weapon.replace("_", " ").capitalize(), ammo_str, mode_str, status_str, stance_str, medkits, bandages, int(armor), int(helmet), active_throwable.capitalize(), throwables.get(active_throwable, 0)]
 
 	var s_parts: Array = []
 	for i in range(weapon_slots.size()):
@@ -640,6 +694,10 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		if _hitmarker_timer <= 0.0:
 			_hitmarker.visible = false
 
+	if _flash_alpha > 0.0:
+		_flash_alpha = max(0.0, _flash_alpha - delta * 0.35)
+		_flash_overlay.color.a = _flash_alpha
+
 func _on_alive_count_changed(count: int) -> void:
 	if _alive_label:
 		_alive_label.text = "Alive: %d | Kills: %d" % [count, kills]
@@ -659,6 +717,26 @@ func apply_look_delta(delta: Vector2) -> void:
 	else:
 		rotate_y(-delta.x * sens)
 		spring_arm.rotation.x = clamp(spring_arm.rotation.x - delta.y * sens, -1.2, 1.2)
+
+func set_gyro_enabled(enabled: bool) -> void:
+	gyro_enabled = enabled
+	_gyro_calibrated = false
+
+func _apply_gyro_look(delta: float) -> void:
+	var gyro := Input.get_gyroscope()
+	if not _gyro_calibrated:
+		_gyro_bias = gyro
+		_gyro_calibrated = true
+	var g := gyro - _gyro_bias
+	# Default axis mapping for landscape play; flip signs here if it feels
+	# inverted on a given device once tested.
+	var yaw := -g.y * gyro_sensitivity * delta
+	var pitch := -g.x * gyro_sensitivity * delta
+	if move_state == MoveState.PLANE or freelook_active:
+		spring_arm.rotation.y = wrapf(spring_arm.rotation.y + yaw, -PI, PI)
+	else:
+		rotate_y(yaw)
+	spring_arm.rotation.x = clamp(spring_arm.rotation.x + pitch, -1.2, 1.2)
 
 func set_touch_move(v: Vector2) -> void:
 	_touch_move = v
@@ -740,7 +818,7 @@ func request_holster_toggle() -> void:
 func request_reload() -> void:
 	if current_weapon == "unarmed" or _reload_timer > 0.0:
 		return
-	var max_a: int = int(WEAPON_TABLE[current_weapon]["ammo_max"])
+	var max_a: int = _effective_ammo_max(current_weapon)
 	if ammo.get(current_weapon, 0) >= max_a or reserve_ammo.get(current_weapon, 0) <= 0:
 		return
 	if is_scoped:
@@ -758,12 +836,16 @@ func _set_scoped(scoped: bool) -> void:
 	if scoped and (move_state != MoveState.GROUND or current_weapon == "unarmed"):
 		scoped = false
 	is_scoped = scoped
+	var tier: int = weapon_scope.get(current_weapon, 0)
 	if is_scoped:
-		camera.fov = 20.0 if current_weapon == "sniper" else 50.0
+		camera.fov = SCOPE_FOV.get(tier, 55.0)
 	else:
 		camera.fov = camera_default_fov
 	if _scope_overlay:
-		_scope_overlay.visible = is_scoped and current_weapon == "sniper"
+		_scope_overlay.visible = is_scoped and tier >= 2
+
+func _effective_ammo_max(weapon_id: String) -> int:
+	return int(WEAPON_TABLE[weapon_id]["ammo_max"]) + int(weapon_mag_bonus.get(weapon_id, 0))
 
 func request_scope_toggle() -> void:
 	if move_state != MoveState.GROUND or current_weapon == "unarmed":
@@ -830,6 +912,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		request_interact()
 	elif event.is_action_pressed("use_medkit"):
 		request_medkit()
+	elif event.is_action_pressed("use_bandage"):
+		request_bandage()
+	elif event.is_action_pressed("throw_grenade"):
+		request_throw_grenade()
+	elif event.is_action_pressed("toggle_inventory"):
+		request_inventory_toggle()
 	elif event.is_action_pressed("jump"):
 		request_jump()
 	elif event.is_action_pressed("crouch"):
@@ -928,6 +1016,9 @@ func _physics_process(delta: float) -> void:
 	_equip_timer = max(0.0, _equip_timer - delta)
 	_bloom = max(0.0, _bloom - delta * 2.2)
 
+	if gyro_enabled and move_state != MoveState.DRIVING and not get_tree().paused:
+		_apply_gyro_look(delta)
+
 	# Smooth PUBG recoil recovery
 	if abs(_recoil_recover_x) > 0.0005 or abs(_recoil_recover_y) > 0.0005:
 		var rx: float = _recoil_recover_x * min(1.0, delta * 9.0)
@@ -944,7 +1035,7 @@ func _physics_process(delta: float) -> void:
 		_reload_timer -= delta
 		if _reload_timer <= 0.0 and current_weapon != "unarmed":
 			_reload_timer = 0.0
-			var max_a: int = int(WEAPON_TABLE[current_weapon]["ammo_max"])
+			var max_a: int = _effective_ammo_max(current_weapon)
 			var cur_a: int = ammo.get(current_weapon, 0)
 			var res_a: int = reserve_ammo.get(current_weapon, 0)
 			var take: int = min(max_a - cur_a, res_a)
@@ -1114,6 +1205,8 @@ func _land() -> void:
 	model_root.rotation.z = 0.0
 	spring_arm.position = Vector3(0.55, 1.65, 0.0)
 	spring_arm.spring_length = 4.0
+	_cam_base_y = 1.65
+	_land_dip = 0.0
 	if _parachute_mesh and is_instance_valid(_parachute_mesh):
 		_parachute_mesh.queue_free()
 		_parachute_mesh = null
@@ -1125,6 +1218,8 @@ func _process_ground(delta: float) -> void:
 		velocity.y -= gravity * delta
 		_max_fall_speed_seen = min(_max_fall_speed_seen, velocity.y)
 	else:
+		if _max_fall_speed_seen < -9.0:
+			_land_dip = clamp(abs(_max_fall_speed_seen) * 0.012, 0.0, 0.3)
 		if _max_fall_speed_seen < -18.0:
 			var fall_dmg: float = (abs(_max_fall_speed_seen) - 17.0) * 3.5
 			take_damage(fall_dmg, null)
@@ -1160,7 +1255,7 @@ func _process_ground(delta: float) -> void:
 	else:
 		stamina = min(max_stamina, stamina + 12.0 * delta)
 
-	var accel_rate := 12.0 if is_on_floor() else 3.5
+	var accel_rate := 16.0 if is_on_floor() else 3.5
 	if direction != Vector3.ZERO:
 		velocity.x = move_toward(velocity.x, direction.x * current_speed, current_speed * accel_rate * delta)
 		velocity.z = move_toward(velocity.z, direction.z * current_speed, current_speed * accel_rate * delta)
@@ -1191,7 +1286,14 @@ func _process_ground(delta: float) -> void:
 		_bloom = max(_bloom, 0.55 if sprinting else 0.28)
 
 	var target_cam_y := 0.50 if is_proning else (1.12 if is_crouching else 1.65)
-	spring_arm.position.y = lerp(spring_arm.position.y, target_cam_y, 10.0 * delta)
+	_cam_base_y = lerp(_cam_base_y, target_cam_y, 10.0 * delta)
+
+	var bob := 0.0
+	if moving and is_on_floor():
+		_bob_timer += delta * (11.0 if sprinting else 7.5)
+		bob = sin(_bob_timer) * (0.038 if sprinting else 0.02)
+	_land_dip = lerp(_land_dip, 0.0, min(1.0, delta * 8.0))
+	spring_arm.position.y = _cam_base_y + bob - _land_dip
 
 	if _fire_held:
 		_fire()
@@ -1222,7 +1324,8 @@ func _fire() -> void:
 	var stance_mult := 0.50 if is_proning else (0.72 if is_crouching else 1.0)
 	var move_mult := 1.0 if Vector2(velocity.x, velocity.z).length() < 0.3 else 1.5
 	var air_mult := 1.0 if is_on_floor() else 2.2
-	var scope_mult := 0.18 if is_scoped else 1.0
+	var scope_tier: int = weapon_scope.get(current_weapon, 0)
+	var scope_mult: float = (0.30 - 0.06 * scope_tier) if is_scoped else 1.0
 	var spread: float = (float(w["spread"]) / accuracy_mult) * stance_mult * move_mult * air_mult * scope_mult
 	var pellets := int(w["pellets"])
 	var weapon_range := float(w["range"])
@@ -1265,7 +1368,7 @@ func _fire() -> void:
 				if is_hs and current_weapon != "unarmed":
 					dmg *= 1.8
 					headshot_any = true
-				result.collider.take_damage(dmg, self)
+				result.collider.take_damage(dmg, self, is_hs and current_weapon != "unarmed")
 				hit_any = true
 		if current_weapon != "unarmed":
 			_spawn_tracer(_muzzle_world_position(), hit_point)
@@ -1402,6 +1505,8 @@ func _apply_loot(loot_type: String) -> void:
 	match loot_type:
 		"medkit":
 			medkits += 1
+		"bandage":
+			bandages += 1
 		"armor1":
 			if armor < 30.0:
 				armor_capacity = 30.0
@@ -1413,14 +1518,38 @@ func _apply_loot(loot_type: String) -> void:
 		"armor3":
 			armor_capacity = 100.0
 			armor = 100.0
-		"assault_rifle", "sniper", "shotgun":
+		"helmet1":
+			if helmet < 30.0:
+				helmet_capacity = 30.0
+				helmet = 30.0
+		"helmet2":
+			if helmet < 60.0:
+				helmet_capacity = 60.0
+				helmet = 60.0
+		"helmet3":
+			helmet_capacity = 100.0
+			helmet = 100.0
+		"scope_2x", "scope_4x", "scope_8x":
+			if current_weapon != "unarmed":
+				var tier: int = {"scope_2x": 1, "scope_4x": 2, "scope_8x": 3}[loot_type]
+				weapon_scope[current_weapon] = max(weapon_scope.get(current_weapon, 0), tier)
+		"extended_mag":
+			if current_weapon != "unarmed":
+				weapon_mag_bonus[current_weapon] = int(float(WEAPON_TABLE[current_weapon]["ammo_max"]) * 0.3)
+		"grenade_frag":
+			throwables["frag"] = throwables.get("frag", 0) + 1
+		"grenade_smoke":
+			throwables["smoke"] = throwables.get("smoke", 0) + 1
+		"grenade_flash":
+			throwables["flashbang"] = throwables.get("flashbang", 0) + 1
+		"assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg":
 			var w: Dictionary = WEAPON_TABLE[loot_type]
 			var existing := weapon_slots.find(loot_type)
 			if existing != -1:
 				reserve_ammo[loot_type] = reserve_ammo.get(loot_type, 0) + int(w["reserve_pack"])
 				select_slot(existing)
 				return
-			ammo[loot_type] = int(w["ammo_max"])
+			ammo[loot_type] = _effective_ammo_max(loot_type)
 			reserve_ammo[loot_type] = reserve_ammo.get(loot_type, 0) + int(w["reserve_init"])
 			# Fill Primary 1 (0) or Primary 2 (1) first, else replace active primary slot
 			var slot := -1
@@ -1439,6 +1568,47 @@ func _use_medkit() -> void:
 		medkits -= 1
 		hp = min(max_hp, hp + 50.0)
 		_footstep_audio.burst(520.0, 0.12, 0.25, false)
+
+func request_bandage() -> void:
+	_use_bandage()
+
+func request_inventory_toggle() -> void:
+	if _inventory_ui and is_instance_valid(_inventory_ui):
+		_inventory_ui.close()
+		_inventory_ui = null
+		return
+	_inventory_ui = InventoryUI.new()
+	add_child(_inventory_ui)
+	_inventory_ui.open(self)
+
+func _use_bandage() -> void:
+	if bandages > 0 and hp < max_hp * 0.8:
+		bandages -= 1
+		hp = min(max_hp * 0.8, hp + 15.0)
+		_footstep_audio.burst(480.0, 0.1, 0.2, false)
+
+func request_throw_grenade() -> void:
+	if move_state != MoveState.GROUND:
+		return
+	if throwables.get(active_throwable, 0) <= 0:
+		for k in throwables:
+			if throwables[k] > 0:
+				active_throwable = k
+				break
+	if throwables.get(active_throwable, 0) <= 0:
+		return
+	var scene_root := _get_scene_root()
+	if not scene_root:
+		return
+	throwables[active_throwable] -= 1
+	var from_pos := camera.global_position + (-camera.global_transform.basis.z) * 0.6
+	var dir := -camera.global_transform.basis.z
+	var vel := dir * 16.0 + Vector3(0, 4.5, 0) + velocity * 0.4
+	Grenade.spawn(scene_root, active_throwable, from_pos, vel, self)
+	_footstep_audio.burst(300.0, 0.08, 0.2, false)
+
+func apply_flashbang(intensity: float) -> void:
+	_flash_alpha = max(_flash_alpha, intensity)
 
 func enter_vehicle(vehicle: Node3D, _seat: Node3D) -> void:
 	move_state = MoveState.DRIVING
@@ -1474,12 +1644,16 @@ func add_kill() -> void:
 	if game_manager:
 		game_manager.report_kill()
 
-func take_damage(amount: float, attacker: Node = null) -> void:
+func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false) -> void:
 	if hp <= 0.0:
 		return
 	if attacker:
 		last_attacker = attacker
 	var dmg := amount
+	if is_headshot and helmet > 0.0:
+		var absorbed_h = min(dmg * 0.35, helmet)
+		helmet -= absorbed_h
+		dmg -= absorbed_h
 	if armor > 0.0:
 		var absorbed = min(dmg * 0.5, armor)
 		armor -= absorbed

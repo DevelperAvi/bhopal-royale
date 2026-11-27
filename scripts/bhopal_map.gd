@@ -136,12 +136,17 @@ static func create_architecture_palette() -> Dictionary:
 static func create_ground_material() -> StandardMaterial3D:
 	return create_architecture_palette()["ground"]
 
-static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceState3D) -> void:
+static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceState3D, max_props: int = 120, max_hero: int = 8) -> void:
 	var pal := create_architecture_palette()
 	var facade_mats: Array = pal["facade"]
 	var roof_mats: Array = pal["roof"]
 	var veg_mat: Material = pal["veg"]
 	var prop_mats: Dictionary = pal["props"]
+
+	var hero_rng := RandomNumberGenerator.new()
+	hero_rng.seed = 909112
+	var hero_count := 0
+	var prop_count := 0
 
 	var building_meshes: Array = []
 	var queue: Array = [map_root]
@@ -184,14 +189,106 @@ static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceSt
 
 		var roof_pt: Vector3 = res.position
 		var bhash: int = abs(hash(b.name))
-		if aabb.size.y >= 13.0 and (bhash % 3 == 0):
-			_add_chhatri_dome(props_root, roof_pt, min(aabb.size.x, aabb.size.z) * 0.16, prop_mats)
-		elif bhash % 2 == 0:
-			_add_water_tank_prop(props_root, roof_pt, prop_mats)
-		else:
-			_add_hvac_prop(props_root, roof_pt, prop_mats)
+		if prop_count < max_props:
+			if aabb.size.y >= 13.0 and (bhash % 3 == 0):
+				_add_chhatri_dome(props_root, roof_pt, min(aabb.size.x, aabb.size.z) * 0.16, prop_mats)
+			elif bhash % 2 == 0:
+				_add_water_tank_prop(props_root, roof_pt, prop_mats)
+			else:
+				_add_hvac_prop(props_root, roof_pt, prop_mats)
+			prop_count += 1
 
-	_scatter_real_map_scenery(props_root, space_state)
+		if hero_count < max_hero and bhash % 5 == 0:
+			var local_center := aabb.position + Vector3(aabb.size.x * 0.5, 0.0, aabb.size.z * 0.5)
+			var world_center: Vector3 = b.global_transform * local_center
+			var away := Vector3(hero_rng.randf_range(-1.0, 1.0), 0, hero_rng.randf_range(-1.0, 1.0)).normalized()
+			var side_xz: Vector3 = world_center + away * (max(aabb.size.x, aabb.size.z) * 0.5 + 5.0)
+			var gq := PhysicsRayQueryParameters3D.create(Vector3(side_xz.x, 250.0, side_xz.z), Vector3(side_xz.x, -20.0, side_xz.z))
+			var gres := space_state.intersect_ray(gq)
+			if gres:
+				_add_hero_interior(props_root, gres.position, Vector2(aabb.size.x, aabb.size.z), hero_rng)
+				hero_count += 1
+
+	_scatter_real_map_scenery(props_root, space_state, max_props)
+
+static func _build_room_wall(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> void:
+	var mesh := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	mesh.mesh = box
+	mesh.material_override = mat
+	parent.add_child(mesh)
+	mesh.position = pos
+
+	var body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var cshape := BoxShape3D.new()
+	cshape.size = size
+	shape.shape = cshape
+	body.add_child(shape)
+	parent.add_child(body)
+	body.position = pos
+
+static func _add_hero_interior(parent: Node3D, ground_pos: Vector3, footprint: Vector2, rng: RandomNumberGenerator) -> void:
+	# Adds a freestanding, fully enterable one-room loot structure near a large
+	# real-map building (the imported OSM mesh itself cannot be hollowed out).
+	var room := Node3D.new()
+	room.name = "HeroInterior_%d" % rng.randi()
+	parent.add_child(room)
+	room.position = ground_pos
+
+	var w: float = clamp(footprint.x * 0.6, 6.0, 11.0)
+	var d: float = clamp(footprint.y * 0.6, 6.0, 11.0)
+	var h := 3.0
+
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.70, 0.66, 0.58)
+	wall_mat.roughness = 0.85
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.3, 0.28, 0.25)
+
+	var floor_mesh := MeshInstance3D.new()
+	var fbox := BoxMesh.new()
+	fbox.size = Vector3(w, 0.2, d)
+	floor_mesh.mesh = fbox
+	floor_mesh.material_override = floor_mat
+	room.add_child(floor_mesh)
+	floor_mesh.position = Vector3(0, 0.1, 0)
+	var ffoot := StaticBody3D.new()
+	var fshape := CollisionShape3D.new()
+	var fcol := BoxShape3D.new()
+	fcol.size = fbox.size
+	fshape.shape = fcol
+	ffoot.add_child(fshape)
+	room.add_child(ffoot)
+	ffoot.position = floor_mesh.position
+
+	_build_room_wall(room, Vector3(w, h, 0.25), Vector3(0, h * 0.5, -d * 0.5), wall_mat)
+	_build_room_wall(room, Vector3(0.25, h, d), Vector3(-w * 0.5, h * 0.5, 0), wall_mat)
+	_build_room_wall(room, Vector3(0.25, h, d), Vector3(w * 0.5, h * 0.5, 0), wall_mat)
+
+	var door_w := 1.6
+	var seg_w: float = (w - door_w) * 0.5
+	if seg_w > 0.3:
+		_build_room_wall(room, Vector3(seg_w, h, 0.25), Vector3(-(door_w * 0.5 + seg_w * 0.5), h * 0.5, d * 0.5), wall_mat)
+		_build_room_wall(room, Vector3(seg_w, h, 0.25), Vector3(door_w * 0.5 + seg_w * 0.5, h * 0.5, d * 0.5), wall_mat)
+	_build_room_wall(room, Vector3(door_w, h * 0.22, 0.25), Vector3(0, h - h * 0.11, d * 0.5), wall_mat)
+
+	var roof_mesh := MeshInstance3D.new()
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(w + 0.4, 0.25, d + 0.4)
+	roof_mesh.mesh = rbox
+	roof_mesh.material_override = wall_mat
+	room.add_child(roof_mesh)
+	roof_mesh.position = Vector3(0, h + 0.12, 0)
+
+	var crate_script: Script = load("res://scripts/loot_crate.gd")
+	for _i in range(rng.randi_range(1, 3)):
+		var crate := StaticBody3D.new()
+		crate.set_script(crate_script)
+		room.add_child(crate)
+		crate.position = Vector3(rng.randf_range(-w * 0.3, w * 0.3), 0.2, rng.randf_range(-d * 0.3, d * 0.3))
+		crate.setup(GameManager.LOOT_TABLE[rng.randi() % GameManager.LOOT_TABLE.size()])
 
 static func _add_water_tank_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) -> void:
 	var stand := MeshInstance3D.new()
@@ -257,7 +354,7 @@ static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mat
 	finial.material_override = prop_mats["gold"]
 	parent.add_child(finial)
 
-static func _scatter_real_map_scenery(parent: Node3D, space_state: PhysicsDirectSpaceState3D) -> void:
+static func _scatter_real_map_scenery(parent: Node3D, space_state: PhysicsDirectSpaceState3D, max_trees: int = 48) -> void:
 	var trunk_mat := StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color(0.36, 0.24, 0.14)
 	trunk_mat.roughness = 0.9
@@ -269,7 +366,7 @@ static func _scatter_real_map_scenery(parent: Node3D, space_state: PhysicsDirect
 	rng.seed = 202604
 	var placed := 0
 	for _i in range(110):
-		if placed >= 48:
+		if placed >= max_trees:
 			break
 		var x := rng.randf_range(-420.0, 260.0)
 		var z := rng.randf_range(-480.0, 380.0)

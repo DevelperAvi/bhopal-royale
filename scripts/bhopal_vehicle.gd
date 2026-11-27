@@ -10,6 +10,9 @@ var driver: Node3D = null
 var camera_mount: Node3D
 var exit_point: Node3D
 
+const WATER_LEVEL := 0.15
+const BOAT_MAX_SPEED := 11.0
+
 var _wheel_visuals: Array = []
 var _steer_pivots: Array = []
 var _headlights: Array = []
@@ -20,22 +23,42 @@ func _ready() -> void:
 	add_to_group("vehicle")
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0.0, -0.35, 0.0)
-	if vehicle_variant == "bhopal_jeep":
-		engine_power = 360.0
-		_build_jeep_body()
-		_build_jeep_wheels()
-		_build_jeep_lights()
-	else:
-		_build_rickshaw_body()
-		_build_rickshaw_wheels()
-		_build_rickshaw_lights()
+	match vehicle_variant:
+		"bhopal_jeep":
+			engine_power = 360.0
+			_build_jeep_body()
+			_build_jeep_wheels()
+			_build_jeep_lights()
+		"motorcycle":
+			engine_power = 220.0
+			axis_lock_angular_x = true
+			axis_lock_angular_z = true
+			_build_motorcycle_body()
+			_build_motorcycle_wheels()
+			_build_motorcycle_lights()
+		"boat":
+			gravity_scale = 0.0
+			_build_boat_body()
+			_build_boat_lights()
+		_:
+			_build_rickshaw_body()
+			_build_rickshaw_wheels()
+			_build_rickshaw_lights()
 	_snap_to_ground()
 
 	_engine_audio = AudioSynth.spawn(self)
 	_horn_audio = AudioSynth.spawn(self)
 
 func get_display_name() -> String:
-	return "Bhopal 4x4 Jeep" if vehicle_variant == "bhopal_jeep" else "Auto-Rickshaw"
+	match vehicle_variant:
+		"bhopal_jeep":
+			return "Bhopal 4x4 Jeep"
+		"motorcycle":
+			return "Bhopal Royal Enfield"
+		"boat":
+			return "Lake Ferry Boat"
+		_:
+			return "Auto-Rickshaw"
 
 func _mat(color: Color, metallic: float = 0.15, roughness: float = 0.45, emission_energy: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -265,6 +288,113 @@ func _build_jeep_lights() -> void:
 		add_child(light)
 		_headlights.append(light)
 
+# ---------- MOTORCYCLE ----------
+
+func _build_motorcycle_body() -> void:
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.6, 1.1, 1.9)
+	collision.shape = box
+	collision.position = Vector3(0, 0.6, 0)
+	add_child(collision)
+
+	var body_col := _mat(Color(0.75, 0.08, 0.08), 0.35, 0.3)
+	var dark := _mat(Color(0.08, 0.08, 0.09), 0.3, 0.6)
+	var chrome := _mat(Color(0.85, 0.87, 0.9), 0.9, 0.15)
+
+	_add_box(Vector3(0.28, 0.22, 1.35), Vector3(0, 0.62, -0.05), body_col)
+	_add_box(Vector3(0.22, 0.30, 0.34), Vector3(0, 0.46, 0.55), dark)
+	_add_box(Vector3(0.30, 0.10, 0.46), Vector3(0, 0.80, -0.58), dark)
+	_add_cyl(0.02, 0.02, 0.5, Vector3(0, 0.95, 0.55), chrome, Vector3(70, 0, 0), 8)
+	_add_box(Vector3(0.42, 0.04, 0.05), Vector3(0, 1.12, 0.62), dark)
+	_add_cyl(0.05, 0.05, 0.6, Vector3(0, 0.45, -0.85), dark, Vector3(90, 0, 0), 8)
+
+	camera_mount = Node3D.new()
+	camera_mount.name = "CameraMount"
+	camera_mount.position = Vector3(0, 1.55, -0.15)
+	camera_mount.rotation_degrees = Vector3(0, 180, 0)
+	add_child(camera_mount)
+
+	exit_point = Node3D.new()
+	exit_point.name = "ExitPoint"
+	exit_point.position = Vector3(0.9, 0.4, 0)
+	add_child(exit_point)
+
+func _build_motorcycle_wheels() -> void:
+	var front := VehicleWheel3D.new()
+	front.position = Vector3(0, 0.33, 0.78)
+	front.wheel_radius = 0.33
+	front.use_as_steering = true
+	front.suspension_stiffness = 36.0
+	front.suspension_travel = 0.2
+	add_child(front)
+	_build_wheel_visual(front.position, true, 0.33, Color(0.8, 0.1, 0.1))
+
+	var rear := VehicleWheel3D.new()
+	rear.position = Vector3(0, 0.33, -0.68)
+	rear.wheel_radius = 0.33
+	rear.use_as_traction = true
+	rear.suspension_stiffness = 36.0
+	rear.suspension_travel = 0.2
+	add_child(rear)
+	_build_wheel_visual(rear.position, false, 0.33, Color(0.8, 0.1, 0.1))
+
+func _build_motorcycle_lights() -> void:
+	_add_cyl(0.09, 0.09, 0.06, Vector3(0, 0.78, 0.92), _mat(Color(1.0, 0.98, 0.85), 0.0, 0.1, 2.0), Vector3(90, 0, 0), 12)
+	_add_box(Vector3(0.1, 0.06, 0.04), Vector3(0, 0.80, -0.92), _mat(Color(0.95, 0.1, 0.1), 0.1, 0.2, 1.4))
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(0, 0.80, 1.0)
+	spot.rotation_degrees = Vector3(0, 180, 0)
+	spot.spot_range = 24.0
+	spot.light_energy = 0.0
+	spot.light_color = Color(1.0, 0.95, 0.8)
+	add_child(spot)
+	_headlights.append(spot)
+
+# ---------- LAKE FERRY BOAT ----------
+
+func _build_boat_body() -> void:
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.6, 0.8, 4.2)
+	collision.shape = box
+	collision.position = Vector3(0, 0.3, 0)
+	add_child(collision)
+
+	var hull_col := _mat(Color(0.12, 0.45, 0.42), 0.2, 0.4)
+	var deck_col := _mat(Color(0.75, 0.68, 0.5), 0.1, 0.6)
+	var dark := _mat(Color(0.08, 0.08, 0.09), 0.3, 0.6)
+	var glass := _mat(Color(0.55, 0.78, 0.88, 0.4), 0.2, 0.1)
+
+	_add_box(Vector3(1.5, 0.6, 4.0), Vector3(0, 0.25, 0), hull_col)
+	_add_box(Vector3(1.0, 0.65, 0.9), Vector3(0, 0.1, 1.6), hull_col, Vector3(-20, 0, 0))
+	_add_box(Vector3(1.4, 0.08, 3.8), Vector3(0, 0.56, 0), deck_col)
+	_add_box(Vector3(0.9, 0.5, 0.9), Vector3(0, 0.85, -0.6), deck_col)
+	_add_box(Vector3(0.7, 0.3, 0.05), Vector3(0, 0.95, -0.15), glass)
+	_add_cyl(0.18, 0.22, 0.4, Vector3(0, 0.25, -2.0), dark, Vector3(90, 0, 0), 10)
+
+	camera_mount = Node3D.new()
+	camera_mount.name = "CameraMount"
+	camera_mount.position = Vector3(0, 1.5, -0.6)
+	camera_mount.rotation_degrees = Vector3(0, 180, 0)
+	add_child(camera_mount)
+
+	exit_point = Node3D.new()
+	exit_point.name = "ExitPoint"
+	exit_point.position = Vector3(1.0, 0.6, 0)
+	add_child(exit_point)
+
+func _build_boat_lights() -> void:
+	_add_cyl(0.06, 0.06, 0.3, Vector3(0, 1.1, -0.6), _mat(Color(1.0, 1.0, 1.0), 0, 0.3, 1.0), Vector3.ZERO, 8)
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(0, 0.6, 1.9)
+	spot.rotation_degrees = Vector3(0, 180, 0)
+	spot.spot_range = 26.0
+	spot.light_energy = 0.0
+	spot.light_color = Color(1.0, 0.95, 0.85)
+	add_child(spot)
+	_headlights.append(spot)
+
 # ---------- SHARED WHEEL VISUAL & PHYSICS ----------
 
 func _build_wheel_visual(pos: Vector3, is_steer: bool, radius: float, rim_color: Color) -> void:
@@ -328,6 +458,10 @@ func _physics_process(delta: float) -> void:
 	for sp in _steer_pivots:
 		sp.rotation.y = steering
 
+	if vehicle_variant == "boat":
+		_physics_process_boat(delta)
+		return
+
 	if not driver or not is_instance_valid(driver):
 		driver = null
 		engine_force = 0.0
@@ -352,6 +486,38 @@ func _physics_process(delta: float) -> void:
 
 	if Input.is_action_just_pressed("use_medkit"):
 		_horn_audio.burst(500.0, 0.25, 0.4, false)
+
+func _physics_process_boat(delta: float) -> void:
+	global_position.y = move_toward(global_position.y, WATER_LEVEL, 2.0 * delta)
+	linear_velocity.y = 0.0
+
+	if not driver or not is_instance_valid(driver):
+		driver = null
+		linear_velocity.x = move_toward(linear_velocity.x, 0.0, 4.0 * delta)
+		linear_velocity.z = move_toward(linear_velocity.z, 0.0, 4.0 * delta)
+		angular_velocity.y = move_toward(angular_velocity.y, 0.0, 4.0 * delta)
+		_engine_audio.stop_continuous()
+		return
+
+	var touch := Vector2.ZERO
+	var tm = driver.get("_touch_move")
+	if tm is Vector2:
+		touch = tm
+
+	var throttle := (Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")) - touch.y
+	var steer_input := (Input.get_action_strength("move_left") - Input.get_action_strength("move_right")) - touch.x
+
+	var fwd := -global_transform.basis.z
+	var target_speed := throttle * BOAT_MAX_SPEED
+	var cur_fwd_speed: float = linear_velocity.dot(fwd)
+	linear_velocity += fwd * (target_speed - cur_fwd_speed) * 2.0 * delta
+	linear_velocity = linear_velocity.limit_length(BOAT_MAX_SPEED)
+
+	var turn_rate: float = clamp(linear_velocity.length() / 4.0, 0.2, 1.0)
+	angular_velocity.y = -steer_input * 1.6 * turn_rate
+
+	var speed := linear_velocity.length()
+	_engine_audio.start_continuous(50.0 + speed * 6.0, 0.12 + min(speed * 0.01, 0.15), true)
 
 func enter(player: Node3D) -> void:
 	if driver:
