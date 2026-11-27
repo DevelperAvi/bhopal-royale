@@ -1,0 +1,497 @@
+extends CharacterBody3D
+class_name BotAI
+
+enum MoveState { PLANE, FREEFALL, PARACHUTE, GROUND }
+enum TacState { ROAM_TO_ZONE, ATTACK, TAKE_COVER, HEAL }
+
+const PARACHUTE_DEPLOY_ALTITUDE := 42.0
+const PARACHUTE_FORCE_LAND_TIMEOUT := 14.0
+
+@export var move_speed: float = 4.2
+@export var detect_range: float = 65.0
+@export var fire_range: float = 48.0
+@export var fire_damage: float = 9.0
+@export var max_hp: float = 100.0
+@export var fire_cooldown: float = 0.85
+@export var repath_interval: float = 2.0
+
+var gravity: float = 9.8
+var hp: float
+var armor: float = 0.0
+var character_id: String
+var display_name: String = "Bot"
+var kills: int = 0
+var medkits: int = 1
+var last_attacker: Node = null
+
+var move_state: int = MoveState.GROUND
+var tac_state: int = TacState.ROAM_TO_ZONE
+var target_enemy: Node3D = null
+var game_manager: Node = null
+var safe_zone_center: Vector3 = Vector3.ZERO
+var safe_zone_radius: float = 500.0
+var _fire_timer: float = 0.0
+var _repath_timer: float = 0.0
+var _heal_timer: float = 0.0
+var _strafe_dir: float = 1.0
+var _strafe_timer: float = 0.0
+var _anim_phase: float = 0.0
+var _skydive_delay: float = 0.0
+var _parachute_time: float = 0.0
+var _parachute_stalled_time: float = 0.0
+var _glide_target: Vector3 = Vector3.ZERO
+var _roam_goal: Vector3 = Vector3.ZERO
+
+var rig_parts: Dictionary = {}
+var _weapon_nodes: Dictionary = {}
+var current_weapon: String = "assault_rifle"
+var _parachute_mesh: Node3D = null
+var _gun_audio: AudioSynth
+
+@onready var model_root: Node3D = $Model
+@onready var nav_agent: NavigationAgent3D = $NavigationAgent3D
+
+func _ready() -> void:
+	add_to_group("bot")
+	add_to_group("enemy")
+	floor_max_angle = deg_to_rad(52.0)
+	floor_snap_length = 0.25
+	hp = max_hp
+	character_id = Characters.get_ids()[randi() % Characters.get_ids().size()]
+	display_name = Characters.get_data(character_id)["display_name"] + " (Bot)"
+	model_root.rotation.y = PI # Rig faces +Z while look_at aligns -Z
+	rig_parts = Characters.build_character_rig(character_id, model_root)
+	_weapon_nodes = Characters.build_weapon_set(rig_parts["weapon_mount"])
+	_update_weapon_visual()
+	_gun_audio = AudioSynth.spawn(self)
+
+	game_manager = get_tree().get_first_node_in_group("game_manager")
+	if game_manager:
+		game_manager.register_combatant(self)
+		game_manager.safe_zone_updated.connect(_on_safe_zone_updated)
+		game_manager.plane_spawned.connect(_on_plane_spawned)
+		var info: Dictionary = game_manager.get_safe_zone_info()
+		safe_zone_center = info["center"]
+		safe_zone_radius = info["radius"]
+		if game_manager.plane or not game_manager.match_started:
+			_enter_plane_state()
+		else:
+			await get_tree().physics_frame
+			global_position = game_manager.get_random_safe_spawn(true)
+			move_state = MoveState.GROUND
+
+	nav_agent.path_desired_distance = 1.5
+	nav_agent.target_desired_distance = 3.0
+	_set_roam_target()
+
+func _on_plane_spawned(_p: Node3D) -> void:
+	_enter_plane_state()
+
+func on_match_started() -> void:
+	if game_manager and game_manager.plane:
+		_enter_plane_state()
+
+func _enter_plane_state() -> void:
+	move_state = MoveState.PLANE
+	velocity = Vector3.ZERO
+	_skydive_delay = randf_range(1.5, 19.0)
+	model_root.visible = false
+	set_collision_layer_value(1, false)
+	set_collision_mask_value(1, false)
+
+func is_airborne_immune() -> bool:
+	return move_state == MoveState.PLANE or move_state == MoveState.FREEFALL or move_state == MoveState.PARACHUTE
+
+func force_eject_from_plane() -> void:
+	if move_state == MoveState.PLANE:
+		_jump_from_plane()
+
+func _update_weapon_visual() -> void:
+	for key in _weapon_nodes:
+		if is_instance_valid(_weapon_nodes[key]):
+			_weapon_nodes[key].visible = (key == current_weapon)
+
+func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
+	safe_zone_center = center
+	safe_zone_radius = radius
+
+func _set_roam_target() -> void:
+	var angle := randf_range(0, TAU)
+	var dist := randf_range(0, safe_zone_radius * 0.75)
+	_roam_goal = safe_zone_center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
+	nav_agent.target_position = _roam_goal
+
+func _physics_process(delta: float) -> void:
+	_fire_timer = max(0.0, _fire_timer - delta)
+	_repath_timer -= delta
+
+	match move_state:
+		MoveState.PLANE:
+			_process_plane(delta)
+			return
+		MoveState.FREEFALL:
+			_process_freefall(delta)
+			return
+		MoveState.PARACHUTE:
+			_process_parachute(delta)
+			return
+
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+	else:
+		velocity.y = min(velocity.y, 0.0)
+
+	if global_position.y < -2.0:
+		global_position = game_manager.get_safe_spawn_position(global_position.x, global_position.z, false) if game_manager else Vector3(global_position.x, 0.25, global_position.z)
+		velocity.y = 0.0
+
+	_check_nearby_loot()
+	_scan_for_enemy()
+	_decide_state()
+
+	match tac_state:
+		TacState.ROAM_TO_ZONE:
+			_do_roam(delta)
+		TacState.ATTACK:
+			_do_attack(delta)
+		TacState.TAKE_COVER:
+			_do_take_cover(delta)
+		TacState.HEAL:
+			_do_heal(delta)
+
+	move_and_slide()
+
+	var moving := Vector2(velocity.x, velocity.z).length() > 0.3
+	if moving:
+		_anim_phase += delta * 8.0
+	Characters.animate(rig_parts, _anim_phase, 1.0, moving, false, true)
+
+# ---------- plane / skydive ----------
+
+func _process_plane(delta: float) -> void:
+	_skydive_delay -= delta
+	if game_manager and game_manager.plane and is_instance_valid(game_manager.plane):
+		global_position = game_manager.plane.global_position
+		rotation.y = game_manager.plane.rotation.y
+		if _skydive_delay <= 0.0:
+			_jump_from_plane()
+	elif game_manager and game_manager.match_started:
+		_jump_from_plane()
+
+func _jump_from_plane() -> void:
+	move_state = MoveState.FREEFALL
+	model_root.visible = true
+	set_collision_layer_value(1, true)
+	set_collision_mask_value(1, true)
+	global_position += Vector3(randf_range(-2.0, 2.0), -3.0, randf_range(-2.0, 2.0))
+	velocity = game_manager.plane_velocity * 0.4 if game_manager else Vector3.ZERO
+	velocity.y = -4.0
+	var ang := randf_range(0, TAU)
+	var dist := randf_range(20.0, safe_zone_radius * 0.7)
+	_glide_target = safe_zone_center + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+
+func _height_above_ground() -> float:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.5, 0), global_position + Vector3(0, -400.0, 0))
+	q.exclude = [self]
+	var res := space.intersect_ray(q)
+	if res:
+		return max(0.0, global_position.y - res.position.y)
+	return max(0.0, global_position.y)
+
+func _process_freefall(delta: float) -> void:
+	velocity.y = max(velocity.y - gravity * 1.4 * delta, -45.0)
+	var to_t := _glide_target - global_position
+	to_t.y = 0
+	var dir := to_t.normalized() if to_t.length() > 5.0 else Vector3.ZERO
+	velocity.x = move_toward(velocity.x, dir.x * 16.0, 20.0 * delta)
+	velocity.z = move_toward(velocity.z, dir.z * 16.0, 20.0 * delta)
+	move_and_slide()
+	Characters.animate(rig_parts, 0.0, 0.0, false, true)
+	if is_on_floor():
+		_land()
+		return
+	if _height_above_ground() <= PARACHUTE_DEPLOY_ALTITUDE or global_position.y <= PARACHUTE_DEPLOY_ALTITUDE:
+		move_state = MoveState.PARACHUTE
+		_parachute_time = 0.0
+		_parachute_stalled_time = 0.0
+		velocity.y = -8.5
+		_build_parachute_mesh()
+
+func _build_parachute_mesh() -> void:
+	if _parachute_mesh and is_instance_valid(_parachute_mesh):
+		_parachute_mesh.queue_free()
+	_parachute_mesh = Characters.build_parachute_rig(character_id)
+	add_child(_parachute_mesh)
+
+func _process_parachute(delta: float) -> void:
+	_parachute_time += delta
+	var prev_y := global_position.y
+	var to_zone := _glide_target - global_position
+	to_zone.y = 0
+	var dir := to_zone.normalized() if to_zone.length() > 5.0 else Vector3.ZERO
+	velocity.x = dir.x * 9.0
+	velocity.z = dir.z * 9.0
+	velocity.y = -8.5
+	move_and_slide()
+	Characters.animate(rig_parts, 0.0, 0.0, false, true)
+
+	var landed := is_on_floor() or _has_ground_under_feet(0.35)
+	if not landed and get_slide_collision_count() > 0 and abs(global_position.y - prev_y) < 0.03:
+		_parachute_stalled_time += delta
+		if _parachute_stalled_time >= 0.35:
+			landed = true
+	else:
+		_parachute_stalled_time = 0.0
+
+	if global_position.y < -1.0:
+		if game_manager:
+			global_position = game_manager.get_safe_spawn_position(global_position.x, global_position.z, false)
+		else:
+			global_position.y = 0.25
+		landed = true
+	elif _parachute_time >= PARACHUTE_FORCE_LAND_TIMEOUT and _height_above_ground() < 5.0:
+		landed = true
+
+	if landed:
+		_land()
+
+func _has_ground_under_feet(dist: float) -> bool:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.25, 0), global_position + Vector3(0, -dist, 0))
+	q.exclude = [self]
+	var res := space.intersect_ray(q)
+	return not res.is_empty() and res.normal.y > 0.4
+
+func _land() -> void:
+	move_state = MoveState.GROUND
+	velocity = Vector3.ZERO
+	if _parachute_mesh and is_instance_valid(_parachute_mesh):
+		_parachute_mesh.queue_free()
+		_parachute_mesh = null
+	_set_roam_target()
+
+# ---------- tactical ai ----------
+
+func _check_nearby_loot() -> void:
+	if not game_manager:
+		return
+	for crate in get_tree().get_nodes_in_group("loot_crate"):
+		if not is_instance_valid(crate):
+			continue
+		if global_position.distance_to(crate.global_position) < 2.2:
+			var lt: String = game_manager.collect_loot(crate)
+			match lt:
+				"medkit":
+					medkits += 1
+				"armor1":
+					armor = max(armor, 30.0)
+				"armor2":
+					armor = max(armor, 60.0)
+				"armor3":
+					armor = max(armor, 100.0)
+				"assault_rifle", "sniper", "shotgun":
+					current_weapon = lt
+					_update_weapon_visual()
+			return
+
+func _has_line_of_sight(target: Node3D) -> bool:
+	var space_state := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0, 1.4, 0)
+	var dest := target.global_position + Vector3(0, 1.0, 0)
+	var query := PhysicsRayQueryParameters3D.create(origin, dest)
+	query.exclude = [self]
+	var result := space_state.intersect_ray(query)
+	return result and result.collider == target
+
+func _scan_for_enemy() -> void:
+	var candidates := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot")
+	var closest: Node3D = null
+	var closest_dist := detect_range
+	for c in candidates:
+		if c == self or not is_instance_valid(c):
+			continue
+		if c.has_method("is_airborne_immune") and c.get("move_state") == MoveState.PLANE:
+			continue
+		var d := global_position.distance_to(c.global_position)
+		if d < closest_dist and _has_line_of_sight(c):
+			closest = c
+			closest_dist = d
+	target_enemy = closest
+
+func _decide_state() -> void:
+	if _heal_timer > 0.0:
+		tac_state = TacState.HEAL
+		return
+	if hp < max_hp * 0.4 and medkits > 0:
+		tac_state = TacState.HEAL
+		_heal_timer = 2.2
+	elif target_enemy and hp < max_hp * 0.25:
+		tac_state = TacState.TAKE_COVER
+	elif target_enemy:
+		tac_state = TacState.ATTACK
+	else:
+		tac_state = TacState.ROAM_TO_ZONE
+
+func _steer_avoiding_obstacles(desired_dir: Vector3) -> Vector3:
+	if desired_dir.length_squared() < 0.01:
+		return Vector3.ZERO
+	var space := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0, 0.9, 0)
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * 2.5)
+	q.exclude = [self]
+	var res := space.intersect_ray(q)
+	if res:
+		# Steer around wall normal
+		var tangent := desired_dir.cross(Vector3.UP).normalized()
+		if tangent.dot(res.normal) < 0:
+			tangent = -tangent
+		return (desired_dir * 0.25 + tangent * 0.9).normalized()
+	return desired_dir
+
+func _do_roam(_delta: float) -> void:
+	var dist_outside := Vector2(global_position.x - safe_zone_center.x, global_position.z - safe_zone_center.z).length()
+	if _repath_timer <= 0.0 or dist_outside > safe_zone_radius * 0.9:
+		_set_roam_target()
+		_repath_timer = repath_interval
+
+	var target_pos := _roam_goal
+	if not nav_agent.is_navigation_finished():
+		var nav_next := nav_agent.get_next_path_position()
+		if Vector2(nav_next.x - global_position.x, nav_next.z - global_position.z).length() > 0.6:
+			target_pos = nav_next
+
+	var dir := target_pos - global_position
+	dir.y = 0
+	if dir.length() < 2.5:
+		_set_roam_target()
+		velocity.x = 0
+		velocity.z = 0
+		return
+
+	dir = _steer_avoiding_obstacles(dir.normalized())
+	velocity.x = dir.x * move_speed
+	velocity.z = dir.z * move_speed
+	_face_direction(dir)
+
+func _do_attack(delta: float) -> void:
+	if not is_instance_valid(target_enemy):
+		tac_state = TacState.ROAM_TO_ZONE
+		return
+	var to_enemy := target_enemy.global_position - global_position
+	var flat_dist := Vector2(to_enemy.x, to_enemy.z).length()
+	to_enemy.y = 0
+	var dir := to_enemy.normalized()
+	_face_direction(dir)
+
+	_strafe_timer -= delta
+	if _strafe_timer <= 0.0:
+		_strafe_dir *= -1.0
+		_strafe_timer = randf_range(0.8, 1.6)
+	var right := dir.cross(Vector3.UP)
+
+	var move_dir := dir if flat_dist > fire_range * 0.7 else (right * _strafe_dir)
+	move_dir = _steer_avoiding_obstacles(move_dir)
+	velocity.x = move_dir.x * move_speed * (1.0 if flat_dist > fire_range * 0.7 else 0.7)
+	velocity.z = move_dir.z * move_speed * (1.0 if flat_dist > fire_range * 0.7 else 0.7)
+
+	if flat_dist <= fire_range and _fire_timer <= 0.0:
+		_fire_at(target_enemy)
+		_fire_timer = fire_cooldown
+
+func _do_take_cover(_delta: float) -> void:
+	if not is_instance_valid(target_enemy):
+		tac_state = TacState.ROAM_TO_ZONE
+		return
+	var away := (global_position - target_enemy.global_position)
+	away.y = 0
+	away = _steer_avoiding_obstacles(away.normalized())
+	velocity.x = away.x * move_speed
+	velocity.z = away.z * move_speed
+	_face_direction(away)
+
+func _do_heal(delta: float) -> void:
+	velocity.x = 0
+	velocity.z = 0
+	_heal_timer -= delta
+	if _heal_timer <= 0.0:
+		_heal_timer = 0.0
+		if medkits > 0:
+			medkits -= 1
+			hp = min(max_hp, hp + 50.0)
+		tac_state = TacState.ROAM_TO_ZONE
+
+func _face_direction(dir: Vector3) -> void:
+	if dir.length() > 0.01:
+		look_at(global_position + dir, Vector3.UP)
+
+func _fire_at(target: Node3D) -> void:
+	var space_state := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0, 1.4, 0)
+	var dest := target.global_position + Vector3(0, 1.0, 0)
+	var dir := (dest - origin).normalized()
+	dir = (dir + Vector3(randf_range(-0.045, 0.045), randf_range(-0.03, 0.03), randf_range(-0.045, 0.045))).normalized()
+	var to := origin + dir * fire_range
+	var query := PhysicsRayQueryParameters3D.create(origin, to)
+	query.exclude = [self]
+	var result := space_state.intersect_ray(query)
+	_gun_audio.burst(160.0, 0.07, 0.3, true)
+	var hit_pt := to
+	if result:
+		hit_pt = result.position
+		if result.collider and result.collider.has_method("take_damage"):
+			result.collider.take_damage(fire_damage, self)
+	_spawn_tracer(origin + dir * 0.6, hit_pt)
+
+func _spawn_tracer(from: Vector3, to: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene if get_tree().current_scene else (game_manager.get_parent() if game_manager and game_manager.get_parent() else get_parent())
+	if not scene_root:
+		return
+	var length := from.distance_to(to)
+	if length < 0.05:
+		return
+	var tracer := CSGBox3D.new()
+	tracer.size = Vector3(0.03, 0.03, length)
+	tracer.material = Characters._mat(Color(1.0, 0.75, 0.3))
+	scene_root.add_child(tracer)
+	tracer.global_position = (from + to) * 0.5
+	var dir := (to - from).normalized()
+	var up_vec := Vector3.UP if abs(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	tracer.look_at(to, up_vec)
+	var t := get_tree().create_timer(0.04)
+	t.timeout.connect(func():
+		if is_instance_valid(tracer):
+			tracer.queue_free()
+	)
+
+# ---------- damage ----------
+
+func add_kill() -> void:
+	kills += 1
+
+func take_damage(amount: float, attacker: Node = null) -> void:
+	if hp <= 0.0:
+		return
+	if attacker:
+		last_attacker = attacker
+	var dmg := amount
+	if armor > 0.0:
+		var absorbed = min(dmg * 0.5, armor)
+		armor -= absorbed
+		dmg -= absorbed
+	hp = max(0.0, hp - dmg)
+	if hp <= 0.0:
+		_die()
+
+func _die() -> void:
+	set_physics_process(false)
+	if game_manager:
+		var killer_name := "The Safe Zone"
+		if last_attacker and is_instance_valid(last_attacker):
+			var dn = last_attacker.get("display_name")
+			killer_name = dn if dn != null else "Unknown"
+			if last_attacker != self and last_attacker.has_method("add_kill"):
+				last_attacker.add_kill()
+		game_manager.kill_feed.emit("%s eliminated %s" % [killer_name, display_name])
+		game_manager.report_death(self)
+	queue_free()

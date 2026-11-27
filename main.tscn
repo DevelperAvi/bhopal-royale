@@ -1,0 +1,110 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/game_manager.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/player.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/bot_ai.gd" id="3"]
+[ext_resource type="Script" path="res://scripts/bhopal_vehicle.gd" id="4"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bot1"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bot2"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bot3"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 1
+background_color = Color(0.55, 0.75, 0.95, 1)
+ambient_light_source = 2
+ambient_light_color = Color(1, 1, 1, 1)
+ambient_light_energy = 0.6
+
+[node name="Main" type="Node3D"]
+
+[node name="GameManager" type="Node" parent="."]
+script = ExtResource("1")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.8, -0.5, 0.3, 0, 0.5, 0.86, -0.6, -0.68, 0.4, 0, 60, 0)
+shadow_enabled = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="NavigationRegion3D" type="NavigationRegion3D" parent="."]
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+script = ExtResource("2")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="SpringArm3D" type="SpringArm3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+spring_length = 4.0
+
+[node name="Camera3D" type="Camera3D" parent="Player/SpringArm3D"]
+current = true
+
+[node name="Model" type="Node3D" parent="Player"]
+
+[node name="HUD" type="CanvasLayer" parent="Player"]
+
+[node name="Bots" type="Node3D" parent="."]
+
+[node name="Bot1" type="CharacterBody3D" parent="Bots"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 2, 10)
+script = ExtResource("3")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Bots/Bot1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_bot1")
+
+[node name="Model" type="Node3D" parent="Bots/Bot1"]
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="Bots/Bot1"]
+
+[node name="Bot2" type="CharacterBody3D" parent="Bots"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 2, 10)
+script = ExtResource("3")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Bots/Bot2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_bot2")
+
+[node name="Model" type="Node3D" parent="Bots/Bot2"]
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="Bots/Bot2"]
+
+[node name="Bot3" type="CharacterBody3D" parent="Bots"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -20)
+script = ExtResource("3")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Bots/Bot3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_bot3")
+
+[node name="Model" type="Node3D" parent="Bots/Bot3"]
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="Bots/Bot3"]
+
+[node name="VehicleSpawns" type="Node3D" parent="."]
+
+[node name="Rickshaw1" type="VehicleBody3D" parent="VehicleSpawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -140, 2, 0)
+script = ExtResource("4")
+
+[node name="Rickshaw2" type="VehicleBody3D" parent="VehicleSpawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -140, 2, 40)
+script = ExtResource("4")

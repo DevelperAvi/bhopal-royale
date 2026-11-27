@@ -1,0 +1,474 @@
+extends Node3D
+class_name BhopalMap
+
+@export var map_size: float = 1000.0
+
+var _pal: Dictionary = {}
+
+static func create_architecture_palette() -> Dictionary:
+	var facade_mats: Array = []
+	var roof_mats: Array = []
+	var prop_mats: Dictionary = {}
+
+	# 4 distinct Bhopal architectural palettes with procedural triplanar window grids
+	var specs := [
+		# 0: Old Bhopal Heritage Sandstone & Arched Windows
+		{"wall": Color(0.91, 0.83, 0.69), "trim": Color(0.76, 0.56, 0.40), "win": Color(0.16, 0.22, 0.28), "lit": Color(0.95, 0.80, 0.45), "rough": 0.78, "metal": 0.05},
+		# 1: Warm Terracotta & Ochre Residential
+		{"wall": Color(0.84, 0.55, 0.39), "trim": Color(0.93, 0.88, 0.78), "win": Color(0.18, 0.24, 0.30), "lit": Color(0.96, 0.84, 0.52), "rough": 0.75, "metal": 0.05},
+		# 2: MP Nagar Modern Commercial Concrete & Teal Glass
+		{"wall": Color(0.78, 0.81, 0.84), "trim": Color(0.45, 0.50, 0.56), "win": Color(0.14, 0.36, 0.48), "lit": Color(0.55, 0.85, 0.96), "rough": 0.48, "metal": 0.20},
+		# 3: Lakeside Lime-Cream Villa & Shutter Accents
+		{"wall": Color(0.92, 0.91, 0.86), "trim": Color(0.28, 0.52, 0.44), "win": Color(0.16, 0.25, 0.27), "lit": Color(0.95, 0.82, 0.48), "rough": 0.72, "metal": 0.06}
+	]
+
+	for idx in range(specs.size()):
+		var s: Dictionary = specs[idx]
+		var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+		for y in range(128):
+			for x in range(128):
+				var grain: float = sin(float(x) * 0.7) * cos(float(y) * 0.7) * 0.025
+				var col: Color = s["wall"]
+				col = Color(clamp(col.r + grain, 0, 1), clamp(col.g + grain, 0, 1), clamp(col.b + grain, 0, 1))
+				var fy := y % 32
+				var fx := x % 32
+				if fy < 4:
+					col = s["trim"]
+				elif fx >= 7 and fx <= 24 and fy >= 8 and fy <= 24:
+					if fx == 7 or fx == 24 or fy == 8 or fy == 24 or fx == 15:
+						col = s["trim"].darkened(0.22)
+					else:
+						var cell_hash := ((x / 32) * 7 + (y / 32) * 13 + idx * 5) % 5
+						col = s["lit"] if cell_hash == 0 else s["win"]
+				img.set_pixel(x, y, col)
+		img.generate_mipmaps()
+		var tex := ImageTexture.create_from_image(img)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = tex
+		mat.roughness = float(s["rough"])
+		mat.metallic = float(s["metal"])
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.08, 0.08, 0.08)
+		facade_mats.append(mat)
+
+	var roof_cols := [Color(0.56, 0.54, 0.50), Color(0.64, 0.40, 0.30), Color(0.42, 0.44, 0.46)]
+	for rcol in roof_cols:
+		var rimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in range(64):
+			for x in range(64):
+				var n: float = sin(float(x) * 0.9 + float(y) * 0.5) * 0.03
+				var c: Color = rcol
+				if x % 16 == 0 or y % 16 == 0:
+					c = rcol.darkened(0.10)
+				rimg.set_pixel(x, y, Color(clamp(c.r + n, 0, 1), clamp(c.g + n, 0, 1), clamp(c.b + n, 0, 1)))
+		rimg.generate_mipmaps()
+		var rtex := ImageTexture.create_from_image(rimg)
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_texture = rtex
+		rmat.roughness = 0.88
+		rmat.uv1_triplanar = true
+		rmat.uv1_world_triplanar = true
+		rmat.uv1_scale = Vector3(0.12, 0.12, 0.12)
+		roof_mats.append(rmat)
+
+	var vimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		for x in range(64):
+			var g_var := sin(float(x) * 0.6) * cos(float(y) * 0.8) * 0.05
+			vimg.set_pixel(x, y, Color(0.16 + g_var * 0.3, 0.48 + g_var, 0.14 + g_var * 0.2))
+	vimg.generate_mipmaps()
+	var veg_mat := StandardMaterial3D.new()
+	veg_mat.albedo_texture = ImageTexture.create_from_image(vimg)
+	veg_mat.roughness = 0.92
+	veg_mat.uv1_triplanar = true
+	veg_mat.uv1_world_triplanar = true
+	veg_mat.uv1_scale = Vector3(0.15, 0.15, 0.15)
+
+	var gimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		for x in range(64):
+			var c := Color(0.28, 0.27, 0.24)
+			if x % 32 < 2 or y % 32 < 2:
+				c = Color(0.24, 0.23, 0.21)
+			else:
+				var d := sin(float(x) * 1.1) * cos(float(y) * 1.3) * 0.02
+				c = Color(c.r + d, c.g + d, c.b + d)
+			gimg.set_pixel(x, y, c)
+	gimg.generate_mipmaps()
+	var ground_mat := StandardMaterial3D.new()
+	ground_mat.albedo_texture = ImageTexture.create_from_image(gimg)
+	ground_mat.roughness = 0.94
+	ground_mat.uv1_triplanar = true
+	ground_mat.uv1_world_triplanar = true
+	ground_mat.uv1_scale = Vector3(0.1, 0.1, 0.1)
+
+	var tank := StandardMaterial3D.new()
+	tank.albedo_color = Color(0.10, 0.11, 0.13)
+	tank.roughness = 0.4
+	prop_mats["tank"] = tank
+
+	var hvac := StandardMaterial3D.new()
+	hvac.albedo_color = Color(0.68, 0.70, 0.72)
+	hvac.metallic = 0.35
+	hvac.roughness = 0.5
+	prop_mats["hvac"] = hvac
+
+	var dome := StandardMaterial3D.new()
+	dome.albedo_color = Color(0.95, 0.91, 0.82)
+	dome.roughness = 0.65
+	prop_mats["dome"] = dome
+
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(0.90, 0.74, 0.22)
+	gold.metallic = 0.85
+	gold.roughness = 0.25
+	prop_mats["gold"] = gold
+
+	return {
+		"facade": facade_mats,
+		"roof": roof_mats,
+		"veg": veg_mat,
+		"ground": ground_mat,
+		"props": prop_mats
+	}
+
+static func create_ground_material() -> StandardMaterial3D:
+	return create_architecture_palette()["ground"]
+
+static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceState3D) -> void:
+	var pal := create_architecture_palette()
+	var facade_mats: Array = pal["facade"]
+	var roof_mats: Array = pal["roof"]
+	var veg_mat: Material = pal["veg"]
+	var prop_mats: Dictionary = pal["props"]
+
+	var building_meshes: Array = []
+	var queue: Array = [map_root]
+	while not queue.is_empty():
+		var n: Node = queue.pop_front()
+		if n is MeshInstance3D and n.mesh:
+			var is_building := false
+			for s in range(n.mesh.get_surface_count()):
+				var mat: Material = n.mesh.surface_get_material(s)
+				var mname: String = mat.resource_name if mat else ""
+				if mname == "wall":
+					var idx: int = abs(hash(n.name)) % facade_mats.size()
+					n.set_surface_override_material(s, facade_mats[idx])
+					is_building = true
+				elif mname == "roof":
+					var ridx: int = abs(hash(n.name + "_r")) % roof_mats.size()
+					n.set_surface_override_material(s, roof_mats[ridx])
+				elif mname == "vegetation":
+					n.set_surface_override_material(s, veg_mat)
+			if is_building:
+				building_meshes.append(n)
+		for child in n.get_children():
+			queue.append(child)
+
+	# Add raycast-verified rooftop details (water tanks, HVAC units, heritage chhatri domes)
+	var props_root := Node3D.new()
+	props_root.name = "RooftopProps"
+	map_root.add_child(props_root)
+
+	for b in building_meshes:
+		var aabb: AABB = b.mesh.get_aabb()
+		if aabb.size.y < 3.2 or aabb.size.x < 4.5 or aabb.size.z < 4.5:
+			continue
+		var local_top := aabb.position + Vector3(aabb.size.x * 0.5, aabb.size.y, aabb.size.z * 0.5)
+		var world_top: Vector3 = b.global_transform * local_top
+		var q := PhysicsRayQueryParameters3D.create(world_top + Vector3(0, 2.0, 0), world_top - Vector3(0, 1.0, 0))
+		var res := space_state.intersect_ray(q)
+		if res.is_empty() or res.position.y < world_top.y - 0.6:
+			continue
+
+		var roof_pt: Vector3 = res.position
+		var bhash: int = abs(hash(b.name))
+		if aabb.size.y >= 13.0 and (bhash % 3 == 0):
+			_add_chhatri_dome(props_root, roof_pt, min(aabb.size.x, aabb.size.z) * 0.16, prop_mats)
+		elif bhash % 2 == 0:
+			_add_water_tank_prop(props_root, roof_pt, prop_mats)
+		else:
+			_add_hvac_prop(props_root, roof_pt, prop_mats)
+
+	_scatter_real_map_scenery(props_root, space_state)
+
+static func _add_water_tank_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) -> void:
+	var stand := MeshInstance3D.new()
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(1.1, 0.35, 1.1)
+	stand.mesh = sbox
+	stand.position = pos + Vector3(0, 0.175, 0)
+	stand.material_override = prop_mats["hvac"]
+	parent.add_child(stand)
+
+	var tank := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.55
+	tcyl.bottom_radius = 0.58
+	tcyl.height = 1.25
+	tcyl.radial_segments = 10
+	tank.mesh = tcyl
+	tank.position = pos + Vector3(0, 0.95, 0)
+	tank.material_override = prop_mats["tank"]
+	parent.add_child(tank)
+
+static func _add_hvac_prop(parent: Node3D, pos: Vector3, prop_mats: Dictionary) -> void:
+	var hvac := MeshInstance3D.new()
+	var hbox := BoxMesh.new()
+	hbox.size = Vector3(1.6, 0.9, 1.1)
+	hvac.mesh = hbox
+	hvac.position = pos + Vector3(0, 0.45, 0)
+	hvac.material_override = prop_mats["hvac"]
+	parent.add_child(hvac)
+
+static func _add_chhatri_dome(parent: Node3D, pos: Vector3, rad: float, prop_mats: Dictionary) -> void:
+	var r: float = clamp(rad, 1.2, 2.8)
+	var base := MeshInstance3D.new()
+	var bcyl := CylinderMesh.new()
+	bcyl.top_radius = r
+	bcyl.bottom_radius = r * 1.05
+	bcyl.height = r * 0.9
+	bcyl.radial_segments = 12
+	base.mesh = bcyl
+	base.position = pos + Vector3(0, r * 0.45, 0)
+	base.material_override = prop_mats["dome"]
+	parent.add_child(base)
+
+	var dome := MeshInstance3D.new()
+	var dsph := SphereMesh.new()
+	dsph.radius = r
+	dsph.height = r * 1.8
+	dsph.radial_segments = 14
+	dsph.rings = 8
+	dome.mesh = dsph
+	dome.position = pos + Vector3(0, r * 0.9, 0)
+	dome.material_override = prop_mats["dome"]
+	parent.add_child(dome)
+
+	var finial := MeshInstance3D.new()
+	var fcyl := CylinderMesh.new()
+	fcyl.top_radius = 0.04
+	fcyl.bottom_radius = 0.14
+	fcyl.height = r * 0.65
+	fcyl.radial_segments = 8
+	finial.mesh = fcyl
+	finial.position = pos + Vector3(0, r * 1.95, 0)
+	finial.material_override = prop_mats["gold"]
+	parent.add_child(finial)
+
+static func _scatter_real_map_scenery(parent: Node3D, space_state: PhysicsDirectSpaceState3D) -> void:
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.36, 0.24, 0.14)
+	trunk_mat.roughness = 0.9
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.13, 0.46, 0.17)
+	leaf_mat.roughness = 0.82
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202604
+	var placed := 0
+	for _i in range(110):
+		if placed >= 48:
+			break
+		var x := rng.randf_range(-420.0, 260.0)
+		var z := rng.randf_range(-480.0, 380.0)
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 60.0, z), Vector3(x, -5.0, z))
+		var res := space_state.intersect_ray(q)
+		if res.is_empty() or res.position.y > 0.35:
+			continue
+		_spawn_stylized_tree(parent, res.position, trunk_mat, leaf_mat, rng.randf_range(0.85, 1.35))
+		placed += 1
+
+static func _spawn_stylized_tree(parent: Node3D, pos: Vector3, trunk_mat: Material, leaf_mat: Material, scl: float) -> void:
+	var trunk := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.22 * scl
+	tcyl.bottom_radius = 0.36 * scl
+	tcyl.height = 3.2 * scl
+	tcyl.radial_segments = 8
+	trunk.mesh = tcyl
+	trunk.position = pos + Vector3(0, 1.6 * scl, 0)
+	trunk.material_override = trunk_mat
+	parent.add_child(trunk)
+
+	for offset in [Vector3(0, 3.6, 0), Vector3(0.7, 3.1, 0.4), Vector3(-0.6, 3.2, -0.5)]:
+		var crown := MeshInstance3D.new()
+		var csph := SphereMesh.new()
+		csph.radius = 1.45 * scl
+		csph.height = 2.4 * scl
+		csph.radial_segments = 10
+		csph.rings = 6
+		crown.mesh = csph
+		crown.position = pos + offset * scl
+		crown.material_override = leaf_mat
+		parent.add_child(crown)
+
+# ---------- PROCEDURAL FALLBACK MAP ----------
+
+func _ready() -> void:
+	randomize()
+	_pal = create_architecture_palette()
+	_build_ground()
+	_build_water_and_vip_road()
+	_build_old_bhopal()
+	_build_van_vihar()
+
+func _build_ground() -> void:
+	var ground := CSGBox3D.new()
+	ground.size = Vector3(map_size * 1.4, 2.0, map_size * 1.4)
+	ground.position = Vector3(0, -1.0, 0)
+	ground.use_collision = true
+	ground.material = _pal["ground"]
+	add_child(ground)
+
+func _build_water_and_vip_road() -> void:
+	var water := CSGBox3D.new()
+	water.size = Vector3(map_size * 0.35, 0.2, map_size)
+	water.position = Vector3(-map_size * 0.3, 0.05, 0)
+	water.use_collision = true
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.10, 0.42, 0.76, 0.84)
+	wmat.roughness = 0.2
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water.material = wmat
+	add_child(water)
+
+	var road := CSGBox3D.new()
+	road.size = Vector3(20.0, 0.3, map_size)
+	road.position = Vector3(-map_size * 0.12, 0.05, 0)
+	road.use_collision = true
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.16, 0.16, 0.18)
+	road.material = rmat
+	add_child(road)
+
+	var lamp_count := 20
+	for i in range(lamp_count):
+		var z := -map_size * 0.5 + i * (map_size / float(lamp_count))
+		_spawn_streetlamp(Vector3(-map_size * 0.12 - 11.0, 0.0, z))
+		_spawn_streetlamp(Vector3(-map_size * 0.12 + 11.0, 0.0, z))
+
+	var dash_mat := StandardMaterial3D.new()
+	dash_mat.albedo_color = Color(0.95, 0.9, 0.3)
+	var dash_count := int(map_size / 8.0)
+	for i in range(dash_count):
+		var dash := CSGBox3D.new()
+		dash.size = Vector3(0.3, 0.05, 2.5)
+		dash.position = Vector3(-map_size * 0.12, 0.21, -map_size * 0.5 + i * 8.0)
+		dash.material = dash_mat
+		add_child(dash)
+
+func _spawn_streetlamp(pos: Vector3) -> void:
+	var pillar := CSGCylinder3D.new()
+	pillar.radius = 0.18
+	pillar.height = 6.0
+	pillar.position = pos + Vector3(0, 3.0, 0)
+	pillar.use_collision = true
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color(0.2, 0.22, 0.24)
+	pmat.metallic = 0.5
+	pillar.material = pmat
+	add_child(pillar)
+
+	var lamp := CSGSphere3D.new()
+	lamp.radius = 0.38
+	lamp.position = pos + Vector3(0, 6.2, 0)
+	var lmat := StandardMaterial3D.new()
+	lmat.albedo_color = Color(1.0, 0.9, 0.5)
+	lmat.emission_enabled = true
+	lmat.emission = Color(1.0, 0.9, 0.5)
+	lmat.emission_energy_multiplier = 2.0
+	lamp.material = lmat
+	add_child(lamp)
+
+func _build_old_bhopal() -> void:
+	var cluster_origin := Vector3(map_size * 0.3, 0, -map_size * 0.3)
+	var building_count := 25
+	for i in range(building_count):
+		var offset := Vector3(randf_range(-120, 120), 0, randf_range(-120, 120))
+		var pos := cluster_origin + offset
+		_spawn_building(pos, i)
+
+	_spawn_dome(cluster_origin + Vector3(0, 0, 0))
+	_spawn_dome(cluster_origin + Vector3(15, 0, 10))
+	_spawn_dome(cluster_origin + Vector3(-15, 0, 10))
+
+func _spawn_building(pos: Vector3, idx: int) -> void:
+	var facade_mats: Array = _pal["facade"]
+	var roof_mats: Array = _pal["roof"]
+	var prop_mats: Dictionary = _pal["props"]
+	var height := randf_range(8.0, 24.0)
+	var width := randf_range(7.0, 14.0)
+	var building := CSGBox3D.new()
+	building.size = Vector3(width, height, width)
+	building.position = pos + Vector3(0, height * 0.5, 0)
+	building.use_collision = true
+	building.material = facade_mats[idx % facade_mats.size()]
+	add_child(building)
+
+	var top := pos + Vector3(0, height, 0)
+	var slab := CSGBox3D.new()
+	slab.size = Vector3(width + 0.5, 0.45, width + 0.5)
+	slab.position = top + Vector3(0, 0.22, 0)
+	slab.use_collision = true
+	slab.material = roof_mats[idx % roof_mats.size()]
+	add_child(slab)
+
+	if idx % 3 == 0:
+		_add_chhatri_dome(self, top + Vector3(0, 0.45, 0), width * 0.22, prop_mats)
+	elif idx % 2 == 0:
+		_add_water_tank_prop(self, top + Vector3(0, 0.45, 0), prop_mats)
+	else:
+		_add_hvac_prop(self, top + Vector3(0, 0.45, 0), prop_mats)
+
+func _spawn_dome(pos: Vector3) -> void:
+	var prop_mats: Dictionary = _pal["props"]
+	var base := CSGCylinder3D.new()
+	base.radius = 6.0
+	base.height = 10.0
+	base.position = pos + Vector3(0, 5.0, 0)
+	base.use_collision = true
+	base.material = prop_mats["dome"]
+	add_child(base)
+
+	var dome := CSGSphere3D.new()
+	dome.radius = 6.0
+	dome.position = pos + Vector3(0, 10.0, 0)
+	dome.use_collision = true
+	dome.material = prop_mats["dome"]
+	add_child(dome)
+
+	var finial := CSGCylinder3D.new()
+	finial.radius = 0.25
+	finial.height = 3.0
+	finial.position = pos + Vector3(0, 17.0, 0)
+	finial.material = prop_mats["gold"]
+	add_child(finial)
+
+	var minaret := CSGCylinder3D.new()
+	minaret.radius = 1.0
+	minaret.height = 20.0
+	minaret.position = pos + Vector3(8.0, 10.0, 0)
+	minaret.use_collision = true
+	minaret.material = prop_mats["dome"]
+	add_child(minaret)
+
+func _build_van_vihar() -> void:
+	var hill_origin := Vector3(-map_size * 0.3, 0, map_size * 0.3)
+	var hill := CSGCylinder3D.new()
+	hill.radius = 150.0
+	hill.height = 15.0
+	hill.position = hill_origin + Vector3(0, 6.0, 0)
+	hill.use_collision = true
+	hill.material = _pal["veg"]
+	add_child(hill)
+
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.36, 0.24, 0.14)
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.13, 0.46, 0.17)
+
+	for i in range(60):
+		var offset := Vector3(randf_range(-135, 135), 0, randf_range(-135, 135))
+		_spawn_stylized_tree(self, hill_origin + offset + Vector3(0, 13.5, 0), trunk_mat, leaf_mat, randf_range(0.9, 1.4))
