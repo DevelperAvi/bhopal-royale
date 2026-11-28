@@ -46,8 +46,8 @@ func _ready() -> void:
 	add_child(_root)
 	# name, anchor corner (0 = bottom-left, 1 = bottom-right), offset from that
 	# corner (x right / y up are negative from the right/bottom), size
-	_add("left", 0, Vector2(34, -168), Vector2(112, 112))
-	_add("right", 0, Vector2(160, -168), Vector2(112, 112))
+	_add("left", 0, Vector2(34, -204), Vector2(112, 112))  # clear of the BAG button below
+	_add("right", 0, Vector2(160, -204), Vector2(112, 112))
 	_add("gas", 1, Vector2(-112, -214), Vector2(88, 182))
 	_add("brake", 1, Vector2(-214, -164), Vector2(90, 132))
 	_add("fire", 1, Vector2(-334, -150), Vector2(104, 104))
