@@ -136,9 +136,12 @@ func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
 	safe_zone_radius = radius
 
 func _set_roam_target() -> void:
-	var angle := randf_range(0, TAU)
-	var dist := randf_range(0, safe_zone_radius * 0.75)
-	_roam_goal = safe_zone_center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
+	for _try in 6: # skip goals in the Upper Lake / ponds
+		var angle := randf_range(0, TAU)
+		var dist := randf_range(0, safe_zone_radius * 0.75)
+		_roam_goal = safe_zone_center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
+		if not RealMap.is_water(_roam_goal.x, _roam_goal.z):
+			break
 	# Snap to the navmesh: random points inside the lake/buildings made the
 	# path query fail ("most reachable polygons" errors) every repath.
 	var nav_map := nav_agent.get_navigation_map()

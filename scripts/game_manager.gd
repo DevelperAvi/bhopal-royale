@@ -7,7 +7,7 @@ signal match_ended(won: bool)
 signal kill_feed(text: String)
 signal plane_spawned(plane: Node3D)
 
-const REAL_MAP_PATH := "res://assets/bhopal_real_map.glb"
+const REAL_MAP_PATH := "res://assets/map/old_bhopal.scn" # real Old Bhopal (tools/osm_build.gd)
 const LOOT_CRATE_SCENE_COUNT := 75
 const EXTRA_VEHICLE_COUNT := 4
 const MAX_PLAYERS := 20
@@ -344,11 +344,13 @@ func _load_map() -> void:
 		var packed: PackedScene = load(REAL_MAP_PATH)
 		map_root = packed.instantiate()
 		map_parent.add_child(map_root)
+		RealMap.style_chunks(map_root)
 		# Hollow out suitable OSM blocks into enterable buildings first, so
 		# they get box collisions (not trimesh) and doorways in the navmesh.
-		# Same rectangle as Player._is_in_deep_water() (swimming zone).
-		var lake := Rect2(-map_size * 0.48 - 148.0, 120.0 - 415.0, 296.0, 830.0)
-		building_loot_points = EnterableBuildings.convert(map_root, 400, lake)
+		# (The converter already dropped buildings standing in water.)
+		building_loot_points = EnterableBuildings.convert(map_root, 400)
+		RealMap.build_landmarks(map_root)
+		RealMap.add_water_nav_obstacles(map_root)
 		_generate_trimesh_collisions(map_root)
 		_build_real_map_ground_and_lake(map_root)
 	else:
@@ -364,6 +366,10 @@ func _load_map() -> void:
 		nav_mesh.agent_radius = 0.5 # bot capsule is 0.4; 1.0 closed every 2.2m doorway
 		nav_mesh.agent_height = 2.0
 		nav_mesh.agent_max_climb = 0.5
+		# Only the play square (perimeter walls at +-HALF); the ground box is
+		# larger, and baking it all cost seconds on the phone.
+		var nh: float = RealMap.half() + 10.0
+		nav_mesh.filter_baking_aabb = AABB(Vector3(-nh, -5.0, -nh), Vector3(nh * 2.0, 80.0, nh * 2.0))
 		nav_region.navigation_mesh = nav_mesh
 		_nav_region = nav_region
 
@@ -410,24 +416,6 @@ func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 	ground_mesh.material_override = BhopalMap.create_ground_material()
 	ground_body.add_child(ground_mesh)
 
-	# Upper Lake (Bhojtal) shallow walkable water visual on the western side
-	var lake_mesh := MeshInstance3D.new()
-	var lplane := PlaneMesh.new()
-	lplane.size = Vector2(360.0, 900.0)
-	lake_mesh.mesh = lplane
-	# Surface sits at boat WATER_LEVEL (0.16) so it is clearly above the ground
-	# and the OSM vegetation patch that used to hide it (was at -0.02).
-	lake_mesh.position = Vector3(-map_size * 0.48, 0.15, 120.0)
-	lake_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(0.09, 0.33, 0.47, 0.9)
-	lmat.roughness = 0.06
-	lmat.metallic = 0.15
-	lmat.metallic_specular = 0.8
-	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	lake_mesh.material_override = lmat
-	parent.add_child(lake_mesh)
-
 	# Perimeter invisible walls at outer map bounds so players/vehicles can't exit the world
 	var half := map_size * 0.65
 	var walls := [
@@ -447,6 +435,8 @@ func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 		parent.add_child(wb)
 
 func _generate_trimesh_collisions(node: Node) -> void:
+	if node.has_meta("no_col"):
+		return # roads, water, parks, landmark visuals (own collision)
 	if node is MeshInstance3D and node.mesh:
 		var has_collision := false
 		for child in node.get_children():
@@ -474,6 +464,8 @@ func get_random_safe_spawn(ground_only: bool = true) -> Vector3:
 	for _attempt in range(12):
 		var x := randf_range(-map_size * 0.42, map_size * 0.42)
 		var z := randf_range(-map_size * 0.42, map_size * 0.42)
+		if RealMap.is_water(x, z):
+			continue
 		var query := PhysicsRayQueryParameters3D.create(Vector3(x, 200.0, z), Vector3(x, -20.0, z))
 		var result := space_state.intersect_ray(query)
 		if result:
@@ -533,11 +525,10 @@ func _spawn_extra_vehicles() -> void:
 
 func _spawn_boats(spawns_parent: Node, v_script: Script) -> void:
 	for i in range(1 if is_mobile else 2):
-		var x := -map_size * 0.48 + randf_range(-130.0, 130.0)
-		var z := 120.0 + randf_range(-380.0, 380.0)
+		var wp := RealMap.random_water_point(14.0) # real Upper Lake
 		var veh := VehicleBody3D.new()
 		veh.name = "Boat_%d" % (i + 1)
-		veh.position = Vector3(x, 0.3, z)
+		veh.position = Vector3(wp.x, 0.3, wp.z)
 		veh.rotation.y = randf_range(0.0, TAU)
 		veh.set_script(v_script)
 		veh.set("vehicle_variant", "boat")
@@ -1369,7 +1360,7 @@ func _apply_visibility_lod(root_node: Node) -> void:
 #   adb shell run-as com.example.bhopalroyale touch files/bench
 # Skips menus, drops the player on the ground at the densest part of the city
 # with a fixed view, then logs per-2s PERF lines plus a BENCH average.
-const BENCH_SPOT := Vector3(-556.5, 0.0, -486.9)
+const BENCH_SPOT := Vector3(330.0, 0.0, 60.0) # dense Old City (Jumerati / Peer Gate)
 const BENCH_YAW := 0.6
 
 func _run_benchmark() -> void:

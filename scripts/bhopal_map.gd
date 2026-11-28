@@ -101,8 +101,8 @@ static func create_architecture_palette() -> Dictionary:
 	veg_mat.uv1_world_triplanar = true
 	veg_mat.uv1_scale = Vector3(0.05, 0.05, 0.05)
 
-	# Natural ground: seamless noise blends grass greens with dry Bhopal earth,
-	# plus fine grain, instead of a grey concrete grid.
+	# Old Bhopal ground: dusty murram earth and worn paving with patches of dry
+	# grass (real parks are separate green OSM layers), plus fine grain.
 	var gnoise := FastNoiseLite.new()
 	gnoise.seed = 4471
 	gnoise.frequency = 0.035
@@ -111,9 +111,9 @@ static func create_architecture_palette() -> Dictionary:
 	fine.seed = 991
 	fine.frequency = 0.35
 	var gimg := Image.create(128, 128, false, Image.FORMAT_RGBA8)
-	var grass_a := Color(0.33, 0.44, 0.20)
-	var grass_b := Color(0.42, 0.50, 0.24)
-	var earth := Color(0.52, 0.43, 0.30)
+	var grass_a := Color(0.55, 0.49, 0.39) # dust
+	var grass_b := Color(0.49, 0.44, 0.36) # worn paving
+	var earth := Color(0.40, 0.44, 0.26)   # dry grass patches
 	for y in range(128):
 		for x in range(128):
 			# 4D-torus sampling makes the 128px tile seamless.

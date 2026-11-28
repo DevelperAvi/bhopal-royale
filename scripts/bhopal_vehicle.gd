@@ -33,7 +33,7 @@ var _impact_cooldowns: Dictionary = {}
 var _splash_timer: float = 0.0
 var _skid_timer: float = 0.0
 var _wave_time: float = 0.0
-var _lake_bounds: Rect2 = Rect2(-642.0, -312.0, 324.0, 864.0)
+var _last_water_pos: Vector3 = Vector3.ZERO
 var _damage_smoke: MeshInstance3D = null
 var _grip_damaged: bool = false
 
@@ -120,11 +120,7 @@ func _ready() -> void:
 	if vehicle_variant != "boat":
 		_snap_to_ground()
 	else:
-		var gm := get_tree().get_first_node_in_group("game_manager")
-		if gm:
-			var msize: float = float(gm.get("map_size")) if gm.get("map_size") != null else 1000.0
-			var cx: float = -msize * 0.48
-			_lake_bounds = Rect2(cx - 165.0, 120.0 - 435.0, 330.0, 870.0)
+		_last_water_pos = global_position
 		global_position.y = WATER_LEVEL
 
 	_engine_audio = AudioSynth.spawn(self)
@@ -927,19 +923,14 @@ func _physics_process_boat(delta: float) -> void:
 		linear_velocity -= side_vec * side_spd * 3.5 * delta
 	linear_velocity = linear_velocity.limit_length(max_b_spd)
 
-	# Keep boat inside Bhojtal Lake bounds cleanly
-	if global_position.x < _lake_bounds.position.x:
-		global_position.x = _lake_bounds.position.x
-		linear_velocity.x = maxf(0.0, linear_velocity.x)
-	elif global_position.x > _lake_bounds.end.x:
-		global_position.x = _lake_bounds.end.x
-		linear_velocity.x = minf(0.0, linear_velocity.x)
-	if global_position.z < _lake_bounds.position.y:
-		global_position.z = _lake_bounds.position.y
-		linear_velocity.z = maxf(0.0, linear_velocity.z)
-	elif global_position.z > _lake_bounds.end.y:
-		global_position.z = _lake_bounds.end.y
-		linear_velocity.z = minf(0.0, linear_velocity.z)
+	# Keep the boat on real water (Upper Lake / Motia Talab outlines): at the
+	# shore, step back to the last water position and bounce off softly.
+	var ahead: Vector3 = global_position + linear_velocity.normalized() * 2.5 if linear_velocity.length_squared() > 0.01 else global_position
+	if RealMap.is_water(ahead.x, ahead.z):
+		_last_water_pos = global_position
+	else:
+		global_position = Vector3(_last_water_pos.x, global_position.y, _last_water_pos.z)
+		linear_velocity = Vector3(-linear_velocity.x * 0.25, linear_velocity.y, -linear_velocity.z * 0.25)
 
 	var speed: float = linear_velocity.length()
 	var turn_rate: float = clampf(speed / 3.5, 0.35, 1.0)

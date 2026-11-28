@@ -1517,7 +1517,7 @@ func _on_map_input(event: InputEvent) -> void:
 	if click_pos.x < 0.0 or not _map_canvas:
 		return
 	var sz := _map_canvas.size
-	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var m_size: float = RealMap.half() * 2.0
 	var wx: float = ((click_pos.x / maxf(sz.x, 1.0)) - 0.5) * m_size
 	var wz: float = ((click_pos.y / maxf(sz.y, 1.0)) - 0.5) * m_size
 	map_waypoint = Vector3(wx, 0.0, wz)
@@ -1528,14 +1528,13 @@ func _draw_tactical_map() -> void:
 	if not _map_canvas:
 		return
 	var sz := _map_canvas.size
-	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var m_size: float = RealMap.half() * 2.0
 	var sc: float = minf(sz.x, sz.y) / m_size
 	var org := sz * 0.5
 
-	# Land base & Bhojtal Lake on western shore
-	_map_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.16, 0.22, 0.16))
-	var lake_rect := Rect2(org + Vector2(-m_size * 0.48 - 180.0, 120.0 - 450.0) * sc, Vector2(360.0, 900.0) * sc)
-	_map_canvas.draw_rect(lake_rect, Color(0.10, 0.36, 0.62))
+	# Real Old Bhopal map (OSM) with landmark and area names
+	_map_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.05, 0.07, 0.09))
+	RealMap.draw_map(_map_canvas, Rect2(org - Vector2(m_size, m_size) * 0.5 * sc, Vector2(m_size, m_size) * sc), true, 12)
 
 	# Grid lines
 	for g in range(-4, 5):
@@ -2303,9 +2302,7 @@ func _physics_process_impl(delta: float) -> void:
 	_refresh_hud(delta)
 
 func _is_in_deep_water() -> bool:
-	var m_size: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
-	var cx: float = -m_size * 0.48
-	return absf(global_position.x - cx) < 148.0 and absf(global_position.z - 120.0) < 415.0 and global_position.y <= 0.35
+	return global_position.y <= 0.35 and RealMap.is_water(global_position.x, global_position.z)
 
 func _enter_swimming() -> void:
 	move_state = MoveState.SWIMMING

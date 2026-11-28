@@ -1,0 +1,73 @@
+extends SceneTree
+# Windowed: loads the real Old Bhopal world and screenshots fixed viewpoints.
+#   godot --path . --resolution 1600x720 --script res://tests/capture_map.gd -- <out_dir>
+const SHOTS := [
+	["m0_top_oldcity", Vector3(330, 70, 60.5), Vector3(330, 0, 60)],
+	["m0b_top_minarets", Vector3(-330, 70, -273.5), Vector3(-330, 0, -273)],
+	["m1_aerial_lake", Vector3(-560, 230, 640), Vector3(60, 0, -60)],
+	["m2_aerial_city", Vector3(640, 200, 520), Vector3(0, 0, -40)],
+	["m3_taj", Vector3(-250, 22, -190), Vector3(-385, 22, -273)],
+	["m4_raja_bhoj", Vector3(-338, 6, 418), Vector3(-357, 7, 442)],
+	["m5_moti_masjid", Vector3(230, 22, 470), Vector3(299, 10, 549)],
+	["m6_jama_masjid", Vector3(500, 20, 140), Vector3(565, 12, 202)],
+	["m7_street", Vector3(330, 2.2, 140), Vector3(330, 3, 60)],
+	["m8_sadar_manzil", Vector3(20, 14, 320), Vector3(59, 6, 377)],
+]
+func _init() -> void:
+	var out: String = OS.get_cmdline_user_args()[0]
+	var prof: Node = root.get_node_or_null("PlayerProfile")
+	if prof:
+		prof.set("permissions_granted", true)
+		prof.set("player_name", "Tester")
+	change_scene_to_file("res://main.tscn")
+	await process_frame
+	await process_frame
+	var t0 := Time.get_ticks_msec()
+	while true:
+		var gm: Node = current_scene.get_node_or_null("GameManager") if current_scene else null
+		if gm and gm.get("world_ready"):
+			break
+		await process_frame
+	print("WORLD ready after %.1fs" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	for mi in current_scene.find_children("chunk_*", "MeshInstance3D", true, false):
+		var m3: MeshInstance3D = mi
+		print("CHUNKDBG ", m3.get_path(), " vis=", m3.is_visible_in_tree(), " range=", m3.visibility_range_end, " ovr=", m3.get_surface_override_material(0), " layers=", m3.layers)
+		break
+	print("CHUNKDBG count=", current_scene.find_children("chunk_*", "MeshInstance3D", true, false).size())
+	for n in root.find_children("*", "CanvasLayer", true, false):
+		(n as CanvasLayer).visible = false
+	var cam := Camera3D.new()
+	cam.far = 2500.0
+	cam.fov = 70.0
+	current_scene.add_child(cam)
+	cam.make_current()
+	var p := current_scene.get_node_or_null("Player")
+	if p:
+		p.set_process(false)
+		p.set_physics_process(false)
+	if OS.get_environment("CHUNKS_ONLY") != "":
+		for nn in current_scene.find_children("map_osm_buildings", "", true, false):
+			(nn as Node3D).visible = false
+		for nn in current_scene.find_children("EnterableBuilding*", "", true, false):
+			(nn as Node3D).visible = false
+	if OS.get_environment("NO_CHUNKS") != "":
+		for nn in current_scene.find_children("BuildingChunks", "", true, false):
+			(nn as Node3D).visible = false
+		var ind := current_scene.find_children("map_osm_buildings", "", true, false)
+		print("INDDBG nodes=", ind.size(), " kids=", (ind[0] as Node).get_child_count() if ind.size() > 0 else -1, " vis=", (ind[0] as Node3D).is_visible_in_tree() if ind.size() > 0 else false)
+		if ind.size() > 0:
+			for k in 3:
+				var ch: Node = (ind[0] as Node).get_child(k)
+				print("INDDBG ", ch.name, " ", ch.get_class(), " pos=", (ch as Node3D).global_position, " vis=", (ch as Node3D).visible, " range=", ch.get("visibility_range_end"))
+	var only := OS.get_cmdline_user_args().size() > 1
+	for s in SHOTS:
+		if only and not String(s[0]).begins_with(OS.get_cmdline_user_args()[1]):
+			continue
+		cam.global_position = s[1]
+		cam.look_at(s[2], Vector3.UP)
+		for i in 20:
+			await process_frame
+		var img := root.get_texture().get_image()
+		img.save_png(out.path_join(String(s[0]) + ".png"))
+		print("SHOT ", s[0])
+	quit()

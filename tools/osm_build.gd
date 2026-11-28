@@ -1,0 +1,841 @@
+extends SceneTree
+# Builds the Old Bhopal battleground from real OpenStreetMap data.
+#
+#   godot --headless --path . --script res://tools/osm_build.gd -- core.osm upper_lake.osm
+#
+# core.osm       = https://api.openstreetmap.org/api/0.6/map?bbox=77.3830,23.2540,77.4050,23.2700
+# upper_lake.osm = https://api.openstreetmap.org/api/0.6/relation/5414768/full
+#
+# Writes:
+#   res://assets/map/old_bhopal.scn          buildings, roads, water, parks (meshes)
+#   res://assets/map/old_bhopal_minimap.png  top-down map image (world -HALF..HALF)
+#   res://scripts/map_data.gd                water outlines + landmarks for gameplay
+#
+# World axes: +X = east, -Z = north, 1 unit = 1 metre, origin = LAT0/LON0.
+
+const LAT0 := 23.2605
+const LON0 := 77.3965
+const HALF := 650.0              # play square half-size (perimeter walls)
+const CELL := 260.0              # merged-building chunk size
+const MAX_INDIVIDUAL := 650      # per-building nodes (enterable candidates)
+const MINIMAP_PX := 1024
+
+const Y_GREEN := -0.02
+const Y_ROAD := 0.0
+const Y_ROAD_MAJOR := 0.02
+const Y_WATER := 0.15
+
+const ROAD_W := {
+	"motorway": 16.0, "trunk": 15.0, "primary": 13.0, "secondary": 11.0, "tertiary": 9.0,
+	"motorway_link": 8.0, "trunk_link": 8.0, "primary_link": 8.0, "secondary_link": 7.0, "tertiary_link": 7.0,
+	"residential": 6.5, "unclassified": 6.5, "living_street": 5.0, "service": 4.0, "pedestrian": 5.0, "road": 6.0,
+}
+const MAJOR := ["motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link", "secondary_link"]
+
+# Named landmark features (OSM name -> kind). Ways give a real footprint;
+# nodes get a default size. OSM buildings inside are replaced by the model.
+const LANDMARKS := {
+	"Taj-ul-Masajid": "taj",
+	"Moti Masjid": "moti_masjid",
+	"Jama Masjid": "jama_masjid",
+	"Sadar Manzil": "sadar_manzil",
+	"Gauhar Mahal": "gauhar_mahal",
+	"Statue of Raja Bhoj": "raja_bhoj",
+	"Iqbal Maidan": "iqbal_maidan",
+}
+const NODE_LANDMARK_SIZE := {"sadar_manzil": Vector2(46, 30), "gauhar_mahal": Vector2(40, 34), "raja_bhoj": Vector2(10, 10)}
+const AREA_LABELS := ["Jumerati", "Ibrahimpura", "Azad Market", "Peetal Nagri", "Aliganj", "Peer Gate Area",
+	"Chowki Talaiya", "Ghora Nakkas", "Badabagh", "Idgah hills", "Kali Mandir", "Nakkar Khana", "Budhwara"]
+
+var nodes: Dictionary = {}       # id -> Vector2 (world x, z)
+var node_tags: Dictionary = {}   # id -> tags (only tagged nodes)
+var ways: Array = []             # {id, nd:[ids], tags}
+var ways_by_id: Dictionary = {}
+var rels: Array = []             # {id, members:[{type, ref, role}], tags}
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	var t0 := Time.get_ticks_msec()
+	_parse(args[0])
+	if args.size() > 1:
+		_parse(args[1])
+	print("OSM nodes=%d ways=%d rels=%d (%.1fs)" % [nodes.size(), ways.size(), rels.size(), (Time.get_ticks_msec() - t0) / 1000.0])
+	_build()
+	quit()
+
+func _proj(lat: float, lon: float) -> Vector2:
+	return Vector2((lon - LON0) * 111320.0 * cos(deg_to_rad(LAT0)), -(lat - LAT0) * 110574.0)
+
+func _parse(path: String) -> void:
+	var p := XMLParser.new()
+	if p.open(path) != OK:
+		push_error("cannot open " + path)
+		return
+	var cur: Dictionary = {}
+	var cur_kind := ""
+	var cur_node_id := ""
+	var cur_node_tags: Dictionary = {}
+	while p.read() == OK:
+		var nt := p.get_node_type()
+		if nt == XMLParser.NODE_ELEMENT:
+			var n := p.get_node_name()
+			if n == "node":
+				var id := p.get_named_attribute_value("id")
+				nodes[id] = _proj(float(p.get_named_attribute_value("lat")), float(p.get_named_attribute_value("lon")))
+				if not p.is_empty():
+					cur_node_id = id
+					cur_node_tags = {}
+			elif n == "way":
+				cur = {"id": p.get_named_attribute_value("id"), "nd": [], "tags": {}}
+				cur_kind = "way"
+			elif n == "relation":
+				cur = {"id": p.get_named_attribute_value("id"), "members": [], "tags": {}}
+				cur_kind = "rel"
+			elif n == "nd" and cur_kind == "way":
+				(cur["nd"] as Array).append(p.get_named_attribute_value("ref"))
+			elif n == "member" and cur_kind == "rel":
+				(cur["members"] as Array).append({"type": p.get_named_attribute_value("type"), "ref": p.get_named_attribute_value("ref"), "role": p.get_named_attribute_value("role")})
+			elif n == "tag":
+				var k := p.get_named_attribute_value("k")
+				var v := p.get_named_attribute_value("v")
+				if cur_kind != "":
+					(cur["tags"] as Dictionary)[k] = v
+				elif cur_node_id != "":
+					cur_node_tags[k] = v
+		elif nt == XMLParser.NODE_ELEMENT_END:
+			var n2 := p.get_node_name()
+			if n2 == "node":
+				if not cur_node_tags.is_empty():
+					node_tags[cur_node_id] = cur_node_tags
+				cur_node_id = ""
+			elif n2 == "way":
+				if not ways_by_id.has(cur["id"]):
+					ways.append(cur)
+					ways_by_id[cur["id"]] = cur
+				cur_kind = ""
+			elif n2 == "relation":
+				rels.append(cur)
+				cur_kind = ""
+
+func _way_pts(w: Dictionary) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for r in w["nd"]:
+		if nodes.has(r):
+			pts.append(nodes[r])
+	return pts
+
+func _closed_poly(w: Dictionary) -> PackedVector2Array:
+	var nd: Array = w["nd"]
+	if nd.size() < 4 or nd[0] != nd[nd.size() - 1]:
+		return PackedVector2Array()
+	var pts := _way_pts(w)
+	if pts.size() != nd.size():
+		return PackedVector2Array()
+	pts.remove_at(pts.size() - 1)
+	return pts
+
+static func _area(poly: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in poly.size():
+		var j := (i + 1) % poly.size()
+		a += poly[i].x * poly[j].y - poly[j].x * poly[i].y
+	return absf(a) * 0.5
+
+static func _centroid(poly: PackedVector2Array) -> Vector2:
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	return c / maxf(1.0, float(poly.size()))
+
+# Minimum-area oriented rectangle: {center, size, angle}
+static func _min_rect(poly: PackedVector2Array) -> Dictionary:
+	var hull := Geometry2D.convex_hull(poly)
+	var best := INF
+	var out := {}
+	for i in hull.size() - 1:
+		var e: Vector2 = (hull[i + 1] - hull[i]).normalized()
+		var nrm := Vector2(-e.y, e.x)
+		var mn := Vector2(INF, INF)
+		var mx := Vector2(-INF, -INF)
+		for p in hull:
+			var q := Vector2(p.dot(e), p.dot(nrm))
+			mn = mn.min(q)
+			mx = mx.max(q)
+		var a := (mx.x - mn.x) * (mx.y - mn.y)
+		if a < best:
+			best = a
+			var cq := (mn + mx) * 0.5
+			out = {"center": e * cq.x + nrm * cq.y, "size": mx - mn, "angle": -atan2(e.y, e.x)}
+	return out
+
+static func _in_square(p: Vector2, margin: float = 0.0) -> bool:
+	return absf(p.x) < HALF - margin and absf(p.y) < HALF - margin
+
+static func _square() -> PackedVector2Array:
+	return PackedVector2Array([Vector2(-HALF, -HALF), Vector2(HALF, -HALF), Vector2(HALF, HALF), Vector2(-HALF, HALF)])
+
+# Triangle with its front face toward n (Godot: clockwise = front).
+static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, col: Color) -> void:
+	if (b - a).cross(c - a).dot(n) > 0.0:
+		var t := b
+		b = c
+		c = t
+	for v in [a, b, c]:
+		st.set_normal(n)
+		st.set_color(col)
+		st.add_vertex(v)
+
+static func _triangulate(poly: PackedVector2Array) -> Array:
+	# Returns an array of [Vector2, Vector2, Vector2] triangles.
+	var out: Array = []
+	var idx := Geometry2D.triangulate_polygon(poly)
+	if idx.size() >= 3:
+		for i in range(0, idx.size(), 3):
+			out.append([poly[idx[i]], poly[idx[i + 1]], poly[idx[i + 2]]])
+		return out
+	for part in Geometry2D.decompose_polygon_in_convex(poly):
+		var pp: PackedVector2Array = part
+		for i in range(1, pp.size() - 1):
+			out.append([pp[0], pp[i], pp[i + 1]])
+	if out.is_empty():
+		var hull := Geometry2D.convex_hull(poly)
+		for i in range(1, hull.size() - 2):
+			out.append([hull[0], hull[i], hull[i + 1]])
+	return out
+
+static func _flat_poly(st: SurfaceTool, poly: PackedVector2Array, y: float, col: Color, tris_out: Array = []) -> void:
+	for t in _triangulate(poly):
+		_tri(st, Vector3(t[0].x, y, t[0].y), Vector3(t[1].x, y, t[1].y), Vector3(t[2].x, y, t[2].y), Vector3.UP, col)
+		tris_out.append(t)
+
+func _height(w: Dictionary, area: float) -> float:
+	var t: Dictionary = w["tags"]
+	if t.has("height"):
+		var h := String(t["height"]).to_float()
+		if h > 2.0:
+			return clampf(h, 3.4, 60.0)
+	if t.has("building:levels"):
+		var lv := String(t["building:levels"]).to_float()
+		if lv >= 1.0:
+			return clampf(lv * 3.2 + 0.4, 3.4, 60.0)
+	var hv: int = abs(hash(String(w["id"])))
+	# Old Bhopal: mostly 1-3 storeys, a few 4; bigger footprints a bit taller.
+	var levels: int = [1, 2, 2, 2, 3, 3, 3, 4][hv % 8]
+	if area > 400.0 and levels < 3:
+		levels += 1
+	return float(levels) * 3.2 + 0.4
+
+func _build() -> void:
+	var sq := _square()
+	# ---------------- landmarks ----------------
+	var landmarks: Array = []
+	for w in ways:
+		var nm: String = (w["tags"] as Dictionary).get("name", "")
+		if LANDMARKS.has(nm) and not (w["tags"] as Dictionary).has("highway"):
+			var poly := _closed_poly(w)
+			if poly.size() >= 3 and _in_square(_centroid(poly)):
+				var r := _min_rect(poly)
+				landmarks.append({"name": nm, "kind": LANDMARKS[nm], "pos": r["center"], "size": r["size"], "angle": r["angle"]})
+	for id in node_tags:
+		var nm2: String = (node_tags[id] as Dictionary).get("name", "")
+		if LANDMARKS.has(nm2):
+			var kind: String = LANDMARKS[nm2]
+			var dup := false
+			for l in landmarks:
+				if l["kind"] == kind:
+					dup = true
+			if not dup and _in_square(nodes[id]):
+				landmarks.append({"name": nm2, "kind": kind, "pos": nodes[id], "size": NODE_LANDMARK_SIZE.get(kind, Vector2(30, 30)), "angle": 0.0})
+	var areas: Array = []
+	for id in node_tags:
+		var nm3: String = (node_tags[id] as Dictionary).get("name", "")
+		if nm3 in AREA_LABELS and _in_square(nodes[id], 30.0):
+			areas.append({"name": nm3, "pos": nodes[id]})
+	for w in ways:
+		var nm4: String = (w["tags"] as Dictionary).get("name", "")
+		if nm4 in AREA_LABELS and not (w["tags"] as Dictionary).has("highway"):
+			var seen := false
+			for a in areas:
+				if a["name"] == nm4:
+					seen = true
+			var pts := _way_pts(w)
+			if not seen and pts.size() > 0 and _in_square(_centroid(pts), 30.0):
+				areas.append({"name": nm4, "pos": _centroid(pts)})
+	for l in landmarks:
+		print("LANDMARK %-22s %-13s pos=(%.0f, %.0f) size=(%.0f x %.0f)" % [l["name"], l["kind"], l["pos"].x, l["pos"].y, l["size"].x, l["size"].y])
+
+	# ---------------- water ----------------
+	var water: Array = [] # PackedVector2Array, clipped to the square
+	for r in rels:
+		var t: Dictionary = r["tags"]
+		if t.get("natural", "") != "water":
+			continue
+		var outers: Array = []
+		for m in r["members"]:
+			if m["type"] == "way" and m["role"] == "outer" and ways_by_id.has(m["ref"]):
+				outers.append(ways_by_id[m["ref"]])
+		for ow in _join_rings(outers):
+			for piece in Geometry2D.intersect_polygons(ow, sq):
+				if not Geometry2D.is_polygon_clockwise(piece) and _area(piece) > 50.0:
+					water.append(piece)
+				elif _area(piece) > 50.0:
+					water.append(piece)
+	for w in ways:
+		var t2: Dictionary = w["tags"]
+		if t2.get("natural", "") == "water" or t2.has("water") or t2.get("landuse", "") == "reservoir":
+			var poly2 := _closed_poly(w)
+			if poly2.size() >= 3:
+				for piece in Geometry2D.intersect_polygons(poly2, sq):
+					if _area(piece) > 30.0:
+						water.append(piece)
+	water = _dedupe_water(water)
+	var water_area := 0.0
+	for wp in water:
+		water_area += _area(wp)
+	print("WATER polygons=%d area=%.0f m2 (%.0f%% of map)" % [water.size(), water_area, 100.0 * water_area / (4.0 * HALF * HALF)])
+
+	# ---------------- green ----------------
+	var greens: Array = []
+	for w in ways:
+		var t3: Dictionary = w["tags"]
+		if t3.get("leisure", "") in ["park", "garden", "pitch", "playground"] or t3.get("landuse", "") in ["grass", "forest", "recreation_ground", "meadow", "cemetery"] or t3.get("amenity", "") == "grave_yard":
+			var poly3 := _closed_poly(w)
+			if poly3.size() >= 3:
+				for piece in Geometry2D.intersect_polygons(poly3, sq):
+					if _area(piece) > 40.0:
+						greens.append(piece)
+
+	# ---------------- roads ----------------
+	var roads: Array = [] # {pts, w, major}
+	for w in ways:
+		var t4: Dictionary = w["tags"]
+		var hw: String = t4.get("highway", "")
+		if not ROAD_W.has(hw) or t4.get("area", "") == "yes":
+			continue
+		var pts2 := _way_pts(w)
+		if pts2.size() < 2:
+			continue
+		var inside := false
+		for p in pts2:
+			if _in_square(p, -20.0):
+				inside = true
+				break
+		if inside:
+			var wd: float = ROAD_W[hw]
+			if t4.has("lanes"):
+				wd = maxf(wd, String(t4["lanes"]).to_float() * 3.2)
+			roads.append({"pts": pts2, "w": wd, "major": hw in MAJOR})
+
+	# ---------------- buildings ----------------
+	var blds: Array = []
+	var skipped_landmark := 0
+	var skipped_water := 0
+	for w in ways:
+		var t5: Dictionary = w["tags"]
+		if not t5.has("building") or t5.has("highway"):
+			continue
+		if LANDMARKS.has(t5.get("name", "")):
+			skipped_landmark += 1
+			continue
+		var poly4 := _closed_poly(w)
+		if poly4.size() < 3:
+			continue
+		var c := _centroid(poly4)
+		if not _in_square(c, 6.0):
+			continue
+		var area := _area(poly4)
+		if area < 12.0:
+			continue
+		var in_lm := false
+		for l in landmarks:
+			var lc: Vector2 = (c - l["pos"]).rotated(l["angle"])
+			if absf(lc.x) < l["size"].x * 0.5 + 2.0 and absf(lc.y) < l["size"].y * 0.5 + 2.0 and l["kind"] != "iqbal_maidan":
+				in_lm = true
+		if in_lm:
+			skipped_landmark += 1
+			continue
+		var wet := false
+		for wp2 in water:
+			if Geometry2D.is_point_in_polygon(c, wp2):
+				wet = true
+		if wet:
+			skipped_water += 1
+			continue
+		var h := _height(w, area)
+		var r2 := _min_rect(poly4)
+		var fill: float = area / maxf(1.0, r2["size"].x * r2["size"].y)
+		var cand: bool = area >= 40.0 and area <= 900.0 and fill >= 0.72 and minf(r2["size"].x, r2["size"].y) >= 5.0 and h <= 26.0
+		blds.append({"id": w["id"], "poly": poly4, "c": c, "h": h, "cand": cand, "area": area})
+	var osm_count := blds.size()
+	var infill := _infill(blds, roads, water, greens, landmarks)
+	blds.append_array(infill)
+	# Spread the per-building (enterable-candidate) nodes evenly over the map:
+	# bucket candidates into 60 m cells and pick round-robin across cells.
+	# (Sorting by hash(id) clustered them: consecutive OSM ids hash alike.)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261128
+	var buckets: Dictionary = {}
+	for b in blds:
+		if b["cand"]:
+			var key := Vector2i(floori(b["c"].x / 60.0), floori(b["c"].y / 60.0))
+			if not buckets.has(key):
+				buckets[key] = []
+			(buckets[key] as Array).append(b)
+	var keys: Array = buckets.keys()
+	keys.sort()
+	for k in keys:
+		var arr: Array = buckets[k]
+		for i in range(arr.size() - 1, 0, -1): # deterministic shuffle
+			var j := rng.randi_range(0, i)
+			var tmp = arr[i]
+			arr[i] = arr[j]
+			arr[j] = tmp
+	var individual := {}
+	var round_i := 0
+	var cand_total := 0
+	for k in keys:
+		cand_total += (buckets[k] as Array).size()
+	while individual.size() < mini(MAX_INDIVIDUAL, cand_total):
+		for k in keys:
+			var arr2: Array = buckets[k]
+			if round_i < arr2.size() and individual.size() < MAX_INDIVIDUAL:
+				individual[arr2[round_i]["id"]] = true
+		round_i += 1
+	print("BUILDINGS osm=%d infill=%d candidates=%d individual=%d merged=%d (skipped: %d landmark, %d water)" % [osm_count, infill.size(), cand_total, individual.size(), blds.size() - individual.size(), skipped_landmark, skipped_water])
+
+	# ---------------- scene ----------------
+	var root := Node3D.new()
+	root.name = "OldBhopal"
+	var bnode := Node3D.new()
+	bnode.name = "map_osm_buildings"
+	root.add_child(bnode)
+	bnode.owner = root
+
+	var wall_m := _mat("wall", Color(0.85, 0.78, 0.66))
+	var roof_m := _mat("roof", Color(0.55, 0.47, 0.40))
+	var chunk_walls: Array = []
+	for i in 4:
+		chunk_walls.append(_mat("chunk_wall_%d" % i, Color(0.85, 0.78, 0.66), true))
+	var chunk_roof := _mat("chunk_roof", Color(0.60, 0.52, 0.44), true)
+
+	var chunk_st: Dictionary = {} # Vector2i -> [wall0..3, roof]
+	for b in blds:
+		var hv: int = abs(hash(String(b["id"])))
+		var tint := 0.86 + float(hv % 17) / 17.0 * 0.2
+		var col := Color(tint, tint, tint)
+		if individual.has(b["id"]):
+			var c2: Vector2 = b["c"]
+			var local := PackedVector2Array()
+			for p in b["poly"]:
+				local.append(p - c2)
+			var sw := SurfaceTool.new()
+			sw.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var sr := SurfaceTool.new()
+			sr.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_extrude(sw, sr, local, b["h"], col)
+			var mesh := sw.commit()
+			mesh.surface_set_material(0, wall_m)
+			sr.commit(mesh)
+			mesh.surface_set_material(1, roof_m)
+			var mi := MeshInstance3D.new()
+			mi.name = "b_%s" % b["id"]
+			mi.mesh = mesh
+			mi.position = Vector3(c2.x, 0.0, c2.y)
+			bnode.add_child(mi)
+			mi.owner = root
+		else:
+			var cell := Vector2i(floori((b["c"].x + HALF) / CELL), floori((b["c"].y + HALF) / CELL))
+			if not chunk_st.has(cell):
+				var arr: Array = []
+				for i in 5:
+					var s := SurfaceTool.new()
+					s.begin(Mesh.PRIMITIVE_TRIANGLES)
+					arr.append(s)
+				chunk_st[cell] = arr
+			var sts: Array = chunk_st[cell]
+			_extrude(sts[hv % 4], sts[4], b["poly"], b["h"], col)
+	var chunks := Node3D.new()
+	chunks.name = "BuildingChunks"
+	root.add_child(chunks)
+	chunks.owner = root
+	for cell in chunk_st:
+		var sts2: Array = chunk_st[cell]
+		var cm := ArrayMesh.new()
+		var si := 0
+		for i in 5:
+			var s2: SurfaceTool = sts2[i]
+			var arrs := s2.commit_to_arrays()
+			if arrs.is_empty() or arrs[Mesh.ARRAY_VERTEX] == null or (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+				continue
+			cm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
+			cm.surface_set_material(si, chunk_walls[i] if i < 4 else chunk_roof)
+			si += 1
+		var cmi := MeshInstance3D.new()
+		cmi.name = "chunk_%d_%d" % [cell.x, cell.y]
+		cmi.mesh = cm
+		chunks.add_child(cmi)
+		cmi.owner = root
+
+	# Ground layers (visual only: meta no_col keeps them out of trimesh collision)
+	var ground := Node3D.new()
+	ground.name = "GroundLayers"
+	ground.set_meta("no_col", true)
+	root.add_child(ground)
+	ground.owner = root
+	var g_st := SurfaceTool.new()
+	g_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for gp in greens:
+		_flat_poly(g_st, gp, Y_GREEN, Color.WHITE)
+	_add_layer(ground, root, "Parks", g_st, _plain_mat("park", Color(0.30, 0.45, 0.22), 0.95))
+	var rmin := SurfaceTool.new()
+	rmin.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rmaj := SurfaceTool.new()
+	rmaj.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var road_tris: Array = []
+	for rd in roads:
+		_ribbon(rmaj if rd["major"] else rmin, rd["pts"], rd["w"], Y_ROAD_MAJOR if rd["major"] else Y_ROAD, road_tris)
+	_add_layer(ground, root, "Roads", rmin, _plain_mat("road", Color(0.24, 0.24, 0.25), 0.92))
+	_add_layer(ground, root, "MainRoads", rmaj, _plain_mat("road_major", Color(0.18, 0.18, 0.20), 0.85))
+	var w_st := SurfaceTool.new()
+	w_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var water_tris: Array = []
+	for wp3 in water:
+		_flat_poly(w_st, wp3, Y_WATER, Color.WHITE, water_tris)
+	var wmat := _plain_mat("water", Color(0.09, 0.33, 0.47, 0.9), 0.06)
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.metallic = 0.15
+	wmat.metallic_specular = 0.8
+	var wmi := _add_layer(ground, root, "Water", w_st, wmat)
+	if wmi:
+		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var scene := PackedScene.new()
+	scene.pack(root)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/map"))
+	var err := ResourceSaver.save(scene, "res://assets/map/old_bhopal.scn", ResourceSaver.FLAG_COMPRESS)
+	print("SCENE saved err=%d" % err)
+
+	_write_minimap(blds, greens, water_tris, road_tris, roads, landmarks)
+	_write_data(water, landmarks, areas)
+
+# Joins open outer ways of a multipolygon into closed rings.
+func _join_rings(ws: Array) -> Array:
+	var segs: Array = []
+	for w in ws:
+		var pts := _way_pts(w)
+		if pts.size() >= 2:
+			segs.append(pts)
+	var rings: Array = []
+	while not segs.is_empty():
+		var ring: PackedVector2Array = segs.pop_back()
+		var grew := true
+		while grew and ring[0].distance_to(ring[ring.size() - 1]) > 0.01:
+			grew = false
+			for i in segs.size():
+				var s: PackedVector2Array = segs[i]
+				var tail: Vector2 = ring[ring.size() - 1]
+				if s[0].distance_to(tail) < 0.01:
+					ring.append_array(s.slice(1))
+				elif s[s.size() - 1].distance_to(tail) < 0.01:
+					var rs := s.duplicate()
+					rs.reverse()
+					ring.append_array(rs.slice(1))
+				else:
+					continue
+				segs.remove_at(i)
+				grew = true
+				break
+		if ring.size() >= 4:
+			ring.remove_at(ring.size() - 1)
+			rings.append(ring)
+	return rings
+
+static func _dedupe_water(polys: Array) -> Array:
+	# Drop pieces fully inside a bigger water polygon (pond mapped inside the lake).
+	polys.sort_custom(func(a, b): return _area(a) > _area(b))
+	var out: Array = []
+	for p in polys:
+		var c := _centroid(p)
+		var inside := false
+		for q in out:
+			if Geometry2D.is_point_in_polygon(c, q):
+				inside = true
+		if not inside:
+			out.append(p)
+	return out
+
+static func _extrude(sw: SurfaceTool, sr: SurfaceTool, poly: PackedVector2Array, h: float, col: Color) -> void:
+	var n := poly.size()
+	# Outward side: test a point just to the right of the first edge.
+	var e0 := (poly[1] - poly[0]).normalized()
+	var probe := (poly[0] + poly[1]) * 0.5 + Vector2(e0.y, -e0.x) * 0.05
+	var flip := Geometry2D.is_point_in_polygon(probe, poly)
+	for i in n:
+		var a: Vector2 = poly[i]
+		var b: Vector2 = poly[(i + 1) % n]
+		var e := (b - a)
+		if e.length() < 0.01:
+			continue
+		var nn := Vector2(e.y, -e.x).normalized()
+		if flip:
+			nn = -nn
+		var nrm := Vector3(nn.x, 0.0, nn.y)
+		var a0 := Vector3(a.x, 0.0, a.y)
+		var b0 := Vector3(b.x, 0.0, b.y)
+		var a1 := Vector3(a.x, h, a.y)
+		var b1 := Vector3(b.x, h, b.y)
+		_tri(sw, a0, b0, b1, nrm, col)
+		_tri(sw, a0, b1, a1, nrm, col)
+	_flat_poly(sr, poly, h, col)
+
+static func _ribbon(st: SurfaceTool, pts: PackedVector2Array, w: float, y: float, tris_out: Array) -> void:
+	var hw := w * 0.5
+	for i in pts.size() - 1:
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		if absf(a.x) > HALF + 40.0 and absf(b.x) > HALF + 40.0 or absf(a.y) > HALF + 40.0 and absf(b.y) > HALF + 40.0:
+			continue
+		var d := (b - a)
+		if d.length() < 0.05:
+			continue
+		var nn := Vector2(-d.y, d.x).normalized() * hw
+		var q := [a + nn, b + nn, b - nn, a - nn]
+		_tri(st, Vector3(q[0].x, y, q[0].y), Vector3(q[1].x, y, q[1].y), Vector3(q[2].x, y, q[2].y), Vector3.UP, Color.WHITE)
+		_tri(st, Vector3(q[0].x, y, q[0].y), Vector3(q[2].x, y, q[2].y), Vector3(q[3].x, y, q[3].y), Vector3.UP, Color.WHITE)
+		tris_out.append([q[0], q[1], q[2], hw])
+		tris_out.append([q[0], q[2], q[3], hw])
+		if i > 0: # round joint
+			var seg := 8
+			for k in seg:
+				var a1 := TAU * float(k) / seg
+				var a2 := TAU * float(k + 1) / seg
+				var p1 := a + Vector2(cos(a1), sin(a1)) * hw
+				var p2 := a + Vector2(cos(a2), sin(a2)) * hw
+				_tri(st, Vector3(a.x, y, a.y), Vector3(p1.x, y, p1.y), Vector3(p2.x, y, p2.y), Vector3.UP, Color.WHITE)
+
+static func _mat(nm: String, col: Color, vcol: bool = false) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.resource_name = nm
+	m.albedo_color = col
+	m.roughness = 0.85
+	m.vertex_color_use_as_albedo = vcol
+	return m
+
+static func _plain_mat(nm: String, col: Color, rough: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.resource_name = nm
+	m.albedo_color = col
+	m.roughness = rough
+	return m
+
+static func _add_layer(parent: Node3D, owner_n: Node, nm: String, st: SurfaceTool, mat: Material) -> MeshInstance3D:
+	var arrs := st.commit_to_arrays()
+	if arrs.is_empty() or arrs[Mesh.ARRAY_VERTEX] == null or (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+		return null
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
+	m.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	mi.mesh = m
+	mi.set_meta("no_col", true)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.owner = owner_n
+	return mi
+
+# ---------------- minimap image ----------------
+func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
+	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.45, 0.44, 0.37))
+	var sc := float(MINIMAP_PX) / (HALF * 2.0)
+	var to_px := func(p: Vector2) -> Vector2:
+		return (p + Vector2(HALF, HALF)) * sc
+	for gp in greens:
+		for t in _triangulate(gp):
+			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.27, 0.42, 0.20))
+	for t in road_tris:
+		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.78, 0.76, 0.70) if t[3] < 5.0 else Color(0.93, 0.90, 0.82))
+	for rd in roads: # joints
+		for p in rd["pts"]:
+			_fill_disc(img, to_px.call(p), rd["w"] * 0.5 * sc, Color(0.78, 0.76, 0.70) if rd["w"] < 10.0 else Color(0.93, 0.90, 0.82))
+	for t in water_tris:
+		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.16, 0.42, 0.62))
+	for b in blds:
+		for t in _triangulate(b["poly"]):
+			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.68, 0.50, 0.40))
+	for l in landmarks:
+		if l["kind"] == "iqbal_maidan":
+			continue
+		var c: Vector2 = l["pos"]
+		var hs: Vector2 = l["size"] * 0.5
+		var cs: Array = []
+		for s in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			cs.append(to_px.call(c + (hs * s).rotated(-l["angle"])))
+		_fill_tri(img, cs[0], cs[1], cs[2], Color(0.86, 0.68, 0.30))
+		_fill_tri(img, cs[0], cs[2], cs[3], Color(0.86, 0.68, 0.30))
+	img.save_png(ProjectSettings.globalize_path("res://assets/map/old_bhopal_minimap.png"))
+	print("MINIMAP saved")
+
+static func _fill_tri(img: Image, a: Vector2, b: Vector2, c: Vector2, col: Color) -> void:
+	var mn := a.min(b).min(c).floor()
+	var mx := a.max(b).max(c).ceil()
+	var x0 := maxi(0, int(mn.x))
+	var y0 := maxi(0, int(mn.y))
+	var x1 := mini(img.get_width() - 1, int(mx.x))
+	var y1 := mini(img.get_height() - 1, int(mx.y))
+	var area := (b - a).cross(c - a)
+	if absf(area) < 0.0001:
+		return
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var p := Vector2(x + 0.5, y + 0.5)
+			var w0 := (b - a).cross(p - a) / area
+			var w1 := (c - b).cross(p - b) / area
+			var w2 := (a - c).cross(p - c) / area
+			if w0 >= -0.02 and w1 >= -0.02 and w2 >= -0.02:
+				img.set_pixel(x, y, col)
+
+static func _fill_disc(img: Image, c: Vector2, r: float, col: Color) -> void:
+	var rr := maxf(r, 0.6)
+	for y in range(maxi(0, int(c.y - rr)), mini(img.get_height() - 1, int(c.y + rr)) + 1):
+		for x in range(maxi(0, int(c.x - rr)), mini(img.get_width() - 1, int(c.x + rr)) + 1):
+			if Vector2(x + 0.5, y + 0.5).distance_to(c) <= rr:
+				img.set_pixel(x, y, col)
+
+# ---------------- generated gameplay data ----------------
+func _write_data(water: Array, landmarks: Array, areas: Array) -> void:
+	var s := "extends RefCounted\nclass_name MapData\n# GENERATED by tools/osm_build.gd from OpenStreetMap data (c) OpenStreetMap contributors, ODbL.\n# Do not edit by hand; re-run the tool instead.\n\n"
+	s += "const LAT0 := %.5f\nconst LON0 := %.5f\nconst HALF := %.1f\nconst WATER_Y := %.2f\n\n" % [LAT0, LON0, HALF, Y_WATER]
+	s += "static var WATER: Array = [\n"
+	for wp in water:
+		var pts: Array = []
+		for p in wp:
+			pts.append("Vector2(%.1f, %.1f)" % [p.x, p.y])
+		s += "\tPackedVector2Array([%s]),\n" % ", ".join(pts)
+	s += "]\n\nstatic var LANDMARKS: Array = [\n"
+	for l in landmarks:
+		s += "\t{\"name\": \"%s\", \"kind\": \"%s\", \"pos\": Vector2(%.1f, %.1f), \"size\": Vector2(%.1f, %.1f), \"angle\": %.4f},\n" % [l["name"], l["kind"], l["pos"].x, l["pos"].y, l["size"].x, l["size"].y, l["angle"]]
+	s += "]\n\nstatic var AREAS: Array = [\n"
+	for a in areas:
+		s += "\t{\"name\": \"%s\", \"pos\": Vector2(%.1f, %.1f)},\n" % [a["name"], a["pos"].x, a["pos"].y]
+	s += "]\n"
+	var f := FileAccess.open("res://scripts/map_data.gd", FileAccess.WRITE)
+	f.store_string(s)
+	f.close()
+	print("DATA saved water=%d landmarks=%d areas=%d" % [water.size(), landmarks.size(), areas.size()])
+
+# ---------------- procedural infill ----------------
+# OSM maps only part of Old Bhopal's buildings; the real old city is lined
+# wall-to-wall with 1-3 storey row houses. Fill the gaps along real streets
+# with row houses that avoid mapped buildings, roads, water, parks and
+# landmarks. Infill ids start with "f" (deterministic).
+const INFILL_MAX := 2600
+const GRID := 24.0
+
+func _infill(blds: Array, roads: Array, water: Array, greens: Array, landmarks: Array) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77396
+	var bgrid: Dictionary = {} # Vector2i -> Array[PackedVector2Array]
+	var add_poly := func(poly: PackedVector2Array) -> void:
+		var r := Rect2(poly[0], Vector2.ZERO)
+		for p in poly:
+			r = r.expand(p)
+		for gx in range(floori(r.position.x / GRID), floori(r.end.x / GRID) + 1):
+			for gy in range(floori(r.position.y / GRID), floori(r.end.y / GRID) + 1):
+				var k := Vector2i(gx, gy)
+				if not bgrid.has(k):
+					bgrid[k] = []
+				(bgrid[k] as Array).append(poly)
+	for b in blds:
+		add_poly.call(b["poly"])
+	var rgrid: Dictionary = {} # Vector2i -> Array[[a, b, half_width]]
+	for rd in roads:
+		var pts: PackedVector2Array = rd["pts"]
+		for i in pts.size() - 1:
+			var a: Vector2 = pts[i]
+			var bb: Vector2 = pts[i + 1]
+			var r2 := Rect2(a, Vector2.ZERO).expand(bb).grow(rd["w"] * 0.5 + 1.0)
+			for gx in range(floori(r2.position.x / GRID), floori(r2.end.x / GRID) + 1):
+				for gy in range(floori(r2.position.y / GRID), floori(r2.end.y / GRID) + 1):
+					var k2 := Vector2i(gx, gy)
+					if not rgrid.has(k2):
+						rgrid[k2] = []
+					(rgrid[k2] as Array).append([a, bb, rd["w"] * 0.5])
+	var out: Array = []
+	var order: Array = range(roads.size())
+	for i in range(order.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t = order[i]
+		order[i] = order[j]
+		order[j] = t
+	for ri in order:
+		var rd2: Dictionary = roads[ri]
+		var pts2: PackedVector2Array = rd2["pts"]
+		var hw: float = rd2["w"] * 0.5
+		for i in pts2.size() - 1:
+			var a2: Vector2 = pts2[i]
+			var b2: Vector2 = pts2[i + 1]
+			var seg := b2 - a2
+			var L := seg.length()
+			if L < 10.0:
+				continue
+			var d := seg / L
+			var n := Vector2(-d.y, d.x)
+			for side in [-1.0, 1.0]:
+				var t2 := 3.0
+				while t2 < L - 3.0 and out.size() < INFILL_MAX:
+					var front := rng.randf_range(5.5, 9.5)
+					var depth := rng.randf_range(8.0, 13.0)
+					if t2 + front > L - 3.0:
+						break
+					var setback := hw + rng.randf_range(0.8, 2.2)
+					var c: Vector2 = a2 + d * (t2 + front * 0.5) + n * side * (setback + depth * 0.5)
+					var hf := front * 0.5 - 0.25
+					var hd := depth * 0.5
+					var poly := PackedVector2Array([
+						c - d * hf - n * hd, c + d * hf - n * hd, c + d * hf + n * hd, c - d * hf + n * hd])
+					t2 += front
+					if not _infill_ok(poly, c, bgrid, rgrid, water, greens, landmarks):
+						continue
+					add_poly.call(poly)
+					var levels: int = [1, 2, 2, 2, 3, 3][rng.randi_range(0, 5)]
+					var h := float(levels) * 3.2 + 0.4
+					out.append({"id": "f%d" % out.size(), "poly": poly, "c": c, "h": h,
+						"cand": front >= 5.5 and depth >= 8.0, "area": front * depth})
+	return out
+
+func _infill_ok(poly: PackedVector2Array, c: Vector2, bgrid: Dictionary, rgrid: Dictionary, water: Array, greens: Array, landmarks: Array) -> bool:
+	for p in poly:
+		if not _in_square(p, 8.0):
+			return false
+	var probe := PackedVector2Array(poly)
+	probe.append(c)
+	for p in probe:
+		for wp in water:
+			if Geometry2D.is_point_in_polygon(p, wp):
+				return false
+		for gp in greens:
+			if Geometry2D.is_point_in_polygon(p, gp):
+				return false
+	for l in landmarks:
+		var lc: Vector2 = (c - l["pos"]).rotated(l["angle"])
+		var pad := 14.0 if l["kind"] != "raja_bhoj" else 4.0
+		if absf(lc.x) < l["size"].x * 0.5 + pad and absf(lc.y) < l["size"].y * 0.5 + pad:
+			return false
+	var k := Vector2i(floori(c.x / GRID), floori(c.y / GRID))
+	# Keep clear of every road ribbon (corners, centre and edge midpoints).
+	var tests := PackedVector2Array(probe)
+	for i in poly.size():
+		tests.append((poly[i] + poly[(i + 1) % poly.size()]) * 0.5)
+	for gx in range(k.x - 1, k.x + 2):
+		for gy in range(k.y - 1, k.y + 2):
+			for s in rgrid.get(Vector2i(gx, gy), []):
+				for p in tests:
+					var q := Geometry2D.get_closest_point_to_segment(p, s[0], s[1])
+					if p.distance_to(q) < s[2] + 0.6:
+						return false
+			for other in bgrid.get(Vector2i(gx, gy), []):
+				if not Geometry2D.intersect_polygons(poly, other).is_empty():
+					return false
+	return true

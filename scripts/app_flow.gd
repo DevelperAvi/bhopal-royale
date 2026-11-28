@@ -1991,12 +1991,10 @@ static func _initial(n: String) -> String:
 # flight corridor and the playable border. Same orientation as the minimap
 # (world X -> right, world Z -> down). Returns false if the world isn't ready.
 func _draw_real_bhopal_map(cn: Control) -> bool:
-	var blds: Array = get_tree().get_nodes_in_group("enterable_building")
-	if blds.is_empty():
+	if RealMap.minimap_texture() == null:
 		return false
 	var sz := cn.size
-	var msize: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
-	var half_w: float = msize * 0.65 # perimeter walls
+	var half_w: float = RealMap.half() # perimeter walls
 	var side: float = minf(sz.x, sz.y) - 8.0
 	var scale: float = side / (half_w * 2.0)
 	var origin := sz * 0.5
@@ -2004,23 +2002,8 @@ func _draw_real_bhopal_map(cn: Control) -> bool:
 		return origin + Vector2(wx, wz) * scale
 	cn.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.04, 0.06, 0.09))
 	var map_rect := Rect2(to_cn.call(-half_w, -half_w), Vector2(half_w * 2.0, half_w * 2.0) * scale)
-	cn.draw_rect(map_rect, Color(0.17, 0.24, 0.15))
-	# Upper Lake (same rectangle as the swimming zone)
-	var lake := Rect2(-msize * 0.48 - 148.0, 120.0 - 415.0, 296.0, 830.0)
-	var lake_r := Rect2(to_cn.call(lake.position.x, lake.position.y), lake.size * scale).intersection(map_rect)
-	cn.draw_rect(lake_r, Color(0.10, 0.36, 0.58))
-	# Buildings
-	var bcol := Color(0.72, 0.64, 0.48)
-	for b in blds:
-		if not is_instance_valid(b):
-			continue
-		var hv: Vector2 = b.get_meta("half", Vector2(4, 4))
-		var xf: Transform3D = b.global_transform
-		var pts := PackedVector2Array()
-		for c in [Vector3(-hv.x, 0, -hv.y), Vector3(hv.x, 0, -hv.y), Vector3(hv.x, 0, hv.y), Vector3(-hv.x, 0, hv.y)]:
-			var w: Vector3 = xf * c
-			pts.append(to_cn.call(w.x, w.z))
-		cn.draw_colored_polygon(pts, bcol)
+	# Real Old Bhopal (OpenStreetMap): lake, roads, buildings, landmarks.
+	RealMap.draw_map(cn, map_rect, sz.x >= 300.0, 10 if sz.x < 600.0 else 12)
 	# Flight corridor across the map
 	var corr: Array = _flight_corridor(cn)
 	cn.draw_dashed_line(corr[0], corr[1], UITheme.COL_GOLD, 1.5, 4.0)
@@ -2029,14 +2012,14 @@ func _draw_real_bhopal_map(cn: Control) -> bool:
 
 # Canvas endpoints of the drawn flight corridor (empty if no real map yet).
 func _flight_corridor(cn: Control) -> Array:
-	if get_tree().get_nodes_in_group("enterable_building").is_empty():
+	if RealMap.minimap_texture() == null:
 		return []
 	var sz := cn.size
-	var msize: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
-	var half_w: float = msize * 0.65
+	var half_w: float = RealMap.half()
 	var scale: float = (minf(sz.x, sz.y) - 8.0) / (half_w * 2.0)
 	var origin := sz * 0.5
-	return [origin + Vector2(-half_w, half_w * 0.55) * scale, origin + Vector2(half_w, -half_w * 0.55) * scale]
+	# Same line as GameManager._spawn_plane (+-0.48, -+0.25 of map_size 1000).
+	return [origin + Vector2(-480.0, 250.0) * scale, origin + Vector2(480.0, -250.0) * scale]
 
 # ---------------- lobby icons (vector-drawn, no image assets) ----------------
 static func _make_icon(kind: String, col: Color, sz: float) -> Control:
