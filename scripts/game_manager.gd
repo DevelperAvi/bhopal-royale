@@ -39,6 +39,7 @@ var next_zone_center: Vector3 = Vector3.ZERO
 var next_zone_radius: float = 400.0
 var map_root: Node3D
 var loot_crates: Array = []
+var building_loot_points: Array = [] # interior floor points of enterable buildings
 var combatants: Array = []
 var match_active: bool = false
 var match_started: bool = false
@@ -115,8 +116,12 @@ func _ready() -> void:
 	match_ended.connect(_on_match_ended)
 	SettingsManager.apply_graphics(_get_scene_root())
 	_refresh_caches()
-	_apply_visibility_lod(_get_scene_root())
-	_show_app_flow()
+	if not (OS.is_debug_build() and FileAccess.file_exists("user://bench_nolod")):
+		_apply_visibility_lod(_get_scene_root())
+	if OS.is_debug_build() and FileAccess.file_exists("user://bench"):
+		_run_benchmark()
+	else:
+		_show_app_flow()
 
 func set_graphics_preset(preset: String) -> void:
 	SettingsManager.set_quality_preset(preset)
@@ -299,6 +304,9 @@ func _load_map() -> void:
 		var packed: PackedScene = load(REAL_MAP_PATH)
 		map_root = packed.instantiate()
 		map_parent.add_child(map_root)
+		# Hollow out suitable OSM blocks into enterable buildings first, so
+		# they get box collisions (not trimesh) and doorways in the navmesh.
+		building_loot_points = EnterableBuildings.convert(map_root)
 		_generate_trimesh_collisions(map_root)
 		_build_real_map_ground_and_lake(map_root)
 	else:
@@ -311,7 +319,7 @@ func _load_map() -> void:
 		nav_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 		nav_mesh.cell_size = 0.5
 		nav_mesh.cell_height = 0.25
-		nav_mesh.agent_radius = 1.0
+		nav_mesh.agent_radius = 0.5 # bot capsule is 0.4; 1.0 closed every 2.2m doorway
 		nav_mesh.agent_height = 2.0
 		nav_mesh.agent_max_climb = 0.5
 		nav_region.navigation_mesh = nav_mesh
@@ -868,7 +876,13 @@ func _apply_zone_damage(delta: float) -> void:
 			c.take_damage(dmg)
 
 func _spawn_loot_crates() -> void:
-	for i in range(effective_loot_count):
+	# PUBG-style: about half the loot is indoors, in enterable buildings.
+	var indoor: Array = building_loot_points.duplicate()
+	indoor.shuffle()
+	var indoor_count: int = mini(indoor.size(), effective_loot_count / 2)
+	for i in range(indoor_count):
+		_spawn_crate(indoor[i])
+	for i in range(effective_loot_count - indoor_count):
 		var pos := get_random_safe_spawn(true)
 		_spawn_crate(pos)
 
@@ -968,3 +982,41 @@ func _apply_visibility_lod(root_node: Node) -> void:
 			count += 1
 	if OS.is_debug_build():
 		print("LOD: visibility ranges applied to %d meshes" % count)
+
+# ---------------- debug benchmark (repeatable perf measurement) ----------------
+# Enabled only in debug builds when user://bench exists, e.g.
+#   adb shell run-as com.example.bhopalroyale touch files/bench
+# Skips menus, drops the player on the ground at the densest part of the city
+# with a fixed view, then logs per-2s PERF lines plus a BENCH average.
+const BENCH_SPOT := Vector3(-556.5, 0.0, -486.9)
+const BENCH_YAW := 0.6
+
+func _run_benchmark() -> void:
+	seed(12345) # repeatable bot decisions between runs
+	begin_match("nawab_e_bhopal", "assault_rifle", "bhopal_royale")
+	await get_tree().create_timer(1.0).timeout
+	var p: Node = get_tree().get_first_node_in_group("player")
+	if not p:
+		return
+	if p.has_method("force_eject_from_plane"):
+		p.force_eject_from_plane()
+	var spot := get_safe_spawn_position(BENCH_SPOT.x, BENCH_SPOT.z, true)
+	p.global_position = spot + Vector3(0, 0.3, 0)
+	p.velocity = Vector3.ZERO
+	p.rotation.y = BENCH_YAW
+	# Keep the run steady: no zone damage, bots hold their current behaviour.
+	shrink_interval = 9999.0
+	safe_zone_radius = 99999.0
+	safe_zone_updated.emit(safe_zone_center, safe_zone_radius)
+	zone_countdown = 9999.0
+	await get_tree().create_timer(6.0).timeout
+	var samples: Array = []
+	for i in 10:
+		await get_tree().create_timer(1.0).timeout
+		samples.append(Engine.get_frames_per_second())
+	var sum := 0.0
+	for s in samples:
+		sum += float(s)
+	print("BENCH avg_fps=%.1f min=%d max=%d draws=%d objs=%d" % [sum / samples.size(), samples.min(), samples.max(),
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)])

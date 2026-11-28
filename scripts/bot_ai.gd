@@ -135,6 +135,13 @@ func _set_roam_target() -> void:
 	var angle := randf_range(0, TAU)
 	var dist := randf_range(0, safe_zone_radius * 0.75)
 	_roam_goal = safe_zone_center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
+	# Snap to the navmesh: random points inside the lake/buildings made the
+	# path query fail ("most reachable polygons" errors) every repath.
+	var nav_map := nav_agent.get_navigation_map()
+	if nav_map.is_valid() and NavigationServer3D.map_get_iteration_id(nav_map) > 0:
+		var snapped := NavigationServer3D.map_get_closest_point(nav_map, _roam_goal)
+		if snapped != Vector3.ZERO:
+			_roam_goal = snapped
 	nav_agent.target_position = _roam_goal
 
 var _half_rate_skip: bool = false

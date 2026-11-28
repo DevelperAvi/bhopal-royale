@@ -5,7 +5,13 @@ class_name BhopalMap
 
 var _pal: Dictionary = {}
 
+static var _palette_cache: Dictionary = {}
+
+# Cached: generating the procedural textures is slow and was repeated for
+# every caller (ground, map enhancement, enterable buildings).
 static func create_architecture_palette() -> Dictionary:
+	if not _palette_cache.is_empty():
+		return _palette_cache
 	var facade_mats: Array = []
 	var roof_mats: Array = []
 	var prop_mats: Dictionary = {}
@@ -148,13 +154,14 @@ static func create_architecture_palette() -> Dictionary:
 	gold.roughness = 0.25
 	prop_mats["gold"] = gold
 
-	return {
+	_palette_cache = {
 		"facade": facade_mats,
 		"roof": roof_mats,
 		"veg": veg_mat,
 		"ground": ground_mat,
 		"props": prop_mats
 	}
+	return _palette_cache
 
 static func create_ground_material() -> StandardMaterial3D:
 	return create_architecture_palette()["ground"]
