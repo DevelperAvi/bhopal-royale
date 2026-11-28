@@ -18,7 +18,10 @@ const DOOR_W := 2.2   # navmesh agent_radius is 1.0 → needs > 2.0 m
 const DOOR_H := 2.6
 const CEIL_Y := 3.2
 const MIN_RECT := 0.85
-const MAX_HEIGHT := 12.0
+# Tall blocks work too: the enterable room is the ground floor (ceiling at
+# CEIL_Y) and the storeys above stay closed. A 12 m cap left the dense city's
+# taller blocks solid, which players read as "can't enter buildings".
+const MAX_HEIGHT := 80.0
 const MIN_SIDE := 4.0
 const GROUND_Y := -0.05 # top of GameManager's BaseGround box
 const WIN_W := 1.4

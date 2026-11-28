@@ -106,7 +106,38 @@ func _init() -> void:
 		var after := signf((player.global_position - wp).dot(n))
 		var vaulted: bool = before > 0.0 and after < 0.0 and w2.broken and player.is_physics_processing()
 		print("FIXTEST vault inside=%s glass_broken=%s controls_back=%s" % [after < 0.0, w2.broken, player.is_physics_processing()])
-		fx_ok = closed_blocks and open_clear and glass_blocks and shot_clears and vaulted
+		# Walk through an open door with the joystick (the real player path).
+		var walked := 0
+		var walk_tries := 0
+		for bw in blds.slice(1, 9):
+			var dd: BuildingDoor = null
+			for c in bw.get_children():
+				if c is BuildingDoor:
+					dd = c
+			if dd == null:
+				continue
+			walk_tries += 1
+			dd.set_open(true)
+			for i in 30:
+				await physics_frame
+			var bxf: Transform3D = bw.global_transform
+			var out_dir: Vector3 = (bxf.basis * Vector3(0, 0, 1)).normalized()
+			var dc: Vector3 = dd.centre_world()
+			player.set_physics_process(true)
+			player.global_position = Vector3(dc.x, bxf.origin.y + 0.3, dc.z) + out_dir * 2.5
+			player.velocity = Vector3.ZERO
+			player.look_at(player.global_position - out_dir, Vector3.UP)
+			player.set_touch_move(Vector2(0, -1))
+			for i in 150:
+				await physics_frame
+			player.set_touch_move(Vector2.ZERO)
+			var depth: float = -(player.global_position - dc).dot(out_dir)
+			if depth > 1.0:
+				walked += 1
+			else:
+				print("  walk-fail depth=%.2f y=%.2f base_y=%.2f" % [depth, player.global_position.y, bxf.origin.y])
+		print("FIXTEST walk_in_through_door %d/%d" % [walked, walk_tries])
+		fx_ok = closed_blocks and open_clear and glass_blocks and shot_clears and vaulted and walked == walk_tries
 	pass_all = pass_all and fx_ok
 	print("RESULT: %s" % ("ALL PASS" if pass_all else "FAILURES"))
 	quit(0 if pass_all else 1)
