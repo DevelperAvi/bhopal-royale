@@ -85,6 +85,10 @@ var _slot_cards: Array = []  # Array of weapon card Control nodes (slots 0 and 1
 var _slots_row: Control
 var _left_box: Control
 var _med_btn: Button
+var _sprint_lock_armed: bool = false
+var _sprint_lock_lbl: Label
+var _loot_list: VBoxContainer
+var _loot_list_key: String = ""
 
 func bind_player(p: Node) -> void:
 	player = p
@@ -151,6 +155,17 @@ func _build() -> void:
 	_stick_bg.gui_input.connect(_on_stick_input)
 	_left_box.add_child(_stick_bg)
 	_register("stick", _stick_bg)
+
+	_sprint_lock_lbl = Label.new()
+	_sprint_lock_lbl.position = _pos("stick") + Vector2(10, -22)
+	_sprint_lock_lbl.size = Vector2(120, 18)
+	_sprint_lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sprint_lock_lbl.add_theme_font_size_override("font_size", 12)
+	_sprint_lock_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_sprint_lock_lbl.add_theme_constant_override("outline_size", 3)
+	_sprint_lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sprint_lock_lbl.visible = false
+	_left_box.add_child(_sprint_lock_lbl)
 
 	_stick_knob = Control.new()
 	_stick_knob.position = Vector2(50, 50)
@@ -280,6 +295,22 @@ func _build() -> void:
 			player.toggle_map()
 	)
 	add_child(_map_btn)
+
+	# PUBG-style nearby loot list (right-centre). Rows are rebuilt only when
+	# the set of crates in reach changes.
+	_loot_list = VBoxContainer.new()
+	_loot_list.anchor_left = 1.0
+	_loot_list.anchor_right = 1.0
+	_loot_list.anchor_top = 0.5
+	_loot_list.anchor_bottom = 0.5
+	_loot_list.offset_left = -370.0
+	_loot_list.offset_right = -170.0
+	_loot_list.offset_top = -205.0
+	_loot_list.offset_bottom = -40.0
+	_loot_list.alignment = BoxContainer.ALIGNMENT_END
+	_loot_list.add_theme_constant_override("separation", 4)
+	_loot_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_loot_list)
 
 	_slots_row = HBoxContainer.new()
 	_slots_row.anchor_left = 0.5
@@ -668,6 +699,11 @@ func sync_hud(p: Node) -> void:
 	if _mode_btn.visible:
 		_mode_btn.text = "AUTO" if p.fire_mode_auto.get("assault_rifle", true) else "SINGLE"
 	_bandage_btn.visible = (ms == 3)
+	if _sprint_lock_lbl:
+		var locked_now: bool = p.get("auto_run") == true
+		if _sprint_lock_lbl.get_meta("locked", false) != locked_now:
+			_sprint_lock_lbl.set_meta("locked", locked_now)
+			_refresh_sprint_lock_label()
 	if _med_btn:
 		_med_btn.visible = (ms == 3 or ms == 5)
 		_med_btn.text = "MED:%d" % p.medkits
@@ -736,12 +772,14 @@ func sync_hud(p: Node) -> void:
 				_crouch_btn.text = "CROUCH"
 			_jump_btn.text = "STAND" if (p.is_proning or p.is_crouching or p.get("is_sitting") == true) else "JUMP"
 			if p._nearby_interactable and is_instance_valid(p._nearby_interactable):
-				_use_btn.text = "DRIVE" if p._nearby_interactable.is_in_group("vehicle") else "PICK UP"
-				use_vis = true
+				if p._nearby_interactable.is_in_group("vehicle"):
+					_use_btn.text = "DRIVE"
+					use_vis = true
 			else:
 				pass
 
 	_use_btn.visible = use_vis
+	_sync_loot_list(p, ms)
 	if ms != 2:
 		_jump_btn.visible = true
 
@@ -782,6 +820,7 @@ func _on_stick_input(event: InputEvent) -> void:
 			_stick_knob.position = STICK_CENTER - Vector2(20, 20)
 			if player:
 				player.set_touch_move(Vector2.ZERO)
+				_release_sprint_lock()
 	elif event is InputEventScreenDrag and event.index == _stick_touch_index:
 		_update_stick(event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -793,12 +832,17 @@ func _on_stick_input(event: InputEvent) -> void:
 			_stick_knob.position = STICK_CENTER - Vector2(20, 20)
 			if player:
 				player.set_touch_move(Vector2.ZERO)
+				_release_sprint_lock()
 	elif event is InputEventMouseMotion and _stick_touch_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		_update_stick(event.position)
 
 func _update_stick(pos: Vector2) -> void:
-	var delta := pos - STICK_CENTER
-	delta = delta.limit_length(STICK_RADIUS)
+	var raw := pos - STICK_CENTER
+	# PUBG sprint lock: slide the thumb above the stick ring, release to lock.
+	_set_sprint_armed(raw.y < -STICK_RADIUS * 1.35 and absf(raw.x) < STICK_RADIUS * 0.9)
+	if _sprint_lock_lbl:
+		_sprint_lock_lbl.visible = raw.y < -STICK_RADIUS * 0.6 or _sprint_lock_armed or (player != null and player.get("auto_run") == true)
+	var delta := raw.limit_length(STICK_RADIUS)
 	_stick_knob.position = STICK_CENTER + delta - Vector2(20, 20)
 	if player:
 		player.set_touch_move(Vector2(delta.x / STICK_RADIUS, delta.y / STICK_RADIUS))
@@ -819,3 +863,80 @@ func _on_look_input(event: InputEvent) -> void:
 
 func _corner(btn: Control) -> int:
 	return int(btn.get_meta("corner", 20))
+
+func _set_sprint_armed(on: bool) -> void:
+	if on == _sprint_lock_armed:
+		return
+	_sprint_lock_armed = on
+	_refresh_sprint_lock_label()
+
+func _release_sprint_lock() -> void:
+	if _sprint_lock_armed and player:
+		player.set("auto_run", true)
+	_sprint_lock_armed = false
+	_refresh_sprint_lock_label()
+
+func _refresh_sprint_lock_label() -> void:
+	if not _sprint_lock_lbl:
+		return
+	var locked: bool = player != null and player.get("auto_run") == true
+	var hot := _sprint_lock_armed or locked
+	_sprint_lock_lbl.visible = hot
+	_sprint_lock_lbl.text = "SPRINT LOCKED" if locked and not _sprint_lock_armed else "▲ SPRINT LOCK"
+	_sprint_lock_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD if hot else Color(1, 1, 1, 0.55))
+
+func _sync_loot_list(p: Node, ms: int) -> void:
+	if not _loot_list:
+		return
+	var crates: Array = []
+	if (ms == 3 or ms == 5) and p.has_method("get_nearby_loot_crates"):
+		crates = p.get_nearby_loot_crates(5)
+	var key := ""
+	for c in crates:
+		key += str(c.get_instance_id()) + ","
+	if key == _loot_list_key:
+		return
+	_loot_list_key = key
+	for child in _loot_list.get_children():
+		_loot_list.remove_child(child)
+		child.queue_free()
+	for c in crates:
+		_loot_list.add_child(_make_loot_row(p, c))
+
+func _make_loot_row(p: Node, crate: Node) -> Button:
+	var main_type: String = str(crate.get("loot_type"))
+	var items: Array = []
+	var extras = crate.get("extra_loot")
+	if extras is Array and extras.size() > 0:
+		items = extras
+	else:
+		items = [main_type]
+	var label := ""
+	var accent: Color = UITheme.COL_NEUTRAL
+	if main_type == "airdrop":
+		label = "Open Care Package"
+		accent = UITheme.COL_DANGER
+	elif main_type == "death_crate":
+		label = "Loot Enemy Crate (%d)" % items.size()
+		accent = UITheme.COL_THROW
+	else:
+		var names: Array = []
+		for it in items.slice(0, 2):
+			names.append(p._loot_display_name(str(it)))
+		label = ", ".join(names)
+		if items.size() > 2:
+			label += " +%d" % (items.size() - 2)
+		if str(items[0]) in p.WEAPON_TABLE:
+			accent = UITheme.COL_GOLD
+	var btn := Button.new()
+	btn.text = label
+	btn.custom_minimum_size = Vector2(200, 30)
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	UITheme.apply_action_button(btn, accent, 6, 12)
+	btn.pressed.connect(func():
+		if _edit_mode or not is_instance_valid(crate):
+			return
+		if p.pickup_crate(crate):
+			_loot_list_key = "" # force a refresh on next sync
+	)
+	return btn

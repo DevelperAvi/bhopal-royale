@@ -83,5 +83,19 @@ func _init() -> void:
 	else:
 		print("PASS auto_pickup=false respected")
 
+	# 6) Nearby-loot list sees a crate auto pick-up skipped, and tapping it
+	#    (pickup_crate) performs the manual gun swap.
+	player.auto_pickup = true
+	var swap: Node = spawn.call("sniper")
+	player._auto_pickup_timer = 0.0
+	player._auto_pickup_tick(0.3)
+	var listed: Array = player.get_nearby_loot_crates(5)
+	if not listed.has(swap):
+		push_error("FAIL sniper crate missing from nearby list"); ok = false
+	elif not player.pickup_crate(swap) or not player.weapon_slots.has("sniper"):
+		push_error("FAIL manual pickup_crate swap: %s" % [player.weapon_slots]); ok = false
+	else:
+		print("PASS nearby list + manual swap: %s" % [player.weapon_slots])
+
 	print("RESULT: %s" % ("ALL PASS" if ok else "FAILURES"))
 	quit(0 if ok else 1)

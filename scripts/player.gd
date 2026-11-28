@@ -2642,19 +2642,50 @@ func _interact() -> void:
 	if not target or not is_instance_valid(target):
 		return
 	if target.is_in_group("loot_crate") and game_manager:
-		if game_manager.has_method("collect_loot_bundle"):
-			var items: Array = game_manager.collect_loot_bundle(target)
-			for item in items:
-				_apply_loot(str(item))
-			if items.size() > 0:
-				_footstep_audio.burst(420.0, 0.08, 0.25, false)
-		else:
-			var loot_type: String = game_manager.collect_loot(target)
-			if loot_type != "":
-				_apply_loot(loot_type)
-				_footstep_audio.burst(420.0, 0.08, 0.25, false)
+		pickup_crate(target)
 	elif target.is_in_group("vehicle"):
 		target.enter(self)
+
+# Picks up everything in one specific crate (used by the interact key and
+# the touch HUD's nearby-loot list). Returns false if it's out of reach.
+func pickup_crate(crate: Node) -> bool:
+	if not game_manager or not is_instance_valid(crate) or crate.is_queued_for_deletion():
+		return false
+	if move_state != MoveState.GROUND and move_state != MoveState.SWIMMING:
+		return false
+	if global_position.distance_to(crate.global_position) > interact_range + 0.5:
+		return false
+	var items: Array = []
+	if game_manager.has_method("collect_loot_bundle"):
+		items = game_manager.collect_loot_bundle(crate)
+	else:
+		var lt: String = game_manager.collect_loot(crate)
+		if lt != "":
+			items = [lt]
+	for item in items:
+		_apply_loot(str(item))
+		_show_pickup(str(item))
+	if items.size() > 0:
+		_footstep_audio.burst(420.0, 0.08, 0.25, false)
+	return items.size() > 0
+
+# Crates in reach that the touch HUD should list, nearest first.
+func get_nearby_loot_crates(max_count: int = 5) -> Array:
+	var out: Array = []
+	if not game_manager:
+		return out
+	var crates: Array = game_manager.get_cached_crates() if game_manager.has_method("get_cached_crates") else get_tree().get_nodes_in_group("loot_crate")
+	for c in crates:
+		if not is_instance_valid(c) or c.is_queued_for_deletion():
+			continue
+		var d := global_position.distance_to(c.global_position)
+		if d <= interact_range:
+			out.append([d, c])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	var res: Array = []
+	for pair in out.slice(0, max_count):
+		res.append(pair[1])
+	return res
 
 func set_starting_loadout(weapon_id: String) -> void:
 	if weapon_id in WEAPON_TABLE and weapon_id != "unarmed":
@@ -3068,14 +3099,15 @@ func _show_pickup(item: String) -> void:
 		return
 	if _pickup_feed == null or not is_instance_valid(_pickup_feed):
 		_pickup_feed = VBoxContainer.new()
-		_pickup_feed.anchor_left = 1.0
-		_pickup_feed.anchor_right = 1.0
+		# Left-centre, clear of the peek buttons; the right side holds the loot list.
+		_pickup_feed.anchor_left = 0.0
+		_pickup_feed.anchor_right = 0.0
 		_pickup_feed.anchor_top = 0.5
 		_pickup_feed.anchor_bottom = 0.5
-		_pickup_feed.offset_left = -330.0
-		_pickup_feed.offset_right = -150.0
-		_pickup_feed.offset_top = -150.0
-		_pickup_feed.offset_bottom = -20.0
+		_pickup_feed.offset_left = 24.0
+		_pickup_feed.offset_right = 214.0
+		_pickup_feed.offset_top = -200.0
+		_pickup_feed.offset_bottom = -40.0
 		_pickup_feed.alignment = BoxContainer.ALIGNMENT_END
 		_pickup_feed.add_theme_constant_override("separation", 3)
 		_pickup_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
