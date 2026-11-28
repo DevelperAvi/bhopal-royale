@@ -665,6 +665,9 @@ func _snap_to_ground() -> void:
 		global_position = gm.get_safe_spawn_position(global_position.x, global_position.z, true) + Vector3(0, 0.22, 0)
 
 func _physics_process(delta: float) -> void:
+	_physics_process_impl(delta)
+
+func _physics_process_impl(delta: float) -> void:
 	# Tick impact cooldowns
 	for k in _impact_cooldowns.keys():
 		_impact_cooldowns[k] = float(_impact_cooldowns[k]) - delta

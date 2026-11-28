@@ -157,16 +157,27 @@ func _apply_map_biome(map_id: String) -> void:
 	if not world_env or not world_env.environment:
 		return
 	var env: Environment = world_env.environment
+	var sky_mat: ProceduralSkyMaterial = env.sky.sky_material as ProceduralSkyMaterial if env.sky else null
+	env.fog_enabled = true
 	if map_id == "van_vihar":
-		env.fog_enabled = true
+		# Dense jungle: exponential fog, green-tinted sky and ambient.
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_light_color = Color(0.45, 0.55, 0.35)
 		env.fog_density = 0.012
 		env.ambient_light_color = Color(0.5, 0.65, 0.45)
-		env.background_color = Color(0.30, 0.38, 0.28)
+		if sky_mat:
+			sky_mat.sky_top_color = Color(0.30, 0.42, 0.34)
+			sky_mat.sky_horizon_color = Color(0.45, 0.55, 0.35)
+			sky_mat.ground_horizon_color = Color(0.45, 0.55, 0.35)
 	else:
-		env.fog_enabled = false
+		# Clear Bhopal day: light distance haze that matches the sky horizon.
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_light_color = Color(0.72, 0.80, 0.88)
 		env.ambient_light_color = Color(1, 1, 1)
-		env.background_color = Color(0.55, 0.75, 0.95)
+		if sky_mat:
+			sky_mat.sky_top_color = Color(0.26, 0.48, 0.82)
+			sky_mat.sky_horizon_color = Color(0.72, 0.80, 0.88)
+			sky_mat.ground_horizon_color = Color(0.72, 0.80, 0.88)
 
 func _show_character_select() -> void:
 	get_tree().paused = true
@@ -201,7 +212,39 @@ func _start_match() -> void:
 		player.refresh_input_mode()
 	alive_count_changed.emit(alive_count)
 
+var _perf_log_timer: float = 2.0
+static var _prof: Dictionary = {}
+static var _prof_ticks: int = 0
+
+static func prof_add(key: String, usec: int) -> void:
+	_prof[key] = int(_prof.get(key, 0)) + usec
+
+func _physics_process(_delta: float) -> void:
+	_prof_ticks += 1
+
+func _log_perf(delta: float) -> void:
+	_perf_log_timer -= delta
+	if _perf_log_timer > 0.0:
+		return
+	_perf_log_timer = 2.0
+	print("PERF nav=%.1fms fps=%d proc=%.1fms phys=%.1fms draws=%d prims=%d objs=%d nodes=%d vp=%s scale=%.2f" % [
+		Performance.get_monitor(Performance.TIME_NAVIGATION_PROCESS) * 1000.0,
+		Engine.get_frames_per_second(),
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+		Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+		str(get_viewport().get_visible_rect().size),
+		get_viewport().scaling_3d_scale])
+
 func _process(delta: float) -> void:
+	if OS.is_debug_build():
+		_log_perf(delta)
+	_process_match(delta)
+
+func _process_match(delta: float) -> void:
 	if not match_active:
 		return
 	match_elapsed += delta
@@ -303,10 +346,15 @@ func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 	var lplane := PlaneMesh.new()
 	lplane.size = Vector2(360.0, 900.0)
 	lake_mesh.mesh = lplane
-	lake_mesh.position = Vector3(-map_size * 0.48, -0.02, 120.0)
+	# Surface sits at boat WATER_LEVEL (0.16) so it is clearly above the ground
+	# and the OSM vegetation patch that used to hide it (was at -0.02).
+	lake_mesh.position = Vector3(-map_size * 0.48, 0.15, 120.0)
+	lake_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(0.10, 0.42, 0.72, 0.85)
-	lmat.roughness = 0.2
+	lmat.albedo_color = Color(0.09, 0.33, 0.47, 0.9)
+	lmat.roughness = 0.06
+	lmat.metallic = 0.15
+	lmat.metallic_specular = 0.8
 	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	lake_mesh.material_override = lmat
 	parent.add_child(lake_mesh)

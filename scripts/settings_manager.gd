@@ -24,6 +24,7 @@ static var camera_fov: float = 75.0
 static var ads_hold_mode: bool = true
 static var lean_hold_mode: bool = true
 static var auto_run: bool = false
+static var auto_pickup: bool = true
 static var touch_hud_scale: float = 1.0
 static var touch_hud_opacity: float = 1.0
 
@@ -68,6 +69,7 @@ static func load_settings() -> void:
 	ads_hold_mode = bool(cfg.get_value("controls", "ads_hold_mode", ads_hold_mode))
 	lean_hold_mode = bool(cfg.get_value("controls", "lean_hold_mode", lean_hold_mode))
 	auto_run = bool(cfg.get_value("controls", "auto_run", auto_run))
+	auto_pickup = bool(cfg.get_value("controls", "auto_pickup", auto_pickup))
 	touch_hud_scale = float(cfg.get_value("controls", "touch_hud_scale", touch_hud_scale))
 	touch_hud_opacity = float(cfg.get_value("controls", "touch_hud_opacity", touch_hud_opacity))
 
@@ -95,6 +97,7 @@ static func save_settings() -> void:
 	cfg.set_value("controls", "ads_hold_mode", ads_hold_mode)
 	cfg.set_value("controls", "lean_hold_mode", lean_hold_mode)
 	cfg.set_value("controls", "auto_run", auto_run)
+	cfg.set_value("controls", "auto_pickup", auto_pickup)
 	cfg.set_value("controls", "touch_hud_scale", touch_hud_scale)
 	cfg.set_value("controls", "touch_hud_opacity", touch_hud_opacity)
 
@@ -117,6 +120,7 @@ static func apply_to_player(player: Node) -> void:
 	player.set("gyro_enabled", gyro_enabled)
 	player.set("gyro_sensitivity", gyro_sensitivity)
 	player.set("auto_run", auto_run)
+	player.set("auto_pickup", auto_pickup)
 	var cur_fov: Variant = player.get("camera_default_fov")
 	if cur_fov != null:
 		player.set("camera_default_fov", camera_fov)
@@ -142,6 +146,13 @@ static func apply_graphics(scene_root: Node) -> void:
 	var cam: Node = scene_root.get_node_or_null("Player/SpringArm3D/Camera3D")
 	if cam:
 		cam.set("far", draw_distance)
+	# Haze fades fully into the sky colour right at the draw distance, so
+	# geometry beyond camera.far never visibly pops in/out.
+	var we: Node = scene_root.get_node_or_null("WorldEnvironment")
+	if we and we.get("environment"):
+		var env: Environment = we.get("environment")
+		env.fog_depth_end = draw_distance * 0.95
+		env.fog_depth_begin = draw_distance * 0.35
 	set_show_fps(show_fps, scene_root)
 
 static func set_quality_preset(preset: String) -> void:

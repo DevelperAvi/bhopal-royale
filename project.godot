@@ -167,19 +167,23 @@ toggle_inventory={
 }
 toggle_map={
 "deadzone": 0.5,
-"events": [Object(InputEventKey,"keycode":77,"physical_keycode":0,"key_label":0,"unicode":109,"pressed":true)]
+"events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":16,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":true,"keycode":77,"physical_keycode":0,"key_label":0,"unicode":109,"location":0,"echo":false,"script":null)
+]
 }
 cycle_throwable={
 "deadzone": 0.5,
-"events": [Object(InputEventKey,"keycode":52,"physical_keycode":0,"key_label":0,"unicode":52,"pressed":true)]
+"events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":16,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":true,"keycode":52,"physical_keycode":0,"key_label":0,"unicode":52,"location":0,"echo":false,"script":null)
+]
 }
 use_boost={
 "deadzone": 0.5,
-"events": [Object(InputEventKey,"keycode":53,"physical_keycode":0,"key_label":0,"unicode":53,"pressed":true)]
+"events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":16,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":true,"keycode":53,"physical_keycode":0,"key_label":0,"unicode":53,"location":0,"echo":false,"script":null)
+]
 }
 settings_menu={
 "deadzone": 0.5,
-"events": [Object(InputEventKey,"keycode":79,"physical_keycode":0,"key_label":0,"unicode":111,"pressed":true)]
+"events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":16,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":true,"keycode":79,"physical_keycode":0,"key_label":0,"unicode":111,"location":0,"echo":false,"script":null)
+]
 }
 
 [input_devices]
@@ -192,3 +196,8 @@ rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+common/max_physics_steps_per_frame=3

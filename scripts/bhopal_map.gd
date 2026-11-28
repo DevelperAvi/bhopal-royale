@@ -72,36 +72,59 @@ static func create_architecture_palette() -> Dictionary:
 		rmat.uv1_scale = Vector3(0.12, 0.12, 0.12)
 		roof_mats.append(rmat)
 
-	var vimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in range(64):
-		for x in range(64):
-			var g_var := sin(float(x) * 0.6) * cos(float(y) * 0.8) * 0.05
-			vimg.set_pixel(x, y, Color(0.16 + g_var * 0.3, 0.48 + g_var, 0.14 + g_var * 0.2))
+	# Park/vegetation patches: lush seamless noise (the old sin*cos pattern
+	# read as a bright checkerboard from a distance).
+	var vnoise := FastNoiseLite.new()
+	vnoise.seed = 1203
+	vnoise.frequency = 0.05
+	vnoise.fractal_octaves = 3
+	var vimg := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var veg_dark := Color(0.17, 0.33, 0.13)
+	var veg_light := Color(0.30, 0.46, 0.18)
+	for y in range(128):
+		for x in range(128):
+			var vx := float(x) / 128.0 * TAU
+			var vy := float(y) / 128.0 * TAU
+			var vn := vnoise.get_noise_3d(cos(vx) * 18.0, sin(vx) * 18.0, cos(vy) * 18.0 + sin(vy) * 6.0) * 0.5 + 0.5
+			vimg.set_pixel(x, y, veg_dark.lerp(veg_light, clampf(vn * 1.5 - 0.2, 0.0, 1.0)))
 	vimg.generate_mipmaps()
 	var veg_mat := StandardMaterial3D.new()
 	veg_mat.albedo_texture = ImageTexture.create_from_image(vimg)
-	veg_mat.roughness = 0.92
+	veg_mat.roughness = 0.95
 	veg_mat.uv1_triplanar = true
 	veg_mat.uv1_world_triplanar = true
-	veg_mat.uv1_scale = Vector3(0.15, 0.15, 0.15)
+	veg_mat.uv1_scale = Vector3(0.05, 0.05, 0.05)
 
-	var gimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in range(64):
-		for x in range(64):
-			var c := Color(0.28, 0.27, 0.24)
-			if x % 32 < 2 or y % 32 < 2:
-				c = Color(0.24, 0.23, 0.21)
-			else:
-				var d := sin(float(x) * 1.1) * cos(float(y) * 1.3) * 0.02
-				c = Color(c.r + d, c.g + d, c.b + d)
-			gimg.set_pixel(x, y, c)
+	# Natural ground: seamless noise blends grass greens with dry Bhopal earth,
+	# plus fine grain, instead of a grey concrete grid.
+	var gnoise := FastNoiseLite.new()
+	gnoise.seed = 4471
+	gnoise.frequency = 0.035
+	gnoise.fractal_octaves = 4
+	var fine := FastNoiseLite.new()
+	fine.seed = 991
+	fine.frequency = 0.35
+	var gimg := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var grass_a := Color(0.33, 0.44, 0.20)
+	var grass_b := Color(0.42, 0.50, 0.24)
+	var earth := Color(0.52, 0.43, 0.30)
+	for y in range(128):
+		for x in range(128):
+			# 4D-torus sampling makes the 128px tile seamless.
+			var ax := float(x) / 128.0 * TAU
+			var ay := float(y) / 128.0 * TAU
+			var n := gnoise.get_noise_3d(cos(ax) * 20.0, sin(ax) * 20.0, cos(ay) * 20.0 + sin(ay) * 7.0) * 0.5 + 0.5
+			var f := fine.get_noise_2d(float(x), float(y)) * 0.06
+			var c: Color = grass_a.lerp(grass_b, clampf(n * 1.6, 0.0, 1.0))
+			c = c.lerp(earth, smoothstep(0.55, 0.78, n))
+			gimg.set_pixel(x, y, Color(clampf(c.r + f, 0, 1), clampf(c.g + f, 0, 1), clampf(c.b + f * 0.6, 0, 1)))
 	gimg.generate_mipmaps()
 	var ground_mat := StandardMaterial3D.new()
 	ground_mat.albedo_texture = ImageTexture.create_from_image(gimg)
-	ground_mat.roughness = 0.94
+	ground_mat.roughness = 0.96
 	ground_mat.uv1_triplanar = true
 	ground_mat.uv1_world_triplanar = true
-	ground_mat.uv1_scale = Vector3(0.1, 0.1, 0.1)
+	ground_mat.uv1_scale = Vector3(0.04, 0.04, 0.04)
 
 	var tank := StandardMaterial3D.new()
 	tank.albedo_color = Color(0.10, 0.11, 0.13)

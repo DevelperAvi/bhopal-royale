@@ -38,6 +38,9 @@ func _ready() -> void:
 		_playback = get_stream_playback() as AudioStreamGeneratorPlayback
 
 func _process(_delta: float) -> void:
+	_process_impl(_delta)
+
+func _process_impl(_delta: float) -> void:
 	if continuous and _playback:
 		var avail: int = _playback.get_frames_available()
 		if avail > 0:

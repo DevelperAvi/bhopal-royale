@@ -129,6 +129,9 @@ func setup(type: String, extras: Array = []) -> void:
 	add_child(shape)
 
 func _process(delta: float) -> void:
+	_process_impl(delta)
+
+func _process_impl(delta: float) -> void:
 	if loot_type == "airdrop" or loot_type == "death_crate":
 		if _smoke_col:
 			_bob_phase += delta * 2.0

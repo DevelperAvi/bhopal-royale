@@ -39,6 +39,11 @@ var _heal_timer: float = 0.0
 var _strafe_dir: float = 1.0
 var _strafe_timer: float = 0.0
 var _anim_phase: float = 0.0
+var _anim_skip: int = 0
+var _steer_timer: float = 0.0
+var _steer_cache_dir: Vector3 = Vector3.ZERO
+var _steer_cache_out: Vector3 = Vector3.ZERO
+var _bot_lod_offset: int = randi() % 4
 var _skydive_delay: float = 0.0
 var _parachute_time: float = 0.0
 var _parachute_stalled_time: float = 0.0
@@ -132,7 +137,26 @@ func _set_roam_target() -> void:
 	_roam_goal = safe_zone_center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
 	nav_agent.target_position = _roam_goal
 
+var _half_rate_skip: bool = false
+var _far_tick: bool = false
+const HALF_RATE_DIST := 80.0
+
 func _physics_process(delta: float) -> void:
+	# Far-away ground bots simulate on alternate ticks with a doubled step
+	# (same distance covered, half the CPU). Staggered by LOD offset so the
+	# skipped bots are spread across both ticks.
+	_far_tick = false
+	if move_state == MoveState.GROUND:
+		var cam := get_viewport().get_camera_3d()
+		if cam and cam.global_position.distance_squared_to(global_position) > HALF_RATE_DIST * HALF_RATE_DIST:
+			_half_rate_skip = not _half_rate_skip
+			if _half_rate_skip == bool(_bot_lod_offset % 2):
+				return
+			_far_tick = true
+			delta *= 2.0
+	_physics_process_impl(delta)
+
+func _physics_process_impl(delta: float) -> void:
 	_fire_timer = max(0.0, _fire_timer - delta)
 	_repath_timer -= delta
 
@@ -175,14 +199,35 @@ func _physics_process(delta: float) -> void:
 		TacState.HEAL:
 			_do_heal(delta)
 
-	move_and_slide()
+	if _far_tick:
+		# move_and_slide() integrates with the engine's fixed step; double the
+		# velocity for this call so a half-rate bot still covers full distance.
+		velocity *= 2.0
+		move_and_slide()
+		velocity *= 0.5
+	else:
+		move_and_slide()
 
 	var flat_speed: float = Vector2(velocity.x, velocity.z).length()
 	var moving := flat_speed > 0.3
 	if moving:
 		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
 	var taking_cover: bool = (tac_state == TacState.TAKE_COVER)
-	Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover)
+	# Animation LOD: full rate up close, every 2nd tick mid-range, every 4th far,
+	# none past 220m (bot is a few pixels tall) or when off-screen.
+	var cam := get_viewport().get_camera_3d()
+	var step := 1
+	if cam:
+		var d2: float = cam.global_position.distance_squared_to(global_position)
+		if d2 > 220.0 * 220.0 or not cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)):
+			step = 0
+		elif d2 > 90.0 * 90.0:
+			step = 4
+		elif d2 > 35.0 * 35.0:
+			step = 2
+	_anim_skip += 1
+	if step > 0 and (_anim_skip + _bot_lod_offset) % step == 0:
+		Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover)
 
 # ---------- plane / skydive ----------
 
@@ -366,6 +411,17 @@ func _decide_state() -> void:
 func _steer_avoiding_obstacles(desired_dir: Vector3) -> Vector3:
 	if desired_dir.length_squared() < 0.01:
 		return Vector3.ZERO
+	# Re-use the last avoidance result for ~0.15s while heading the same way:
+	# one ray per bot per physics tick was a measurable chunk of the mobile frame.
+	_steer_timer -= get_physics_process_delta_time()
+	if _steer_timer > 0.0 and desired_dir.dot(_steer_cache_dir) > 0.97:
+		return _steer_cache_out
+	_steer_timer = 0.15
+	_steer_cache_dir = desired_dir
+	_steer_cache_out = _steer_raycast(desired_dir)
+	return _steer_cache_out
+
+func _steer_raycast(desired_dir: Vector3) -> Vector3:
 	var space := get_world_3d().direct_space_state
 	var origin := global_position + Vector3(0, 0.9, 0)
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * 2.5)

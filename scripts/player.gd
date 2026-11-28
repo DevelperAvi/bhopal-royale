@@ -82,6 +82,9 @@ var armor: float = 0.0
 var armor_capacity: float = 0.0
 var helmet: float = 0.0
 var helmet_capacity: float = 0.0
+var auto_pickup: bool = true
+var _auto_pickup_timer: float = 0.0
+var _pickup_feed: VBoxContainer = null
 var throwables: Dictionary = {"frag": 0, "smoke": 0, "flashbang": 0}
 var active_throwable: String = "frag"
 var kills: int = 0
@@ -184,6 +187,8 @@ var _parachute_audio: AudioSynth
 
 var _hud_root: Control
 var _bottom_center: VBoxContainer
+var _map_hint: Label = null
+var _key_hint_re: RegEx = null
 var _hp_bar: ProgressBar
 var _armor_bar: ProgressBar
 var _boost_bar: ProgressBar
@@ -550,7 +555,8 @@ func _build_hud() -> void:
 	_radar.draw.connect(_draw_radar)
 	_hud_root.add_child(_radar)
 
-	var map_hint := Label.new()
+	_map_hint = Label.new()
+	var map_hint := _map_hint
 	map_hint.anchor_left = 1.0
 	map_hint.anchor_top = 0.0
 	map_hint.anchor_right = 1.0
@@ -611,7 +617,7 @@ func _build_hud() -> void:
 	_breath_bar = ProgressBar.new()
 	_breath_bar.max_value = 100.0
 	_breath_bar.value = 100.0
-	_breath_bar.custom_minimum_size = Vector2(320, 6)
+	_breath_bar.custom_minimum_size = Vector2(300, 4)
 	_breath_bar.visible = false
 	UITheme.style_progress_bar(_breath_bar, Color(0.2, 0.85, 1.0), 4)
 	_bottom_center.add_child(_breath_bar)
@@ -619,28 +625,30 @@ func _build_hud() -> void:
 	_boost_bar = ProgressBar.new()
 	_boost_bar.max_value = 100.0
 	_boost_bar.value = 0.0
-	_boost_bar.custom_minimum_size = Vector2(320, 7)
+	_boost_bar.custom_minimum_size = Vector2(300, 4)
 	UITheme.style_progress_bar(_boost_bar, Color(1.0, 0.62, 0.12), 4)
 	_bottom_center.add_child(_boost_bar)
 
 	_hp_bar = ProgressBar.new()
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = hp
-	_hp_bar.custom_minimum_size = Vector2(320, 18)
-	UITheme.style_progress_bar(_hp_bar, UITheme.COL_HEAL, 8)
+	_hp_bar.custom_minimum_size = Vector2(300, 11)
+	UITheme.style_progress_bar(_hp_bar, Color(0.95, 0.95, 0.95), 3)
 	_bottom_center.add_child(_hp_bar)
 
 	_armor_bar = ProgressBar.new()
 	_armor_bar.max_value = 100.0
 	_armor_bar.value = armor
-	_armor_bar.custom_minimum_size = Vector2(320, 12)
-	UITheme.style_progress_bar(_armor_bar, UITheme.COL_UTILITY, 6)
+	_armor_bar.visible = armor > 0.5
+	_armor_bar.custom_minimum_size = Vector2(300, 5)
+	UITheme.style_progress_bar(_armor_bar, UITheme.COL_UTILITY, 2)
 	_bottom_center.add_child(_armor_bar)
 
 	_stamina_bar = ProgressBar.new()
 	_stamina_bar.max_value = max_stamina
 	_stamina_bar.value = stamina
-	_stamina_bar.custom_minimum_size = Vector2(320, 8)
+	_stamina_bar.visible = stamina < max_stamina - 0.5
+	_stamina_bar.custom_minimum_size = Vector2(300, 4)
 	UITheme.style_progress_bar(_stamina_bar, UITheme.COL_GOLD, 4)
 	_bottom_center.add_child(_stamina_bar)
 
@@ -740,12 +748,12 @@ func _draw_radar() -> void:
 	_radar.draw_arc(center, r, 0, TAU, 48, Color(0.8, 0.9, 1.0, 0.4), 1.5)
 
 	var zone_offset := Vector2(safe_zone_center.x - global_position.x, safe_zone_center.z - global_position.z) * scale
-	_radar.draw_circle(center + zone_offset, safe_zone_radius * scale, Color(0.2, 0.9, 1.0, 0.14))
-	_radar.draw_arc(center + zone_offset, safe_zone_radius * scale, 0, TAU, 48, Color(0.2, 0.9, 1.0, 0.9), 2.0)
+	# Zone rings are clipped to the radar disc (they used to spill across the HUD).
+	_draw_clipped_ring(center, r, center + zone_offset, safe_zone_radius * scale, Color(0.2, 0.9, 1.0, 0.9), 2.0)
 
 	if next_zone_radius > 0.0 and next_zone_radius < safe_zone_radius:
 		var next_off := Vector2(next_zone_center.x - global_position.x, next_zone_center.z - global_position.z) * scale
-		_radar.draw_arc(center + next_off, next_zone_radius * scale, 0, TAU, 48, Color(1.0, 1.0, 1.0, 0.75), 1.2)
+		_draw_clipped_ring(center, r, center + next_off, next_zone_radius * scale, Color(1.0, 1.0, 1.0, 0.75), 1.2)
 
 	if game_manager:
 		var rzs = game_manager.get("active_redzones")
@@ -882,24 +890,32 @@ func _refresh_hud(delta: float = 0.0) -> void:
 	if not _hp_bar:
 		return
 	var touch_on := _touch_hud != null and _touch_hud.visible
-	_bottom_center.offset_bottom = -78.0 if touch_on else -18.0
-	_bottom_center.offset_top = -230.0 if touch_on else -170.0
+	var __ob: float = -78.0 if touch_on else -18.0
+	if _bottom_center.offset_bottom != __ob:
+		_bottom_center.offset_bottom = __ob
+		_bottom_center.offset_top = -230.0 if touch_on else -170.0
 	_slots_label.visible = not touch_on
+	_weapon_label.visible = not touch_on
+	if _map_hint:
+		_map_hint.visible = not touch_on
 
 	_hp_bar.value = hp
 	var hp_frac: float = hp / max(max_hp, 1.0)
-	var hp_col: Color = UITheme.COL_HEAL if hp_frac > 0.5 else (UITheme.COL_THROW if hp_frac > 0.25 else UITheme.COL_DANGER)
+	var hp_col: Color = Color(0.95, 0.95, 0.95) if hp_frac > 0.5 else (UITheme.COL_THROW if hp_frac > 0.25 else UITheme.COL_DANGER)
 	var hp_fill: StyleBoxFlat = _hp_bar.get_theme_stylebox("fill")
 	if hp_fill and hp_fill.bg_color != hp_col:
-		UITheme.style_progress_bar(_hp_bar, hp_col, 8)
+		UITheme.style_progress_bar(_hp_bar, hp_col, 3)
 	if _breath_bar:
 		_breath_bar.visible = (move_state == MoveState.SWIMMING and breath < 99.5)
 		_breath_bar.value = breath
 	if _boost_bar:
 		_boost_bar.value = boost
+		_boost_bar.visible = boost > 0.5
 	_armor_bar.max_value = max(armor_capacity, 1.0)
 	_armor_bar.value = armor
+	_armor_bar.visible = armor > 0.5
 	_stamina_bar.value = stamina
+	_stamina_bar.visible = stamina < max_stamina - 0.5
 
 	if _fps_label:
 		_fps_label.visible = show_fps
@@ -945,10 +961,10 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		_outside_zone = dist_zone > safe_zone_radius
 		if _outside_zone and not is_airborne_immune():
 			_zone_label.text = "OUTSIDE SAFE ZONE! (%.0fm)" % (dist_zone - safe_zone_radius)
-			_zone_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35))
+			_set_label_color(_zone_label, Color(1.0, 0.35, 0.35))
 		else:
 			_zone_label.text = "Zone Phase %d | Shrink in %ds" % [game_manager.zone_phase + 1, int(ceil(game_manager.zone_countdown))]
-			_zone_label.add_theme_color_override("font_color", Color(0.5, 0.92, 1.0))
+			_set_label_color(_zone_label, Color(0.5, 0.92, 1.0))
 
 	if _zone_vignette:
 		var target_z := 0.22 if (_outside_zone and not is_airborne_immune()) else 0.0
@@ -1001,6 +1017,8 @@ func _refresh_hud(delta: float = 0.0) -> void:
 			else:
 				_prompt_label.text = ""
 
+	if touch_on and _prompt_label.text != "":
+		_prompt_label.text = _touch_prompt(_prompt_label.text)
 	if _touch_hud:
 		_touch_hud.sync_hud(self)
 
@@ -1935,6 +1953,9 @@ func _toggle_pause_menu() -> void:
 # ---------- movement states ----------
 
 func _physics_process(delta: float) -> void:
+	_physics_process_impl(delta)
+
+func _physics_process_impl(delta: float) -> void:
 	_fire_timer = max(0.0, _fire_timer - delta)
 	_equip_timer = max(0.0, _equip_timer - delta)
 	_bloom = max(0.0, _bloom - delta * 2.2)
@@ -2018,6 +2039,7 @@ func _physics_process(delta: float) -> void:
 			_process_parachute(delta)
 		MoveState.GROUND:
 			_process_ground(delta)
+			_auto_pickup_tick(delta)
 	_refresh_hud(delta)
 
 func _is_in_deep_water() -> bool:
@@ -2912,3 +2934,177 @@ func _die() -> void:
 		game_manager.kill_feed.emit("%s eliminated %s" % [killer_name, display_name])
 		game_manager.report_death(self)
 	queue_free()
+
+func _set_label_color(lbl: Label, col: Color) -> void:
+	if lbl.get_meta("_col", Color.TRANSPARENT) != col:
+		lbl.set_meta("_col", col)
+		lbl.add_theme_color_override("font_color", col)
+
+# Draws a circle outline on the radar, keeping only the parts inside the radar disc.
+func _draw_clipped_ring(disc_c: Vector2, disc_r: float, c: Vector2, rad: float, col: Color, width: float) -> void:
+	if rad <= 0.0 or c.distance_to(disc_c) - rad > disc_r or rad - c.distance_to(disc_c) > disc_r:
+		return # ring entirely outside the disc, or the disc lies fully inside the ring
+	var segs := 96
+	var prev := c + Vector2(rad, 0)
+	var prev_in := prev.distance_to(disc_c) <= disc_r
+	for i in range(1, segs + 1):
+		var a := TAU * float(i) / float(segs)
+		var pt := c + Vector2(cos(a), sin(a)) * rad
+		var pt_in := pt.distance_to(disc_c) <= disc_r
+		if prev_in and pt_in:
+			_radar.draw_line(prev, pt, col, width)
+		prev = pt
+		prev_in = pt_in
+
+# Touch players have no keyboard: strip "[F]" / "[F / SPACE]" key hints and keep
+# long status lines (e.g. vehicle readout) to their first three parts.
+func _touch_prompt(t: String) -> String:
+	if _key_hint_re == null:
+		_key_hint_re = RegEx.new()
+		_key_hint_re.compile(r"\[[^\]]*\]\s*")
+	var out := _key_hint_re.sub(t, "", true).strip_edges()
+	out = out.replace("()", "").replace("— —", "—")
+	var parts := out.split(" | ")
+	if parts.size() > 3:
+		out = " | ".join(parts.slice(0, 3))
+	return out
+
+# ---------------- PUBG-style auto pick-up ----------------
+# Walking over loot grabs what is clearly useful (consumables, throwables,
+# ammo, attachments for a gun you carry, better armour/helmet, a gun for an
+# empty slot). Gun swaps and care packages / death crates stay manual.
+
+const AUTO_PICKUP_RANGE := 1.9
+
+func _auto_pickup_tick(delta: float) -> void:
+	if not auto_pickup or not game_manager:
+		return
+	_auto_pickup_timer -= delta
+	if _auto_pickup_timer > 0.0:
+		return
+	_auto_pickup_timer = 0.2
+	var crates: Array = game_manager.get_cached_crates() if game_manager.has_method("get_cached_crates") else get_tree().get_nodes_in_group("loot_crate")
+	for crate in crates:
+		if not is_instance_valid(crate) or crate.is_queued_for_deletion():
+			continue
+		var cp: Vector3 = crate.global_position
+		if absf(cp.y - global_position.y) > 2.2:
+			continue
+		if Vector2(cp.x - global_position.x, cp.z - global_position.z).length() > AUTO_PICKUP_RANGE:
+			continue
+		var main_type: String = str(crate.get("loot_type"))
+		if main_type == "airdrop" or main_type == "death_crate":
+			continue
+		var items: Array = []
+		var extras = crate.get("extra_loot")
+		if extras is Array and extras.size() > 0:
+			items = extras.duplicate()
+		else:
+			items = [main_type]
+		var all_wanted := true
+		for it in items:
+			if not _auto_wants(str(it)):
+				all_wanted = false
+				break
+		if not all_wanted:
+			continue
+		var got: Array = game_manager.collect_loot_bundle(crate)
+		for it in got:
+			_apply_loot(str(it))
+			_show_pickup(str(it))
+		if got.size() > 0:
+			_footstep_audio.burst(520.0, 0.06, 0.22, false)
+		return # one crate per scan keeps the feed readable
+
+func _auto_wants(item: String) -> bool:
+	match item:
+		"medkit", "bandage", "energy_drink", "painkiller", "grenade_frag", "grenade_smoke", "grenade_flash":
+			return true
+		"armor1":
+			return armor_capacity < 30.0
+		"armor2":
+			return armor_capacity < 60.0
+		"armor3":
+			return armor_capacity < 100.0
+		"helmet1":
+			return helmet_capacity < 30.0
+		"helmet2":
+			return helmet_capacity < 60.0
+		"helmet3":
+			return helmet_capacity < 100.0
+		"scope_2x", "scope_4x", "scope_8x":
+			if current_weapon == "unarmed":
+				return false
+			var tier: int = {"scope_2x": 1, "scope_4x": 2, "scope_8x": 3}[item]
+			return int(weapon_scope.get(current_weapon, 0)) < tier
+		"red_dot":
+			return current_weapon != "unarmed" and not weapon_red_dot.get(current_weapon, false)
+		"suppressor":
+			return current_weapon != "unarmed" and current_weapon != "shotgun" and not weapon_suppressor.get(current_weapon, false)
+		"quickdraw_mag":
+			return current_weapon != "unarmed" and not weapon_quickdraw.get(current_weapon, false)
+		"extended_mag":
+			return current_weapon != "unarmed" and int(weapon_mag_bonus.get(current_weapon, 0)) == 0
+	if item in WEAPON_TABLE and item != "unarmed":
+		# Same gun = ammo top-up; otherwise only fill an empty primary slot.
+		return weapon_slots.has(item) or weapon_slots[0] == "unarmed" or weapon_slots[1] == "unarmed"
+	return false
+
+func _loot_display_name(item: String) -> String:
+	var names := {
+		"armor1": "Level 1 Vest", "armor2": "Level 2 Vest", "armor3": "Level 3 Vest",
+		"helmet1": "Level 1 Helmet", "helmet2": "Level 2 Helmet", "helmet3": "Level 3 Helmet",
+		"grenade_frag": "Frag Grenade", "grenade_smoke": "Smoke Grenade", "grenade_flash": "Stun Grenade",
+		"scope_2x": "2x Scope", "scope_4x": "4x Scope", "scope_8x": "8x Scope",
+		"red_dot": "Red Dot Sight", "extended_mag": "Extended Mag", "quickdraw_mag": "Quickdraw Mag",
+		"energy_drink": "Energy Drink", "assault_rifle": "Assault Rifle", "smg": "SMG",
+		"dmr": "DMR", "lmg": "LMG"
+	}
+	return names.get(item, item.replace("_", " ").capitalize())
+
+# Right-side pickup feed: each entry slides in, holds, then fades out.
+func _show_pickup(item: String) -> void:
+	if not _hud_root:
+		return
+	if _pickup_feed == null or not is_instance_valid(_pickup_feed):
+		_pickup_feed = VBoxContainer.new()
+		_pickup_feed.anchor_left = 1.0
+		_pickup_feed.anchor_right = 1.0
+		_pickup_feed.anchor_top = 0.5
+		_pickup_feed.anchor_bottom = 0.5
+		_pickup_feed.offset_left = -330.0
+		_pickup_feed.offset_right = -150.0
+		_pickup_feed.offset_top = -150.0
+		_pickup_feed.offset_bottom = -20.0
+		_pickup_feed.alignment = BoxContainer.ALIGNMENT_END
+		_pickup_feed.add_theme_constant_override("separation", 3)
+		_pickup_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hud_root.add_child(_pickup_feed)
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.05, 0.08, 0.62)
+	sb.border_width_left = 3
+	sb.border_color = UITheme.COL_GOLD
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lbl := Label.new()
+	lbl.text = "+  " + _loot_display_name(item)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.95))
+	panel.add_child(lbl)
+	_pickup_feed.add_child(panel)
+	while _pickup_feed.get_child_count() > 5:
+		var old := _pickup_feed.get_child(0)
+		_pickup_feed.remove_child(old)
+		old.queue_free()
+	panel.modulate.a = 0.0
+	var tw := panel.create_tween()
+	tw.tween_property(panel, "modulate:a", 1.0, 0.15)
+	tw.tween_interval(1.8)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(panel.queue_free)

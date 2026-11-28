@@ -147,6 +147,10 @@ func _build_controls_tab(parent: Control) -> void:
 		SettingsManager.lean_hold_mode = v
 		SettingsManager.save_settings()
 	)
+	_toggle(vbox, "Auto Pick-Up (meds, ammo, attachments, better gear)", SettingsManager.auto_pickup, func(v: bool) -> void:
+		SettingsManager.auto_pickup = v
+		_apply_live()
+	)
 	_toggle(vbox, "Auto-Run", SettingsManager.auto_run, func(v: bool) -> void:
 		SettingsManager.auto_run = v
 		_apply_live()

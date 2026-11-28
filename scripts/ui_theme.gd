@@ -29,6 +29,13 @@ static func button_style(accent: Color, pressed_state: bool = false, disabled: b
 	return sb
 
 static func apply_action_button(btn: Button, accent: Color, corner: int = 18, font_size: int = 13) -> void:
+	# HUD code calls this every frame to show toggle state. Re-applying 11 theme
+	# overrides forces a theme/layout recompute each time, which cost ~40ms/tick
+	# on mobile — so skip when the style is already the one requested.
+	var style_key := "%s|%d|%d" % [accent.to_html(), corner, font_size]
+	if btn.get_meta("_ui_style_key", "") == style_key:
+		return
+	btn.set_meta("_ui_style_key", style_key)
 	btn.add_theme_stylebox_override("normal", button_style(accent, false, false, corner))
 	btn.add_theme_stylebox_override("hover", button_style(accent.lightened(0.15), false, false, corner))
 	btn.add_theme_stylebox_override("pressed", button_style(accent, true, false, corner))
