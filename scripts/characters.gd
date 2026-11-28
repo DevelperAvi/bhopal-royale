@@ -28,7 +28,7 @@ const ROSTER := {
 		"color_primary": Color(0.83, 0.79, 0.70),
 		"color_secondary": Color(0.46, 0.11, 0.14),
 		"skin_tone": Color(0.60, 0.43, 0.31),
-		"hair_tone": Color(0.22, 0.20, 0.20),
+		"hair_tone": Color(0.24, 0.22, 0.22),
 		"accessory": "shawl",
 		"perk": "hp_regen",
 		"perk_label": "+2 HP/sec regen",
@@ -77,6 +77,7 @@ const ROSTER := {
 
 static var _normal_cache: Dictionary = {}
 static var _mesh_cache: Dictionary = {}
+static var _mat_cache: Dictionary = {}
 
 static func get_ids() -> Array:
 	return ROSTER.keys()
@@ -120,7 +121,7 @@ static func _get_normal_tex(kind: String) -> ImageTexture:
 			h[y * size + x] = v
 
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
-	var strength := 1.3 if kind == "skin" else (2.4 if kind == "leather" else 1.9)
+	var strength := 1.1 if kind == "skin" else (2.2 if kind == "leather" else 1.8)
 	for y in range(size):
 		var ym := (y - 1 + size) % size
 		var yp := (y + 1) % size
@@ -154,16 +155,14 @@ static func _mat(color: Color, metallic: float = 0.04, roughness: float = 0.72, 
 		m.uv1_scale = Vector3(4.0, 4.0, 4.0)
 	return m
 
-static func _skin_mat(skin_col: Color, vertex_albedo: bool = false) -> StandardMaterial3D:
+static func _skin_mat(skin_col: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color.WHITE if vertex_albedo else skin_col
-	if vertex_albedo:
-		m.vertex_color_use_as_albedo = true
+	m.albedo_color = skin_col
 	m.metallic = 0.0
 	m.roughness = 0.56
 	m.normal_enabled = true
 	m.normal_texture = _get_normal_tex("skin")
-	m.normal_scale = 0.22
+	m.normal_scale = 0.20
 	m.uv1_scale = Vector3(3.0, 3.0, 3.0)
 	m.rim_enabled = true
 	m.rim = 0.22
@@ -171,70 +170,258 @@ static func _skin_mat(skin_col: Color, vertex_albedo: bool = false) -> StandardM
 	return m
 
 static func _cloth_mat(color: Color, roughness: float = 0.88, scale_uv: float = 6.0) -> StandardMaterial3D:
-	var m := _mat(color, 0.0, roughness, 0.0, "weave", 0.36)
+	var m := _mat(color, 0.0, roughness, 0.0, "weave", 0.34)
 	m.uv1_scale = Vector3(scale_uv, scale_uv, scale_uv)
 	return m
 
 static func _leather_mat(color: Color, roughness: float = 0.44) -> StandardMaterial3D:
-	var m := _mat(color, 0.06, roughness, 0.0, "leather", 0.42)
+	var m := _mat(color, 0.06, roughness, 0.0, "leather", 0.40)
 	m.uv1_scale = Vector3(4.0, 4.0, 4.0)
 	return m
 
 static func _hair_mat(color: Color) -> StandardMaterial3D:
-	var m := _mat(color, 0.08, 0.68, 0.0, "hair", 0.45)
+	var m := _mat(color, 0.08, 0.72, 0.0, "hair", 0.42)
 	m.uv1_scale = Vector3(5.0, 5.0, 5.0)
 	return m
 
-static func _fabric_mat(id: String, base_col: Color, accent_col: Color) -> StandardMaterial3D:
-	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -> StandardMaterial3D:
+	var key := "head_mat_" + id
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var size := 256
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var noise := FastNoiseLite.new()
-	noise.seed = id.hash() + 17
-	noise.frequency = 0.22
-	for y in range(128):
-		for x in range(128):
-			var weave := sin(float(x) * 1.2) * sin(float(y) * 1.2) * 0.025 + noise.get_noise_2d(float(x), float(y)) * 0.03
-			var col := base_col.lightened(clampf(weave, -0.05, 0.05))
-			if id == "comedy_king":
-				# Refined vintage terracotta/teal diamond print (subtle, non-neon)
-				var dx: int = abs((x % 32) - 16)
-				var dy: int = abs((y % 32) - 16)
-				if dx + dy < 7 and (dx + dy) > 2:
-					col = base_col.lerp(accent_col, 0.72)
-				elif dx + dy == 11:
-					col = base_col.lerp(Color(0.80, 0.64, 0.30), 0.55)
-			elif id == "poetic_lyricist":
-				# Subtle handloom chikankari threadwork + slub linen grain
-				var dx_p := (x % 16) - 8
-				var dy_p := (y % 16) - 8
-				if dx_p * dx_p + dy_p * dy_p <= 5:
-					col = base_col.lightened(0.065)
-				elif y % 24 == 0:
-					col = base_col.darkened(0.04)
-			elif id == "lake_city_athlete":
-				# Technical athletic micro-mesh with subtle brass side stripe
-				if x < 10 or x > 117:
-					col = accent_col
-				elif (x + y) % 4 == 0:
-					col = base_col.darkened(0.04)
-			else:
-				# Nawab tailored navy wool-silk jacquard weave
-				var dx_n: int = abs((x % 24) - 12)
-				var dy_n: int = abs((y % 24) - 12)
-				if dx_n + dy_n == 7:
-					col = base_col.lerp(accent_col, 0.16)
-				elif (x + y) % 6 == 0:
-					col = base_col.lightened(0.03)
-			img.set_pixel(x, y, col)
+	noise.seed = id.hash() + 99
+	noise.frequency = 0.26
+
+	var lip_col := skin_col.lerp(Color(0.46, 0.22, 0.20), 0.36)
+	var cheek_col := skin_col.lerp(Color(0.76, 0.42, 0.34), 0.14)
+	var shadow_col := skin_col.darkened(0.16)
+	var is_poet := (id == "poetic_lyricist")
+	var is_nawab := (id == "nawab_e_bhopal")
+	var is_athlete := (id == "lake_city_athlete")
+	var is_comedy := (id == "comedy_king")
+
+	# NOTE: mesh UVs have u = 0.5 at dead front (+Z), u = 0/1 at dead back (-Z), v = 0 at neck bottom, v = 1 at crown
+	for py in range(size):
+		var v := float(py) / float(size - 1)
+		for px in range(size):
+			var u := float(px) / float(size - 1)
+			var du := u - 0.5 # [-0.5, 0.5], 0 = dead front
+			var adu := absf(du)
+			var nval := noise.get_noise_2d(float(px) * 1.4, float(py) * 1.4)
+			var col := skin_col.lightened(clampf(nval * 0.028, -0.03, 0.03))
+
+			# Natural facial tonal variation: cheek warmth, under-jaw shadow, orbital tint, nose sculpting
+			var cheek_w := exp(-pow((v - 0.44) / 0.06, 2.0) - pow((adu - 0.085) / 0.045, 2.0))
+			col = col.lerp(cheek_col, clampf(cheek_w * 0.45, 0.0, 0.45))
+
+			var orbit_w := exp(-pow((v - 0.515) / 0.042, 2.0) - pow((adu - 0.058) / 0.032, 2.0))
+			col = col.lerp(shadow_col, clampf(orbit_w * 0.55, 0.0, 0.55))
+
+			# Soft nose-bridge highlight + alar/under-tip nasal shadow for strong 3D front read
+			var nose_hi := exp(-pow((v - 0.465) / 0.048, 2.0) - pow(adu / 0.014, 2.0))
+			col = col.lerp(skin_col.lightened(0.11), clampf(nose_hi * 0.45, 0.0, 0.45))
+			var nose_side := exp(-pow((v - 0.435) / 0.038, 2.0) - pow((adu - 0.022) / 0.010, 2.0))
+			var nose_sub := exp(-pow((v - 0.402) / 0.014, 2.0) - pow(adu / 0.022, 2.0))
+			col = col.lerp(shadow_col, clampf((nose_side * 0.42 + nose_sub * 0.58), 0.0, 0.60))
+
+			var neck_shadow := exp(-pow((v - 0.17) / 0.048, 2.0)) * clampf(1.0 - adu * 1.8, 0.15, 1.0)
+			col = col.lerp(shadow_col, clampf(neck_shadow * 0.52, 0.0, 0.52))
+
+			# Natural lips gradient
+			var u_lip := exp(-pow((v - 0.360) / 0.011, 2.0) - pow(adu / 0.034, 2.0))
+			var l_lip := exp(-pow((v - 0.332) / 0.013, 2.0) - pow(adu / 0.031, 2.0))
+			var mouth_line := exp(-pow((v - 0.347) / 0.0045, 2.0) - pow(adu / 0.036, 2.0))
+			col = col.lerp(lip_col, clampf((u_lip + l_lip) * 0.72, 0.0, 0.72))
+			col = col.lerp(skin_col.darkened(0.38), clampf(mouth_line * 0.70, 0.0, 0.70))
+
+			# Natural hairline wrapping cleanly around temples & down back of nape (v down to 0.14 at back!)
+			var base_hair_v := 0.695 if is_poet else 0.650
+			# Temple dip + low nape curve at back (adu -> 0.5)
+			var temple_dip := exp(-pow((adu - 0.165) / 0.048, 2.0)) * 0.06
+			var back_drop := smoothstep(0.18, 0.44, adu) * 0.47
+			var hair_thresh := base_hair_v - temple_dip - back_drop + nval * 0.014
+			# Sideburns down to mid-ear (adu ~ 0.19..0.24, v ~ 0.36..0.55)
+			var sideburn := exp(-pow((adu - 0.21) / 0.025, 2.0)) * smoothstep(0.35, 0.40, v) * smoothstep(0.62, 0.54, v)
+			var hair_alpha := smoothstep(hair_thresh - 0.025, hair_thresh + 0.025, v)
+			hair_alpha = maxf(hair_alpha, sideburn * 0.85)
+
+			# Facial hair: stubble / beard / mustache mapped naturally to jaw & upper lip!
+			var fh_alpha := 0.0
+			if is_nawab:
+				# Groomed boxed beard fade + upper lip royal mustache + chin soul patch
+				var jaw_stubble := smoothstep(0.42, 0.37, v) * smoothstep(0.20, 0.25, v) * smoothstep(0.24, 0.17, adu)
+				var stache := exp(-pow((v - 0.384) / 0.011, 2.0) - pow(adu / 0.044, 2.0))
+				var goatee := exp(-pow((v - 0.285) / 0.036, 2.0) - pow(adu / 0.040, 2.0))
+				fh_alpha = clampf(maxf(jaw_stubble * 0.42, maxf(stache * 0.90, goatee * 0.82)), 0.0, 0.92)
+			elif is_poet:
+				# Veteran salt-and-pepper trimmed chin/jaw beard & classic mustache
+				var chin_beard := smoothstep(0.34, 0.29, v) * smoothstep(0.20, 0.24, v) * smoothstep(0.20, 0.13, adu)
+				var stache_p := exp(-pow((v - 0.383) / 0.010, 2.0) - pow(adu / 0.040, 2.0))
+				fh_alpha = clampf(maxf(chin_beard * 0.74, stache_p * 0.82), 0.0, 0.88)
+			elif is_comedy:
+				# Clean jaw + bold upper lip mustache base
+				fh_alpha = exp(-pow((v - 0.384) / 0.013, 2.0) - pow(adu / 0.048, 2.0)) * 0.88
+			elif is_athlete:
+				# Crisp athletic 5-o'clock jaw stubble
+				var ath_stubble := smoothstep(0.38, 0.33, v) * smoothstep(0.21, 0.25, v) * smoothstep(0.22, 0.16, adu)
+				fh_alpha = ath_stubble * 0.22
+
+			if hair_alpha > 0.01:
+				var h_var := hair_col.lightened(clampf(nval * 0.08, -0.05, 0.05))
+				col = col.lerp(h_var, clampf(hair_alpha, 0.0, 1.0))
+			if fh_alpha > 0.01:
+				var fh_var := hair_col.lightened(clampf(nval * 0.10, -0.05, 0.08))
+				col = col.lerp(fh_var, fh_alpha)
+
+			img.set_pixel(px, py, col)
+
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = tex
+	m.vertex_color_use_as_albedo = true
+	m.metallic = 0.0
+	m.roughness = 0.58
+	m.normal_enabled = true
+	m.normal_texture = _get_normal_tex("skin")
+	m.normal_scale = 0.18
+	m.uv1_scale = Vector3(1.0, 1.0, 1.0)
+	m.rim_enabled = true
+	m.rim = 0.20
+	m.rim_tint = 0.72
+	_mat_cache[key] = m
+	return m
+
+static func _fabric_mat(id: String, base_col: Color, accent_col: Color) -> StandardMaterial3D:
+	var key := "garment_mat_v2_" + id
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var size := 384
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := PackedFloat32Array()
+	h.resize(size * size)
+	var noise := FastNoiseLite.new()
+	noise.seed = id.hash() + 17
+	noise.frequency = 0.18
+	var skin: Color = get_data(id).get("skin_tone", Color(0.64, 0.46, 0.34))
+
+	# u = 0.5 dead center front chest (+Z), v = 0 waist bottom -> v = 1 neck base
+	for py in range(size):
+		var v := float(py) / float(size - 1)
+		for px in range(size):
+			var u := float(px) / float(size - 1)
+			var du := u - 0.5
+			var adu := absf(du)
+			var weave := sin(float(px) * 1.5) * sin(float(py) * 1.5) * 0.018
+			var fold := sin(v * 24.0 + noise.get_noise_2d(float(px) * 0.12, float(py) * 0.12) * 3.0) * 0.015 * smoothstep(0.6, 0.15, v)
+			var nval := noise.get_noise_2d(float(px), float(py)) * 0.024
+			var col := base_col.lightened(clampf(weave + fold + nval, -0.05, 0.05))
+			var hv := weave * 7.0 + fold * 11.0
+
+			if id == "comedy_king":
+				# Vintage diamond shirt print + smooth anti-aliased open henley undershirt & lapels
+				var tile := 48
+				var dx: float = absf(float(px % tile) - float(tile) * 0.5)
+				var dy: float = absf(float(py % tile) - float(tile) * 0.5)
+				if dx + dy < 10.5 and (dx + dy) > 3.5:
+					col = base_col.lerp(accent_col, 0.70).lightened(weave)
+				elif absf((dx + dy) - 16.0) < 1.3:
+					col = base_col.lerp(Color(0.80, 0.64, 0.30), 0.52)
+
+				var v_open := clampf((v - 0.58) / 0.42, 0.0, 1.0)
+				var inner_w := 0.006 + v_open * 0.044
+				var lapel_w := inner_w + 0.014 + v_open * 0.024
+				var edge := 0.0045
+				var tee_mask := smoothstep(inner_w + edge, inner_w - edge, adu) * smoothstep(0.555, 0.575, v)
+				var lapel_mask := smoothstep(lapel_w + edge, lapel_w - edge, adu) * smoothstep(0.545, 0.570, v) * (1.0 - tee_mask)
+				if tee_mask > 0.01:
+					var tee_col := Color(0.88, 0.87, 0.83).lerp(skin, smoothstep(0.89, 0.94, v))
+					col = col.lerp(tee_col, tee_mask)
+					hv -= 0.25 * tee_mask
+				if lapel_mask > 0.01:
+					col = col.lerp(accent_col.lightened(weave), lapel_mask)
+					hv += 0.35 * lapel_mask
+				if adu < 0.007 and v <= 0.57:
+					col = col.darkened(0.16)
+					hv += 0.18
+				if du > 0.068 and du < 0.132 and v > 0.58 and v < 0.71:
+					col = col.lerp(Color(0.82, 0.68, 0.28), smoothstep(0.692, 0.700, v)) if v > 0.692 else col.darkened(0.08)
+					hv += 0.15
+
+			elif id == "poetic_lyricist":
+				# Ivory handloom kurta + smooth anti-aliased draped burgundy Kashmiri shawl
+				var dx_p := (px % 24) - 12
+				var dy_p := (py % 24) - 12
+				if dx_p * dx_p + dy_p * dy_p <= 7:
+					col = base_col.lightened(0.055)
+				if adu < 0.024 and v > 0.48:
+					col = base_col.lerp(Color(0.76, 0.62, 0.24), 0.28 * smoothstep(0.024, 0.014, adu))
+					hv += 0.12
+				var sash_c := lerpf(0.035, -0.072, v)
+				var dist_sash := absf(du - sash_c)
+				var sash_m := smoothstep(0.068, 0.061, dist_sash)
+				var sh_cap_m := smoothstep(-0.025, -0.04, du) * smoothstep(-0.22, -0.19, du) * smoothstep(0.75, 0.78, v)
+				var total_shawl := maxf(sash_m, sh_cap_m)
+				if total_shawl > 0.01:
+					var sh_col := accent_col.lightened(clampf(weave + fold * 1.4, -0.05, 0.06))
+					var border_m := exp(-pow((dist_sash - 0.058) / 0.0045, 2.0)) * sash_m
+					sh_col = sh_col.lerp(Color(0.76, 0.62, 0.24), clampf(border_m * 0.90, 0.0, 0.90))
+					col = col.lerp(sh_col, total_shawl)
+					hv += 0.42 * total_shawl
+
+			elif id == "lake_city_athlete":
+				var zip_m := smoothstep(0.010, 0.005, adu)
+				var band_m := smoothstep(0.026, 0.020, absf(v - 0.68)) * smoothstep(0.22, 0.19, adu)
+				col = col.lerp(accent_col.lightened(weave), clampf(maxf(zip_m, band_m), 0.0, 1.0))
+				hv += maxf(zip_m * 0.42, band_m * 0.24)
+				var raglan_m := smoothstep(0.009, 0.004, absf(adu - (0.08 + v * 0.08)))
+				col = col.lerp(base_col.darkened(0.28), raglan_m * 0.85)
+				hv -= 0.18 * raglan_m
+
+			else:
+				var dx_n: int = abs((px % 32) - 16)
+				var dy_n: int = abs((py % 32) - 16)
+				if dx_n + dy_n == 10:
+					col = base_col.lerp(accent_col, 0.16)
+				var plak_m := smoothstep(0.017, 0.012, adu)
+				col = col.lerp(accent_col.darkened(0.12), plak_m)
+				hv += 0.32 * plak_m
+				if du > 0.065 and du < 0.125 and v > 0.66 and v < 0.72:
+					col = Color(0.50, 0.09, 0.12)
+					hv += 0.28
+
+			img.set_pixel(px, py, col)
+			h[py * size + px] = hv
+
+	img.generate_mipmaps()
+	var albedo_tex := ImageTexture.create_from_image(img)
+
+	# Build paired 256x256 height-derived garment normal map
+	var n_img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	for y in range(size):
+		var ym := maxi(0, y - 1)
+		var yp := mini(size - 1, y + 1)
+		for x in range(size):
+			var xm := (x - 1 + size) % size
+			var xp := (x + 1) % size
+			var dx := (h[y * size + xp] - h[y * size + xm]) * 1.4
+			var dy := (h[yp * size + x] - h[ym * size + x]) * 1.4
+			var n := Vector3(-dx, -dy, 1.0).normalized()
+			n_img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
+	n_img.generate_mipmaps()
+	var n_tex := ImageTexture.create_from_image(n_img)
+
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = albedo_tex
 	m.roughness = 0.86
 	m.metallic = 0.02
 	m.normal_enabled = true
-	m.normal_texture = _get_normal_tex("weave")
-	m.normal_scale = 0.34
-	m.uv1_scale = Vector3(2.2, 2.2, 2.2)
+	m.normal_texture = n_tex
+	m.normal_scale = 0.42
+	m.uv1_scale = Vector3(1.0, 1.0, 1.0)
+	_mat_cache[key] = m
 	return m
 
 static func _mesh_part(mesh: Mesh, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
@@ -275,12 +462,12 @@ static func _capsule(r: float, h: float, segs: int = 16) -> CapsuleMesh:
 	cap.rings = 6
 	return cap
 
-static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [], cap_bot: bool = true, cap_top: bool = true) -> ArrayMesh:
+static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [], cap_bot: bool = true, cap_top: bool = true, closed_u: bool = true) -> ArrayMesh:
 	var num_rings := pos_grid.size()
 	var radial_segs: int = (pos_grid[0] as Array).size()
 	var use_cols := not col_grid.is_empty()
+	var span_segs := radial_segs if closed_u else (radial_segs - 1)
 
-	# Accumulate smooth vertex normals over the wrapped radial grid
 	var nrm_grid: Array = []
 	for r in range(num_rings):
 		var row := []
@@ -291,7 +478,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 	for r in range(num_rings - 1):
 		var ring_a: Array = pos_grid[r]
 		var ring_b: Array = pos_grid[r + 1]
-		for s in range(radial_segs):
+		for s in range(span_segs):
 			var sn := (s + 1) % radial_segs
 			var p00: Vector3 = ring_a[s]
 			var p10: Vector3 = ring_a[sn]
@@ -318,7 +505,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 		var u_b: Array = uv_grid[r + 1]
 		var n_a: Array = nrm_grid[r]
 		var n_b: Array = nrm_grid[r + 1]
-		for s in range(radial_segs):
+		for s in range(span_segs):
 			var sn := (s + 1) % radial_segs
 			var p00: Vector3 = p_a[s]
 			var p10: Vector3 = p_a[sn]
@@ -328,8 +515,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 			var uv10: Vector2 = u_a[sn]
 			var uv01: Vector2 = u_b[s]
 			var uv11: Vector2 = u_b[sn]
-			# Ensure UV u wraps cleanly for seam triangles
-			if sn == 0:
+			if closed_u and sn == 0:
 				uv10.x = 1.0
 				uv11.x = 1.0
 			var n00: Vector3 = (n_a[s] as Vector3).normalized()
@@ -342,10 +528,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 			var c11: Color = col_grid[r + 1][sn] if use_cols else Color.WHITE
 
 			var _emit := func(pos: Vector3, nrm: Vector3, uv: Vector2, col: Color) -> void:
-				if nrm.length_squared() > 1e-6:
-					st.set_normal(nrm)
-				else:
-					st.set_normal(Vector3.UP)
+				st.set_normal(nrm if nrm.length_squared() > 1e-6 else Vector3.UP)
 				st.set_uv(uv)
 				if use_cols:
 					st.set_color(col)
@@ -359,7 +542,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 			_emit.call(p01, n01, uv01, c01)
 			_emit.call(p11, n11, uv11, c11)
 
-	if cap_bot:
+	if cap_bot and closed_u:
 		var bot_ring: Array = pos_grid[0]
 		var center_b := Vector3.ZERO
 		for p in bot_ring:
@@ -368,7 +551,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 		var c_b: Color = col_grid[0][0] if use_cols else Color.WHITE
 		for s in range(radial_segs):
 			var sn := (s + 1) % radial_segs
-			st.set_normal(Vector3.DOWN); st.set_uv(Vector2(0.5, 0.5))
+			st.set_normal(Vector3.DOWN); st.set_uv(Vector2(0.5, 0.0))
 			if use_cols: st.set_color(c_b)
 			st.add_vertex(center_b)
 			st.set_normal(Vector3.DOWN); st.set_uv(Vector2(0.5, 0.0))
@@ -378,7 +561,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 			if use_cols: st.set_color(c_b)
 			st.add_vertex(bot_ring[sn])
 
-	if cap_top:
+	if cap_top and closed_u:
 		var top_ring: Array = pos_grid[num_rings - 1]
 		var center_t := Vector3.ZERO
 		for p in top_ring:
@@ -387,7 +570,7 @@ static func _mesh_from_grid(pos_grid: Array, uv_grid: Array, col_grid: Array = [
 		var c_t: Color = col_grid[num_rings - 1][0] if use_cols else Color.WHITE
 		for s in range(radial_segs):
 			var sn := (s + 1) % radial_segs
-			st.set_normal(Vector3.UP); st.set_uv(Vector2(0.5, 0.5))
+			st.set_normal(Vector3.UP); st.set_uv(Vector2(0.5, 1.0))
 			if use_cols: st.set_color(c_t)
 			st.add_vertex(center_t)
 			st.set_normal(Vector3.UP); st.set_uv(Vector2(0.5, 1.0))
@@ -422,189 +605,182 @@ static func _loft_mesh(cache_key: String, rings: Array, radial_segs: int = 24, c
 		var v_coord := float(r) / float(maxi(1, nr - 1))
 		for s in range(radial_segs):
 			var u_coord := float(s) / float(radial_segs)
-			# phi = 0 is +Z front face, +PI/2 is +X, -PI/2 is -X, PI is -Z back
-			var phi := u_coord * TAU
+			# Convention: u = 0.5 is dead front (+Z), u = 0/1 seam is dead back (-Z)
+			var phi := (u_coord - 0.5) * TAU
 			var sx := sin(phi)
 			var cz := cos(phi)
 			var rz := rzf if cz >= 0.0 else rzb
-			# Superellipse blend for tailored/anatomical cross-section
 			var ax := signf(sx) * pow(absf(sx), 2.0 / p_exp)
 			var az := signf(cz) * pow(absf(cz), 2.0 / p_exp)
 			row_p.append(Vector3(xo + ax * rx, y, zo + az * rz))
 			row_uv.append(Vector2(u_coord, v_coord))
 		pos_grid.append(row_p)
 		uv_grid.append(row_uv)
-	var mesh := _mesh_from_grid(pos_grid, uv_grid, [], cap_bot, cap_top)
+	var mesh := _mesh_from_grid(pos_grid, uv_grid, [], cap_bot, cap_top, true)
 	if cache_key != "":
 		_mesh_cache[cache_key] = mesh
 	return mesh
 
-static func _build_human_head_mesh(cache_key: String, skin_col: Color, jaw_w: float = 1.0, brow_str: float = 1.0) -> ArrayMesh:
+static func _build_open_skirt_mesh(cache_key: String, bot_y: float = -0.44, top_y: float = -0.22, trim_band: bool = false) -> ArrayMesh:
+	if _mesh_cache.has(cache_key):
+		return _mesh_cache[cache_key]
+	# Curved open-front wrap skirt shell around hips/upper thighs (leaves front walking vent)
+	var radial_segs := 24
+	var rows_y := [bot_y, (bot_y + top_y) * 0.5, top_y]
+	if trim_band:
+		rows_y = [bot_y - 0.014, bot_y + 0.002]
+	var pos_grid: Array = []
+	var uv_grid: Array = []
+	for r in range(rows_y.size()):
+		var y: float = float(rows_y[r])
+		var flare := lerpf(1.10, 1.0, float(r) / float(maxi(1, rows_y.size() - 1)))
+		var rx := 0.162 * flare
+		var rz := 0.106 * flare
+		var row_p: Array = []
+		var row_uv: Array = []
+		# Wrap from front-right (+18 deg) through back (-Z) to front-left (+342 deg)
+		for s in range(radial_segs):
+			var t := float(s) / float(radial_segs - 1)
+			var phi := lerpf(deg_to_rad(14.0), deg_to_rad(346.0), t)
+			var pleat := 1.0 + sin(t * TAU * 4.0) * 0.025 * flare
+			row_p.append(Vector3(sin(phi) * rx * pleat, y, cos(phi) * rz * pleat))
+			row_uv.append(Vector2(t, float(r) / float(maxi(1, rows_y.size() - 1))))
+		pos_grid.append(row_p)
+		uv_grid.append(row_uv)
+	var mesh := _mesh_from_grid(pos_grid, uv_grid, [], false, false, false)
+	_mesh_cache[cache_key] = mesh
+	return mesh
+
+static func _build_human_head_mesh(cache_key: String, jaw_w: float = 1.0, brow_str: float = 1.0) -> ArrayMesh:
 	if _mesh_cache.has(cache_key):
 		return _mesh_cache[cache_key]
 
-	var n_rings := 38
-	var n_segs := 40
+	var n_rings := 40
+	var n_segs := 42
 	var pos_grid: Array = []
 	var uv_grid: Array = []
-	var col_grid: Array = []
-
-	var lip_col := skin_col.lerp(Color(0.46, 0.22, 0.20), 0.36)
-	var crease_col := skin_col.darkened(0.14)
-	var highlight_col := skin_col.lightened(0.05)
 
 	for r in range(n_rings):
 		var v := float(r) / float(n_rings - 1)
 		var row_p: Array = []
 		var row_uv: Array = []
-		var row_c: Array = []
 
-		# Vertical position: neck base -0.025 -> chin 0.055 -> nose 0.125 -> eyes 0.148 -> crown 0.250
 		var y := -0.025 + v * 0.275
-		# Base cranium + neck + jaw envelope
-		var rx := 0.056
-		var rzf := 0.056
+		var rx := 0.055
+		var rzf := 0.055
 		var rzb := 0.058
 		var zo := 0.0
 
 		if v < 0.16:
-			# Cylindrical neck rising cleanly with gentle sternocleidomastoid taper
 			var t := v / 0.16
-			rx = lerpf(0.060, 0.053, t)
-			rzf = lerpf(0.058, 0.052, t)
-			rzb = lerpf(0.060, 0.055, t)
+			rx = lerpf(0.059, 0.051, t)
+			rzf = lerpf(0.056, 0.049, t)
+			rzb = lerpf(0.060, 0.056, t)
 			zo = lerpf(0.008, -0.004, t)
-		elif v < 0.28:
-			# Submental shelf under chin opening outward to jaw & chin
-			var t := (v - 0.16) / 0.12
+		elif v < 0.30:
+			var t := (v - 0.16) / 0.14
 			var st_val := smoothstep(0.0, 1.0, t)
-			rx = lerpf(0.053, 0.063 * jaw_w, st_val)
-			rzf = lerpf(0.052, 0.088, st_val)
-			rzb = lerpf(0.055, 0.072, st_val)
-			zo = lerpf(-0.004, 0.002, st_val)
-		elif v < 0.62:
-			# Mid-face (jaw -> cheekbones -> eyes -> brow -> temples)
-			var t := (v - 0.28) / 0.34
-			rx = lerpf(0.063 * jaw_w, 0.076, smoothstep(0.0, 0.85, t))
-			rzf = lerpf(0.088, 0.092, t)
-			rzb = lerpf(0.072, 0.104, smoothstep(0.0, 1.0, t))
-			zo = lerpf(0.002, -0.005, t)
+			rx = lerpf(0.051, 0.061 * jaw_w, st_val)
+			rzf = lerpf(0.049, 0.085, st_val)
+			rzb = lerpf(0.056, 0.072, st_val)
+			zo = lerpf(-0.004, 0.001, st_val)
+		elif v < 0.64:
+			var t := (v - 0.30) / 0.34
+			rx = lerpf(0.061 * jaw_w, 0.075, smoothstep(0.0, 0.85, t))
+			rzf = lerpf(0.085, 0.090, t)
+			rzb = lerpf(0.072, 0.103, smoothstep(0.0, 1.0, t))
+			zo = lerpf(0.001, -0.005, t)
 		else:
-			# Cranial vault closing cleanly at top of skull
-			var t := (v - 0.62) / 0.38
+			var t := (v - 0.64) / 0.36
 			var dome := cos(t * PI * 0.5)
-			var dome_smooth := pow(maxf(dome, 0.02), 0.72)
-			rx = 0.076 * dome_smooth
-			rzf = 0.092 * dome_smooth
-			rzb = 0.104 * dome_smooth
+			var dome_smooth := pow(maxf(dome, 0.02), 0.70)
+			rx = 0.075 * dome_smooth
+			rzf = 0.090 * dome_smooth
+			rzb = 0.103 * dome_smooth
 			zo = lerpf(-0.005, -0.008, t)
-			y = 0.145 + sin(t * PI * 0.5) * 0.105
+			y = 0.151 + sin(t * PI * 0.5) * 0.099
 
 		for s in range(n_segs):
 			var u := float(s) / float(n_segs)
-			# phi in [-PI, PI], 0 = dead front (+Z)
-			var phi := u * TAU
-			if phi > PI:
-				phi -= TAU
+			# u = 0.5 is dead front (+Z, phi = 0); u = 0/1 seam is dead back (-Z)
+			var phi := (u - 0.5) * TAU
 			var sx := sin(phi)
 			var cz := cos(phi)
 			var rz := rzf if cz >= 0.0 else rzb
 
-			# Slight submental tuck under neck on sides/front (v in 0.15..0.24)
 			var bx := sx * rx
 			var bz := cz * rz + zo
 			var by := y
 
-			# Facial sculpting only on front hemisphere and mid-band
 			var aphi := absf(phi)
 			var d_rad := 0.0
-			var vcol := skin_col
 
-			# Jawline definition (mandible angle)
-			var gonial := exp(-pow((v - 0.31) / 0.075, 2.0) - pow((aphi - 1.02) / 0.38, 2.0))
-			d_rad += gonial * 0.006 * jaw_w
+			# Taper chin cleanly into mandible instead of wide flat square chin
+			var chin_taper := smoothstep(0.45, 0.0, aphi) * smoothstep(0.32, 0.22, v) * smoothstep(0.16, 0.24, v)
+			bx *= (1.0 - chin_taper * 0.22)
 
-			# Chin prominence
-			var chin := exp(-pow((v - 0.295) / 0.042, 2.0) - pow(aphi / 0.28, 2.0))
-			d_rad += chin * 0.008
+			var gonial := exp(-pow((v - 0.31) / 0.070, 2.0) - pow((aphi - 1.05) / 0.34, 2.0))
+			d_rad += gonial * 0.004 * jaw_w
 
-			# Temple slight hollow
-			var temple := exp(-pow((v - 0.56) / 0.07, 2.0) - pow((aphi - 0.88) / 0.28, 2.0))
-			d_rad -= temple * 0.0045
+			var chin := exp(-pow((v - 0.288) / 0.036, 2.0) - pow(aphi / 0.22, 2.0))
+			d_rad += chin * 0.0065
 
-			# Brow ridge arch above eye sockets
-			var brow := exp(-pow((v - (0.565 - aphi * 0.02)) / 0.030, 2.0) - pow(aphi / 0.55, 2.0))
-			d_rad += brow * 0.0075 * brow_str
+			var temple := exp(-pow((v - 0.56) / 0.07, 2.0) - pow((aphi - 0.90) / 0.28, 2.0))
+			d_rad -= temple * 0.004
 
-			# Deep recessed eye sockets (orbital cavities) -> prevents bug-eyed look!
-			var eye_phi := 0.36
-			var socket := exp(-pow((v - 0.515) / 0.044, 2.0) - pow((aphi - eye_phi) / 0.20, 2.0))
-			d_rad -= socket * 0.0155
-			vcol = vcol.lerp(crease_col, clampf(socket * 0.72, 0.0, 0.72))
+			var brow := exp(-pow((v - (0.565 - aphi * 0.018)) / 0.028, 2.0) - pow(aphi / 0.52, 2.0))
+			d_rad += brow * 0.0065 * brow_str
 
-			# Zygomatic cheekbones + subtle adult buccal hollow below
-			var cheek := exp(-pow((v - 0.445) / 0.048, 2.0) - pow((aphi - 0.56) / 0.24, 2.0))
-			d_rad += cheek * 0.0065
-			vcol = vcol.lerp(highlight_col, clampf(cheek * 0.35, 0.0, 0.35))
-			var buccal := exp(-pow((v - 0.355) / 0.048, 2.0) - pow((aphi - 0.58) / 0.22, 2.0))
-			d_rad -= buccal * 0.0038
-			vcol = vcol.lerp(crease_col, clampf(buccal * 0.32, 0.0, 0.32))
+			# Deep natural eye sockets centered at phi = +/- 0.36
+			var socket := exp(-pow((v - 0.515) / 0.042, 2.0) - pow((aphi - 0.36) / 0.19, 2.0))
+			d_rad -= socket * 0.0145
 
-			# Nose bridge, nasal tip, and alar nostril flares
-			var nose_bridge := exp(-pow((v - 0.48) / 0.065, 2.0) - pow(aphi / 0.11, 2.0))
-			var nose_tip := exp(-pow((v - 0.422) / 0.032, 2.0) - pow(aphi / 0.135, 2.0))
-			var nostril := exp(-pow((v - 0.410) / 0.022, 2.0) - pow((aphi - 0.145) / 0.075, 2.0))
-			var under_nose := exp(-pow((v - 0.388) / 0.016, 2.0) - pow(aphi / 0.18, 2.0))
-			d_rad += nose_bridge * 0.011 + nose_tip * 0.020 + nostril * 0.0065 - under_nose * 0.004
-			vcol = vcol.lerp(crease_col, clampf(under_nose * 0.55, 0.0, 0.55))
+			var cheek := exp(-pow((v - 0.442) / 0.045, 2.0) - pow((aphi - 0.56) / 0.23, 2.0))
+			d_rad += cheek * 0.006
+			var buccal := exp(-pow((v - 0.355) / 0.044, 2.0) - pow((aphi - 0.56) / 0.21, 2.0))
+			d_rad -= buccal * 0.0035
 
-			# Mouth mound, upper lip bow, lip crease, lower lip
-			var mouth_mound := exp(-pow((v - 0.345) / 0.048, 2.0) - pow(aphi / 0.34, 2.0))
-			var u_lip := exp(-pow((v - 0.362) / 0.012, 2.0) - pow(aphi / 0.23, 2.0))
-			var lip_seam := exp(-pow((v - 0.347) / 0.009, 2.0) - pow(aphi / 0.25, 2.0))
-			var l_lip := exp(-pow((v - 0.332) / 0.013, 2.0) - pow(aphi / 0.21, 2.0))
-			d_rad += mouth_mound * 0.0055 + u_lip * 0.0045 - lip_seam * 0.0050 + l_lip * 0.0048
-			var lip_blend := clampf((u_lip + l_lip) * 0.78, 0.0, 0.85)
-			vcol = vcol.lerp(lip_col, lip_blend)
-			vcol = vcol.lerp(crease_col, clampf(lip_seam * 0.65, 0.0, 0.65))
+			var nose_bridge := exp(-pow((v - 0.48) / 0.062, 2.0) - pow(aphi / 0.115, 2.0))
+			var nose_tip := exp(-pow((v - 0.422) / 0.030, 2.0) - pow(aphi / 0.135, 2.0))
+			var nostril := exp(-pow((v - 0.410) / 0.020, 2.0) - pow((aphi - 0.145) / 0.075, 2.0))
+			var under_nose := exp(-pow((v - 0.388) / 0.015, 2.0) - pow(aphi / 0.18, 2.0))
+			d_rad += nose_bridge * 0.011 + nose_tip * 0.019 + nostril * 0.006 - under_nose * 0.004
 
-			# Subtle neck AO under jaw
-			if v < 0.22:
-				var neck_ao := exp(-pow((v - 0.17) / 0.055, 2.0))
-				vcol = vcol.lerp(crease_col, neck_ao * 0.48)
+			var mouth_mound := exp(-pow((v - 0.345) / 0.045, 2.0) - pow(aphi / 0.32, 2.0))
+			var u_lip := exp(-pow((v - 0.360) / 0.011, 2.0) - pow(aphi / 0.21, 2.0))
+			var lip_seam := exp(-pow((v - 0.347) / 0.008, 2.0) - pow(aphi / 0.23, 2.0))
+			var l_lip := exp(-pow((v - 0.332) / 0.012, 2.0) - pow(aphi / 0.19, 2.0))
+			d_rad += mouth_mound * 0.005 + u_lip * 0.004 - lip_seam * 0.0045 + l_lip * 0.0045
 
-			# Apply facial normal-ish radial offset mostly along forward/side vector
-			bx += sx * d_rad * 0.45
+			bx += sx * d_rad * 0.42
 			bz += cz * d_rad
 
 			row_p.append(Vector3(bx, by, bz))
 			row_uv.append(Vector2(u, v))
-			row_c.append(vcol)
 		pos_grid.append(row_p)
 		uv_grid.append(row_uv)
-		col_grid.append(row_c)
 
-	var mesh := _mesh_from_grid(pos_grid, uv_grid, col_grid, false, true)
+	var mesh := _mesh_from_grid(pos_grid, uv_grid, [], false, true, true)
 	_mesh_cache[cache_key] = mesh
 	return mesh
 
 static func _build_anatomical_torso_mesh(id: String) -> ArrayMesh:
-	var key := "torso_" + id
+	var key := "torso_v2_" + id
 	var is_athlete := (id == "lake_city_athlete")
 	var is_nawab := (id == "nawab_e_bhopal")
-	var chest_rx := 0.184 if is_athlete else (0.178 if is_nawab else 0.174)
-	var waist_rx := 0.138 if is_athlete else 0.144
+	var chest_rx := 0.180 if is_athlete else (0.175 if is_nawab else 0.172)
+	var waist_rx := 0.136 if is_athlete else 0.142
 	var rings := [
-		{"y": -0.30, "rx": 0.156, "rz_f": 0.100, "rz_b": 0.104, "z_off": -0.004, "sq": 0.14},
-		{"y": -0.22, "rx": 0.148, "rz_f": 0.095, "rz_b": 0.098, "z_off": 0.000,  "sq": 0.14},
-		{"y": -0.11, "rx": waist_rx, "rz_f": 0.092, "rz_b": 0.090, "z_off": 0.004,  "sq": 0.16},
+		{"y": -0.30, "rx": 0.152, "rz_f": 0.098, "rz_b": 0.102, "z_off": -0.004, "sq": 0.12},
+		{"y": -0.22, "rx": 0.146, "rz_f": 0.094, "rz_b": 0.096, "z_off": 0.000,  "sq": 0.14},
+		{"y": -0.11, "rx": waist_rx, "rz_f": 0.090, "rz_b": 0.088, "z_off": 0.004, "sq": 0.16},
 		{"y":  0.00, "rx": waist_rx + 0.012, "rz_f": 0.102, "rz_b": 0.096, "z_off": 0.005, "sq": 0.18},
-		{"y":  0.11, "rx": chest_rx, "rz_f": 0.122, "rz_b": 0.110, "z_off": 0.002, "sq": 0.22},
-		{"y":  0.20, "rx": chest_rx + 0.010, "rz_f": 0.112, "rz_b": 0.106, "z_off": -0.004, "sq": 0.20},
-		{"y":  0.27, "rx": 0.142, "rz_f": 0.088, "rz_b": 0.090, "z_off": -0.008, "sq": 0.12},
-		{"y":  0.33, "rx": 0.072, "rz_f": 0.068, "rz_b": 0.070, "z_off": -0.004, "sq": 0.06}
+		{"y":  0.11, "rx": chest_rx, "rz_f": 0.120, "rz_b": 0.108, "z_off": 0.002, "sq": 0.20},
+		{"y":  0.20, "rx": chest_rx + 0.014, "rz_f": 0.110, "rz_b": 0.105, "z_off": -0.004, "sq": 0.18},
+		{"y":  0.26, "rx": 0.162, "rz_f": 0.086, "rz_b": 0.088, "z_off": -0.008, "sq": 0.10},
+		{"y":  0.33, "rx": 0.070, "rz_f": 0.066, "rz_b": 0.068, "z_off": -0.004, "sq": 0.05}
 	]
-	return _loft_mesh(key, rings, 28, true, true)
+	return _loft_mesh(key, rings, 30, true, true)
 
 static func _build_arm_limb(pivot_pos: Vector3, sleeve_col: Color, trim_col: Color, skin_col: Color, is_athlete: bool, side_sign: float, id: String = "") -> Dictionary:
 	var shoulder := Node3D.new()
@@ -614,66 +790,68 @@ static func _build_arm_limb(pivot_pos: Vector3, sleeve_col: Color, trim_col: Col
 	var forearm_col := skin_col if id == "comedy_king" else (sleeve_col.darkened(0.06) if not is_athlete else sleeve_col)
 	var cuff_col := sleeve_col if id == "comedy_king" else trim_col
 
+	# Spherical rounded deltoid cap curving smoothly into bicep/tricep (NO flat top cylinder disc!)
 	var upper_rings := [
-		{"y":  0.035, "rx": 0.056, "rz_f": 0.056, "rz_b": 0.058, "sq": 0.08},
-		{"y": -0.010, "rx": 0.060, "rz_f": 0.062, "rz_b": 0.064, "sq": 0.10},
-		{"y": -0.095, "rx": 0.052, "rz_f": 0.055, "rz_b": 0.055, "sq": 0.08},
-		{"y": -0.190, "rx": 0.048, "rz_f": 0.050, "rz_b": 0.052, "sq": 0.06},
-		{"y": -0.285, "rx": 0.043, "rz_f": 0.043, "rz_b": 0.044, "sq": 0.04}
+		{"y": -0.285, "rx": 0.041, "rz_f": 0.041, "rz_b": 0.042, "sq": 0.04},
+		{"y": -0.190, "rx": 0.046, "rz_f": 0.048, "rz_b": 0.049, "sq": 0.06},
+		{"y": -0.095, "rx": 0.050, "rz_f": 0.052, "rz_b": 0.052, "sq": 0.08},
+		{"y": -0.020, "rx": 0.056, "rz_f": 0.058, "rz_b": 0.060, "sq": 0.08},
+		{"y":  0.015, "rx": 0.052, "rz_f": 0.054, "rz_b": 0.055, "sq": 0.06},
+		{"y":  0.040, "rx": 0.041, "rz_f": 0.042, "rz_b": 0.042, "sq": 0.04},
+		{"y":  0.056, "rx": 0.022, "rz_f": 0.022, "rz_b": 0.022, "sq": 0.02},
+		{"y":  0.063, "rx": 0.004, "rz_f": 0.004, "rz_b": 0.004, "sq": 0.0}
 	]
-	var upper_mesh := _loft_mesh("arm_upper_v1", upper_rings, 18, true, true)
-	shoulder.add_child(_mesh_part(upper_mesh, Vector3.ZERO, _cloth_mat(upper_col)))
+	shoulder.add_child(_mesh_part(_loft_mesh("arm_upper_v2", upper_rings, 20, true, true), Vector3.ZERO, _cloth_mat(upper_col)))
 
 	if id == "nawab_e_bhopal" or is_athlete:
-		shoulder.add_child(_mesh_part(_cyl(0.056, 0.054, 0.018, 18), Vector3(0, -0.08, 0), _mat(trim_col, 0.55 if id == "nawab_e_bhopal" else 0.15, 0.42)))
+		shoulder.add_child(_mesh_part(_cyl(0.053, 0.051, 0.016, 18), Vector3(0, -0.08, 0), _mat(trim_col, 0.55 if id == "nawab_e_bhopal" else 0.15, 0.42)))
 
 	var elbow := Node3D.new()
 	elbow.name = "Elbow"
 	elbow.position = Vector3(0, -0.275, 0)
 	shoulder.add_child(elbow)
 
+	# Rounded elbow dome + tapered forearm down to slim wrist
 	var fore_rings := [
-		{"y":  0.025, "rx": 0.042, "rz_f": 0.042, "rz_b": 0.043, "sq": 0.05},
-		{"y": -0.055, "rx": 0.046, "rz_f": 0.047, "rz_b": 0.048, "sq": 0.08},
-		{"y": -0.145, "rx": 0.038, "rz_f": 0.036, "rz_b": 0.036, "sq": 0.08},
-		{"y": -0.235, "rx": 0.031, "rz_f": 0.026, "rz_b": 0.026, "sq": 0.12},
-		{"y": -0.258, "rx": 0.029, "rz_f": 0.024, "rz_b": 0.024, "sq": 0.12}
+		{"y": -0.258, "rx": 0.028, "rz_f": 0.023, "rz_b": 0.023, "sq": 0.12},
+		{"y": -0.230, "rx": 0.030, "rz_f": 0.025, "rz_b": 0.025, "sq": 0.12},
+		{"y": -0.145, "rx": 0.037, "rz_f": 0.035, "rz_b": 0.035, "sq": 0.08},
+		{"y": -0.055, "rx": 0.044, "rz_f": 0.045, "rz_b": 0.046, "sq": 0.08},
+		{"y":  0.000, "rx": 0.041, "rz_f": 0.041, "rz_b": 0.042, "sq": 0.04},
+		{"y":  0.028, "rx": 0.031, "rz_f": 0.031, "rz_b": 0.031, "sq": 0.02},
+		{"y":  0.042, "rx": 0.010, "rz_f": 0.010, "rz_b": 0.010, "sq": 0.0}
 	]
-	var fore_mesh := _loft_mesh("arm_fore_v1", fore_rings, 18, true, true)
 	var fore_mat: Material = _skin_mat(skin_col) if id == "comedy_king" else _cloth_mat(forearm_col)
-	elbow.add_child(_mesh_part(fore_mesh, Vector3.ZERO, fore_mat))
+	elbow.add_child(_mesh_part(_loft_mesh("arm_fore_v2", fore_rings, 20, true, true), Vector3.ZERO, fore_mat))
 
 	if id == "comedy_king":
-		# Rolled shirt cuff just below elbow
-		elbow.add_child(_mesh_part(_cyl(0.049, 0.046, 0.038, 16), Vector3(0, -0.03, 0), _cloth_mat(cuff_col)))
+		# Rolled shirt cuff cleanly capping forearm below elbow
+		elbow.add_child(_mesh_part(_cyl(0.047, 0.047, 0.046, 18), Vector3(0, -0.008, 0), _cloth_mat(cuff_col)))
+		elbow.add_child(_mesh_part(_sphere(0.044, 14), Vector3(0, 0.010, 0), _cloth_mat(cuff_col), Vector3.ZERO, Vector3(1.0, 0.72, 1.0)))
 	else:
-		# Tailored wrist cuff trim
-		elbow.add_child(_mesh_part(_cyl(0.034, 0.033, 0.028, 16), Vector3(0, -0.228, 0), _mat(cuff_col, 0.45 if id == "nawab_e_bhopal" else 0.15, 0.42)))
+		elbow.add_child(_mesh_part(_cyl(0.033, 0.032, 0.026, 16), Vector3(0, -0.228, 0), _mat(cuff_col, 0.45 if id == "nawab_e_bhopal" else 0.15, 0.42)))
 
-	# Wrist watch on left forearm
 	if side_sign < 0.0:
-		elbow.add_child(_mesh_part(_cyl(0.033, 0.033, 0.016, 16), Vector3(0, -0.215, 0), _leather_mat(Color(0.14, 0.12, 0.11))))
-		elbow.add_child(_mesh_part(_cyl(0.013, 0.013, 0.008, 14), Vector3(-0.030, -0.215, 0.008), _mat(Color(0.82, 0.70, 0.30), 0.85, 0.22), Vector3(0, 0, 90)))
+		elbow.add_child(_mesh_part(_cyl(0.032, 0.032, 0.015, 16), Vector3(0, -0.215, 0), _leather_mat(Color(0.14, 0.12, 0.11))))
+		elbow.add_child(_mesh_part(_cyl(0.012, 0.012, 0.008, 14), Vector3(-0.029, -0.215, 0.008), _mat(Color(0.82, 0.70, 0.30), 0.85, 0.22), Vector3(0, 0, 90)))
 
 	# Sculpted palm, curved 4-finger cluster & articulated thumb
 	var palm_col := Color(0.13, 0.13, 0.15) if is_athlete else (Color(0.20, 0.12, 0.09) if id == "nawab_e_bhopal" else skin_col)
 	var hand_mat := _leather_mat(palm_col, 0.55) if (is_athlete or id == "nawab_e_bhopal") else _skin_mat(skin_col)
 	var finger_mat := _skin_mat(skin_col)
 	var palm_rings := [
-		{"y":  0.000, "rx": 0.022, "rz_f": 0.032, "rz_b": 0.032, "sq": 0.20},
-		{"y": -0.042, "rx": 0.016, "rz_f": 0.038, "rz_b": 0.038, "sq": 0.28},
-		{"y": -0.075, "rx": 0.014, "rz_f": 0.036, "rz_b": 0.036, "sq": 0.30}
+		{"y":  0.000, "rx": 0.021, "rz_f": 0.030, "rz_b": 0.030, "sq": 0.20},
+		{"y": -0.042, "rx": 0.015, "rz_f": 0.036, "rz_b": 0.036, "sq": 0.28},
+		{"y": -0.074, "rx": 0.013, "rz_f": 0.034, "rz_b": 0.034, "sq": 0.30}
 	]
-	elbow.add_child(_mesh_part(_loft_mesh("hand_palm_v1", palm_rings, 14, true, true), Vector3(0, -0.252, 0.004), hand_mat))
-	# Grouped articulated fingers gently curled
+	elbow.add_child(_mesh_part(_loft_mesh("hand_palm_v2", palm_rings, 14, true, true), Vector3(0, -0.252, 0.004), hand_mat))
 	var fin_rings := [
-		{"y":  0.000, "rx": 0.012, "rz_f": 0.033, "rz_b": 0.033, "sq": 0.32},
-		{"y": -0.035, "rx": 0.010, "rz_f": 0.031, "rz_b": 0.031, "z_off": 0.006, "sq": 0.30},
-		{"y": -0.068, "rx": 0.007, "rz_f": 0.025, "rz_b": 0.025, "z_off": 0.012, "sq": 0.22}
+		{"y":  0.000, "rx": 0.011, "rz_f": 0.031, "rz_b": 0.031, "sq": 0.32},
+		{"y": -0.034, "rx": 0.009, "rz_f": 0.029, "rz_b": 0.029, "z_off": 0.006, "sq": 0.30},
+		{"y": -0.066, "rx": 0.006, "rz_f": 0.024, "rz_b": 0.024, "z_off": 0.012, "sq": 0.22}
 	]
-	elbow.add_child(_mesh_part(_loft_mesh("hand_fingers_v1", fin_rings, 14, true, true), Vector3(side_sign * -0.004, -0.324, 0.008), finger_mat, Vector3(0, 0, side_sign * -6)))
-	# Thumb
-	elbow.add_child(_mesh_part(_capsule(0.010, 0.048, 10), Vector3(-side_sign * 0.016, -0.300, 0.038), finger_mat, Vector3(28, 0, side_sign * 16)))
+	elbow.add_child(_mesh_part(_loft_mesh("hand_fingers_v2", fin_rings, 14, true, true), Vector3(side_sign * -0.004, -0.322, 0.008), finger_mat, Vector3(0, 0, side_sign * -6)))
+	elbow.add_child(_mesh_part(_capsule(0.009, 0.046, 10), Vector3(-side_sign * 0.015, -0.298, 0.036), finger_mat, Vector3(28, 0, side_sign * 16)))
 
 	return {"shoulder": shoulder, "elbow": elbow}
 
@@ -684,84 +862,97 @@ static func _build_footwear(id: String, ankle: Node3D, shoe_col: Color, trim_col
 	var sole_mat := _mat(sole_col, 0.02, 0.78)
 	var tread_mat := _mat(tread_col, 0.02, 0.90)
 
-	# Contoured ankle boot shaft & padded collar
 	var cuff_rings := [
-		{"y": -0.048, "rx": 0.048, "rz_f": 0.066, "rz_b": 0.056, "sq": 0.18},
-		{"y": -0.012, "rx": 0.044, "rz_f": 0.052, "rz_b": 0.050, "sq": 0.12},
-		{"y":  0.022, "rx": 0.045, "rz_f": 0.050, "rz_b": 0.048, "sq": 0.10}
+		{"y": -0.048, "rx": 0.046, "rz_f": 0.064, "rz_b": 0.055, "sq": 0.18},
+		{"y": -0.012, "rx": 0.043, "rz_f": 0.051, "rz_b": 0.049, "sq": 0.12},
+		{"y":  0.022, "rx": 0.044, "rz_f": 0.049, "rz_b": 0.047, "sq": 0.10}
 	]
-	ankle.add_child(_mesh_part(_loft_mesh("boot_shaft_v1", cuff_rings, 16, true, true), Vector3(0, 0.0, 0), shoe_mat))
+	ankle.add_child(_mesh_part(_loft_mesh("boot_shaft_v2", cuff_rings, 16, true, true), Vector3.ZERO, shoe_mat))
 
-	# Sculpted shoe/boot upper (heel -> instep arch -> tapered toe box along +Z)
 	var upper_rings := [
-		{"y": -0.058, "rx": 0.049, "rz_f": 0.145, "rz_b": 0.062, "z_off": 0.032, "sq": 0.24},
-		{"y": -0.040, "rx": 0.046, "rz_f": 0.132, "rz_b": 0.058, "z_off": 0.026, "sq": 0.22},
-		{"y": -0.024, "rx": 0.040, "rz_f": 0.095, "rz_b": 0.052, "z_off": 0.016, "sq": 0.18},
-		{"y": -0.012, "rx": 0.034, "rz_f": 0.062, "rz_b": 0.046, "z_off": 0.008, "sq": 0.14}
+		{"y": -0.058, "rx": 0.048, "rz_f": 0.142, "rz_b": 0.060, "z_off": 0.032, "sq": 0.24},
+		{"y": -0.040, "rx": 0.045, "rz_f": 0.129, "rz_b": 0.056, "z_off": 0.026, "sq": 0.22},
+		{"y": -0.024, "rx": 0.039, "rz_f": 0.092, "rz_b": 0.050, "z_off": 0.016, "sq": 0.18},
+		{"y": -0.012, "rx": 0.033, "rz_f": 0.060, "rz_b": 0.045, "z_off": 0.008, "sq": 0.14}
 	]
-	ankle.add_child(_mesh_part(_loft_mesh("boot_upper_v1", upper_rings, 18, true, true), Vector3.ZERO, shoe_mat))
+	ankle.add_child(_mesh_part(_loft_mesh("boot_upper_v2", upper_rings, 18, true, true), Vector3.ZERO, shoe_mat))
 
-	# Midsole & lugged outsole sitting cleanly at y = -0.070 (ground contact y = 0.0)
 	var sole_rings := [
-		{"y": -0.070, "rx": 0.052, "rz_f": 0.152, "rz_b": 0.066, "z_off": 0.033, "sq": 0.26},
-		{"y": -0.058, "rx": 0.051, "rz_f": 0.149, "rz_b": 0.064, "z_off": 0.032, "sq": 0.25}
+		{"y": -0.070, "rx": 0.050, "rz_f": 0.149, "rz_b": 0.064, "z_off": 0.033, "sq": 0.26},
+		{"y": -0.058, "rx": 0.049, "rz_f": 0.146, "rz_b": 0.062, "z_off": 0.032, "sq": 0.25}
 	]
-	ankle.add_child(_mesh_part(_loft_mesh("boot_sole_v1", sole_rings, 18, true, true), Vector3.ZERO, sole_mat))
-	ankle.add_child(_mesh_part(_box(Vector3(0.092, 0.012, 0.065)), Vector3(0, -0.065, -0.022), tread_mat))
+	ankle.add_child(_mesh_part(_loft_mesh("boot_sole_v2", sole_rings, 18, true, true), Vector3.ZERO, sole_mat))
+	ankle.add_child(_mesh_part(_box(Vector3(0.088, 0.012, 0.062)), Vector3(0, -0.065, -0.022), tread_mat))
 
 	if is_athlete:
-		for sx in [-0.047, 0.047]:
-			ankle.add_child(_mesh_part(_box(Vector3(0.005, 0.016, 0.095)), Vector3(sx, -0.040, 0.038), _mat(trim_col, 0.2, 0.45), Vector3(-12, 0, 0)))
+		for sx in [-0.046, 0.046]:
+			ankle.add_child(_mesh_part(_box(Vector3(0.005, 0.015, 0.092)), Vector3(sx, -0.040, 0.038), _mat(trim_col, 0.2, 0.45), Vector3(-12, 0, 0)))
 	elif id == "nawab_e_bhopal":
-		# Polished brass Jodhpur strap buckle
-		ankle.add_child(_mesh_part(_cyl(0.047, 0.047, 0.016, 16), Vector3(0, -0.012, 0.004), _mat(trim_col, 0.85, 0.24)))
+		ankle.add_child(_mesh_part(_cyl(0.046, 0.046, 0.015, 16), Vector3(0, -0.012, 0.004), _mat(trim_col, 0.85, 0.24)))
 	else:
-		# Subtle cross-lace bars across vamp
 		for lz in [0.052, 0.075, 0.098]:
-			ankle.add_child(_mesh_part(_box(Vector3(0.048, 0.006, 0.009)), Vector3(0, -0.026 + (lz - 0.052) * -0.18, lz), _mat(Color(0.20, 0.18, 0.16), 0.05, 0.8)))
+			ankle.add_child(_mesh_part(_box(Vector3(0.046, 0.006, 0.008)), Vector3(0, -0.026 + (lz - 0.052) * -0.18, lz), _mat(Color(0.20, 0.18, 0.16), 0.05, 0.8)))
+
+static func _pant_stripe_mat(id: String, pant_col: Color, trim_col: Color) -> StandardMaterial3D:
+	var key := "pant_mat_" + id
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	if id != "lake_city_athlete" and id != "nawab_e_bhopal":
+		return _cloth_mat(pant_col, 0.86)
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var stripe_w := 0.040 if id == "lake_city_athlete" else 0.018
+	for py in range(size):
+		for px in range(size):
+			var u := float(px) / float(size - 1)
+			var col := pant_col
+			# Outer side seam sits near u = 0.25 (+X) and u = 0.75 (-X)
+			var d_side := minf(absf(u - 0.25), absf(u - 0.75))
+			var m := smoothstep(stripe_w, stripe_w * 0.55, d_side)
+			col = col.lerp(trim_col, m * 0.90)
+			img.set_pixel(px, py, col)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.roughness = 0.86
+	mat.normal_enabled = true
+	mat.normal_texture = _get_normal_tex("weave")
+	mat.normal_scale = 0.34
+	_mat_cache[key] = mat
+	return mat
 
 static func _build_leg_limb(pivot_pos: Vector3, pant_col: Color, trim_col: Color, shoe_col: Color, is_athlete: bool, id: String = "") -> Dictionary:
 	var hip := Node3D.new()
 	hip.position = pivot_pos
-	var pant_mat := _cloth_mat(pant_col, 0.86)
-	var pant_dark := _cloth_mat(pant_col.darkened(0.08), 0.88)
+	var pant_mat := _pant_stripe_mat(id, pant_col, trim_col)
+	var pant_dark := _pant_stripe_mat(id, pant_col.darkened(0.06), trim_col)
 
-	# Muscular anatomical thigh (0 -> -0.425m)
 	var thigh_rings := [
-		{"y":  0.035, "rx": 0.088, "rz_f": 0.088, "rz_b": 0.094, "sq": 0.10},
-		{"y": -0.040, "rx": 0.086, "rz_f": 0.090, "rz_b": 0.092, "sq": 0.12},
-		{"y": -0.165, "rx": 0.076, "rz_f": 0.082, "rz_b": 0.080, "sq": 0.10},
-		{"y": -0.310, "rx": 0.064, "rz_f": 0.068, "rz_b": 0.064, "sq": 0.08},
-		{"y": -0.425, "rx": 0.056, "rz_f": 0.058, "rz_b": 0.056, "sq": 0.08}
+		{"y": -0.425, "rx": 0.055, "rz_f": 0.056, "rz_b": 0.055, "sq": 0.08},
+		{"y": -0.310, "rx": 0.063, "rz_f": 0.066, "rz_b": 0.063, "sq": 0.08},
+		{"y": -0.165, "rx": 0.074, "rz_f": 0.080, "rz_b": 0.078, "sq": 0.10},
+		{"y": -0.040, "rx": 0.083, "rz_f": 0.088, "rz_b": 0.090, "sq": 0.12},
+		{"y":  0.032, "rx": 0.078, "rz_f": 0.082, "rz_b": 0.086, "sq": 0.08}
 	]
-	hip.add_child(_mesh_part(_loft_mesh("leg_thigh_v1", thigh_rings, 20, true, true), Vector3.ZERO, pant_mat))
+	hip.add_child(_mesh_part(_loft_mesh("leg_thigh_v2", thigh_rings, 20, true, true), Vector3.ZERO, pant_mat))
 
-	if is_athlete:
-		hip.add_child(_mesh_part(_box(Vector3(0.014, 0.34, 0.022)), Vector3(0.084 if pivot_pos.x > 0 else -0.084, -0.19, 0.0), _mat(trim_col, 0.15, 0.55)))
-	elif id == "nawab_e_bhopal":
-		hip.add_child(_mesh_part(_box(Vector3(0.008, 0.34, 0.014)), Vector3(0.082 if pivot_pos.x > 0 else -0.082, -0.19, 0.0), _mat(trim_col, 0.72, 0.30)))
-
-	# Knee joint (-0.42m from hip)
 	var knee := Node3D.new()
 	knee.name = "Knee"
 	knee.position = Vector3(0, -0.42, 0)
 	hip.add_child(knee)
 
-	# Contoured tactical knee pad for non-trackwear fighters
 	if not is_athlete:
-		knee.add_child(_mesh_part(_capsule(0.042, 0.082, 12), Vector3(0, -0.008, 0.036), _leather_mat(pant_col.darkened(0.28), 0.58), Vector3.ZERO, Vector3(1.0, 0.85, 0.60)))
-	else:
-		knee.add_child(_mesh_part(_box(Vector3(0.014, 0.34, 0.022)), Vector3(0.060 if pivot_pos.x > 0 else -0.060, -0.18, 0.0), _mat(trim_col, 0.15, 0.55)))
+		knee.add_child(_mesh_part(_capsule(0.039, 0.078, 12), Vector3(0, -0.008, 0.036), _leather_mat(pant_col.darkened(0.28), 0.58), Vector3.ZERO, Vector3(1.0, 0.85, 0.58)))
 
-	# Sculpted gastrocnemius calf tapering down to slim ankle (-0.40m)
 	var shin_rings := [
-		{"y":  0.025, "rx": 0.055, "rz_f": 0.058, "rz_b": 0.054, "sq": 0.08},
-		{"y": -0.095, "rx": 0.058, "rz_f": 0.054, "rz_b": 0.068, "sq": 0.08},
-		{"y": -0.215, "rx": 0.051, "rz_f": 0.048, "rz_b": 0.058, "sq": 0.08},
-		{"y": -0.345, "rx": 0.042, "rz_f": 0.042, "rz_b": 0.044, "sq": 0.08},
-		{"y": -0.395, "rx": 0.044, "rz_f": 0.045, "rz_b": 0.045, "sq": 0.10}
+		{"y": -0.395, "rx": 0.043, "rz_f": 0.044, "rz_b": 0.044, "sq": 0.10},
+		{"y": -0.345, "rx": 0.041, "rz_f": 0.041, "rz_b": 0.043, "sq": 0.08},
+		{"y": -0.215, "rx": 0.050, "rz_f": 0.047, "rz_b": 0.056, "sq": 0.08},
+		{"y": -0.095, "rx": 0.056, "rz_f": 0.053, "rz_b": 0.066, "sq": 0.08},
+		{"y":  0.025, "rx": 0.054, "rz_f": 0.056, "rz_b": 0.053, "sq": 0.08}
 	]
-	knee.add_child(_mesh_part(_loft_mesh("leg_shin_v1", shin_rings, 20, true, true), Vector3.ZERO, pant_dark))
+	knee.add_child(_mesh_part(_loft_mesh("leg_shin_v2", shin_rings, 20, true, true), Vector3.ZERO, pant_dark))
 
 	var ankle := Node3D.new()
 	ankle.name = "Ankle"
@@ -784,45 +975,41 @@ static func _build_backpack(id: String, data: Dictionary, torso: Node3D) -> void
 	var metal_m := _mat(Color(0.55, 0.56, 0.58), 0.82, 0.30)
 	var trim_m := _mat(secondary, 0.45 if is_nawab else 0.15, 0.45)
 
-	# Shoulder harness straps hugging clavicles & chest naturally
+	# Contoured slim webbing shoulder harness straps hugging upper torso naturally
 	for sx in [-1.0, 1.0]:
-		torso.add_child(_mesh_part(_box(Vector3(0.036, 0.016, 0.22)), Vector3(sx * 0.115, 0.255, -0.01), strap_m, Vector3(-12, 0, sx * -10)))
-		torso.add_child(_mesh_part(_box(Vector3(0.034, 0.27, 0.014)), Vector3(sx * 0.115, 0.095, 0.112), strap_m, Vector3(4, 0, 0)))
-		torso.add_child(_mesh_part(_box(Vector3(0.038, 0.022, 0.018)), Vector3(sx * 0.115, 0.07, 0.118), metal_m))
-	torso.add_child(_mesh_part(_box(Vector3(0.22, 0.016, 0.014)), Vector3(0, 0.07, 0.118), strap_m))
+		torso.add_child(_mesh_part(_box(Vector3(0.022, 0.010, 0.18)), Vector3(sx * 0.105, 0.245, -0.01), strap_m, Vector3(-14, 0, sx * -10)))
+		torso.add_child(_mesh_part(_box(Vector3(0.020, 0.23, 0.010)), Vector3(sx * 0.105, 0.095, 0.104), strap_m, Vector3(5, 0, 0)))
+		torso.add_child(_mesh_part(_box(Vector3(0.025, 0.015, 0.013)), Vector3(sx * 0.105, 0.070, 0.109), metal_m))
+	torso.add_child(_mesh_part(_box(Vector3(0.19, 0.010, 0.010)), Vector3(0, 0.070, 0.109), strap_m))
 
-	# Ergonomic contoured 30L tactical daypack hugging upper back
 	var pack_rings := [
-		{"y": -0.18, "rx": 0.132, "rz_f": 0.055, "rz_b": 0.082, "sq": 0.32},
-		{"y": -0.08, "rx": 0.140, "rz_f": 0.062, "rz_b": 0.092, "sq": 0.34},
-		{"y":  0.08, "rx": 0.136, "rz_f": 0.060, "rz_b": 0.090, "sq": 0.32},
-		{"y":  0.18, "rx": 0.122, "rz_f": 0.050, "rz_b": 0.076, "sq": 0.26},
-		{"y":  0.22, "rx": 0.095, "rz_f": 0.038, "rz_b": 0.055, "sq": 0.20}
+		{"y": -0.18, "rx": 0.128, "rz_f": 0.052, "rz_b": 0.080, "sq": 0.32},
+		{"y": -0.08, "rx": 0.136, "rz_f": 0.058, "rz_b": 0.090, "sq": 0.34},
+		{"y":  0.08, "rx": 0.132, "rz_f": 0.056, "rz_b": 0.088, "sq": 0.32},
+		{"y":  0.18, "rx": 0.118, "rz_f": 0.048, "rz_b": 0.074, "sq": 0.26},
+		{"y":  0.22, "rx": 0.092, "rz_f": 0.036, "rz_b": 0.054, "sq": 0.20}
 	]
-	torso.add_child(_mesh_part(_loft_mesh("backpack_main_v1", pack_rings, 20, true, true), Vector3(0, 0.03, -0.152), pack_m))
-	torso.add_child(_mesh_part(_box(Vector3(0.08, 0.032, 0.020)), Vector3(0, 0.265, -0.155), strap_m))
+	torso.add_child(_mesh_part(_loft_mesh("backpack_main_v2", pack_rings, 20, true, true), Vector3(0, 0.03, -0.150), pack_m))
+	torso.add_child(_mesh_part(_box(Vector3(0.075, 0.028, 0.018)), Vector3(0, 0.260, -0.152), strap_m))
 
-	# Rear organizer pocket & twin compression webbing straps
-	torso.add_child(_mesh_part(_box(Vector3(0.20, 0.15, 0.045)), Vector3(0, -0.02, -0.245), pack_dark))
-	torso.add_child(_mesh_part(_box(Vector3(0.205, 0.016, 0.048)), Vector3(0, 0.03, -0.246), trim_m))
-	for sx in [-0.075, 0.075]:
-		torso.add_child(_mesh_part(_box(Vector3(0.022, 0.29, 0.014)), Vector3(sx, 0.03, -0.242), strap_m))
-		torso.add_child(_mesh_part(_box(Vector3(0.028, 0.022, 0.020)), Vector3(sx, 0.09, -0.245), metal_m))
+	torso.add_child(_mesh_part(_box(Vector3(0.19, 0.145, 0.042)), Vector3(0, -0.02, -0.240), pack_dark))
+	torso.add_child(_mesh_part(_box(Vector3(0.195, 0.015, 0.045)), Vector3(0, 0.03, -0.242), trim_m))
+	for sx in [-0.072, 0.072]:
+		torso.add_child(_mesh_part(_box(Vector3(0.020, 0.28, 0.012)), Vector3(sx, 0.03, -0.238), strap_m))
+		torso.add_child(_mesh_part(_box(Vector3(0.026, 0.020, 0.018)), Vector3(sx, 0.09, -0.240), metal_m))
 
-	# Side canteen pouch & rolled waterproof tarp below
-	torso.add_child(_mesh_part(_cyl(0.034, 0.032, 0.13, 12), Vector3(-0.155, -0.02, -0.165), pack_dark))
-	torso.add_child(_mesh_part(_cyl(0.018, 0.018, 0.026, 10), Vector3(-0.155, 0.058, -0.165), metal_m))
-	torso.add_child(_mesh_part(_box(Vector3(0.048, 0.15, 0.085)), Vector3(0.155, -0.02, -0.165), pack_dark))
+	torso.add_child(_mesh_part(_cyl(0.032, 0.030, 0.125, 12), Vector3(-0.150, -0.02, -0.162), pack_dark))
+	torso.add_child(_mesh_part(_cyl(0.017, 0.017, 0.024, 10), Vector3(-0.150, 0.054, -0.162), metal_m))
+	torso.add_child(_mesh_part(_box(Vector3(0.046, 0.145, 0.082)), Vector3(0.150, -0.02, -0.162), pack_dark))
 
-	torso.add_child(_mesh_part(_cyl(0.042, 0.042, 0.28, 12), Vector3(0, -0.165, -0.175), pack_dark if not is_nawab else _cloth_mat(Color(0.45, 0.09, 0.12)), Vector3(0, 0, 90)))
-	for sx in [-0.09, 0.09]:
-		torso.add_child(_mesh_part(_cyl(0.045, 0.045, 0.018, 12), Vector3(sx, -0.165, -0.175), strap_m, Vector3(0, 0, 90)))
+	torso.add_child(_mesh_part(_cyl(0.040, 0.040, 0.27, 12), Vector3(0, -0.165, -0.172), pack_dark if not is_nawab else _cloth_mat(Color(0.45, 0.09, 0.12)), Vector3(0, 0, 90)))
+	for sx in [-0.088, 0.088]:
+		torso.add_child(_mesh_part(_cyl(0.043, 0.043, 0.016, 12), Vector3(sx, -0.165, -0.172), strap_m, Vector3(0, 0, 90)))
 
-	# Character signature detail on pack
 	if is_poet:
-		torso.add_child(_mesh_part(_cyl(0.030, 0.030, 0.30, 10), Vector3(0, 0.24, -0.175), _cloth_mat(Color(0.84, 0.79, 0.68)), Vector3(0, 0, 90)))
+		torso.add_child(_mesh_part(_cyl(0.028, 0.028, 0.28, 10), Vector3(0, 0.235, -0.170), _cloth_mat(Color(0.84, 0.79, 0.68)), Vector3(0, 0, 90)))
 	elif is_nawab:
-		torso.add_child(_mesh_part(_box(Vector3(0.22, 0.020, 0.028)), Vector3(0, 0.15, -0.238), trim_m))
+		torso.add_child(_mesh_part(_box(Vector3(0.20, 0.018, 0.025)), Vector3(0, 0.145, -0.234), trim_m))
 
 static func armor_tier(val: float) -> int:
 	if val <= 0.5:
@@ -866,14 +1053,14 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	v1.visible = false
 	torso.add_child(v1)
 	var v1_rings := [
-		{"y": -0.06, "rx": 0.168, "rz_f": 0.118, "rz_b": 0.114, "sq": 0.24},
-		{"y":  0.10, "rx": 0.192, "rz_f": 0.136, "rz_b": 0.122, "sq": 0.26},
-		{"y":  0.21, "rx": 0.182, "rz_f": 0.124, "rz_b": 0.116, "sq": 0.22}
+		{"y": -0.06, "rx": 0.166, "rz_f": 0.118, "rz_b": 0.114, "sq": 0.22},
+		{"y":  0.10, "rx": 0.188, "rz_f": 0.134, "rz_b": 0.122, "sq": 0.24},
+		{"y":  0.21, "rx": 0.178, "rz_f": 0.124, "rz_b": 0.116, "sq": 0.20}
 	]
-	v1.add_child(_mesh_part(_loft_mesh("vest_l1_v1", v1_rings, 24, true, true), Vector3.ZERO, kevlar_l1))
-	for sx in [-0.115, 0.115]:
-		v1.add_child(_mesh_part(_box(Vector3(0.052, 0.022, 0.20)), Vector3(sx, 0.255, 0.0), strap_m, Vector3(-6, 0, sx * -10)))
-	v1.add_child(_mesh_part(_box(Vector3(0.11, 0.036, 0.014)), Vector3(0, 0.16, 0.136), strap_m))
+	v1.add_child(_mesh_part(_loft_mesh("vest_l1_v2", v1_rings, 24, true, true), Vector3.ZERO, kevlar_l1))
+	for sx in [-0.11, 0.11]:
+		v1.add_child(_mesh_part(_box(Vector3(0.048, 0.020, 0.19)), Vector3(sx, 0.248, 0.0), strap_m, Vector3(-8, 0, sx * -12)))
+	v1.add_child(_mesh_part(_box(Vector3(0.10, 0.032, 0.012)), Vector3(0, 0.15, 0.135), strap_m))
 	vest_nodes[1] = v1
 
 	# --- Level 2 Vest: Tactical MOLLE Plate Carrier + Triple AR Shingle ---
@@ -881,19 +1068,18 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	v2.visible = false
 	torso.add_child(v2)
 	var v2_rings := [
-		{"y": -0.09, "rx": 0.175, "rz_f": 0.124, "rz_b": 0.118, "sq": 0.26},
-		{"y":  0.08, "rx": 0.198, "rz_f": 0.142, "rz_b": 0.128, "sq": 0.28},
-		{"y":  0.22, "rx": 0.186, "rz_f": 0.128, "rz_b": 0.120, "sq": 0.24}
+		{"y": -0.09, "rx": 0.172, "rz_f": 0.122, "rz_b": 0.118, "sq": 0.24},
+		{"y":  0.08, "rx": 0.194, "rz_f": 0.140, "rz_b": 0.126, "sq": 0.26},
+		{"y":  0.22, "rx": 0.182, "rz_f": 0.126, "rz_b": 0.118, "sq": 0.22}
 	]
-	v2.add_child(_mesh_part(_loft_mesh("vest_l2_v1", v2_rings, 24, true, true), Vector3.ZERO, tac_l2))
-	for sx in [-0.12, 0.12]:
-		v2.add_child(_mesh_part(_box(Vector3(0.062, 0.028, 0.22)), Vector3(sx, 0.260, 0.0), tac_l2, Vector3(-6, 0, sx * -10)))
-	# Beveled front SAPI plate pocket + PALS webbing
-	v2.add_child(_mesh_part(_box(Vector3(0.24, 0.26, 0.028)), Vector3(0, 0.07, 0.138), tac_l2))
+	v2.add_child(_mesh_part(_loft_mesh("vest_l2_v2", v2_rings, 24, true, true), Vector3.ZERO, tac_l2))
+	for sx in [-0.115, 0.115]:
+		v2.add_child(_mesh_part(_box(Vector3(0.056, 0.024, 0.20)), Vector3(sx, 0.252, 0.0), tac_l2, Vector3(-8, 0, sx * -12)))
+	v2.add_child(_mesh_part(_box(Vector3(0.22, 0.25, 0.026)), Vector3(0, 0.07, 0.136), tac_l2))
 	for my in [0.15, 0.09, 0.03]:
-		v2.add_child(_mesh_part(_box(Vector3(0.22, 0.014, 0.012)), Vector3(0, my, 0.152), strap_m))
-	for px in [-0.075, 0.0, 0.075]:
-		v2.add_child(_mesh_part(_box(Vector3(0.058, 0.11, 0.036)), Vector3(px, -0.05, 0.156), pouch_m))
+		v2.add_child(_mesh_part(_box(Vector3(0.20, 0.014, 0.012)), Vector3(0, my, 0.150), strap_m))
+	for px in [-0.070, 0.0, 0.070]:
+		v2.add_child(_mesh_part(_box(Vector3(0.055, 0.105, 0.034)), Vector3(px, -0.05, 0.154), pouch_m))
 	vest_nodes[2] = v2
 
 	# --- Level 3 Vest: Heavy 6B43 Ballistic Armor + Collar Yoke & Deltoid Guards ---
@@ -901,31 +1087,29 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	v3.visible = false
 	torso.add_child(v3)
 	var v3_rings := [
-		{"y": -0.10, "rx": 0.184, "rz_f": 0.132, "rz_b": 0.125, "sq": 0.30},
-		{"y":  0.09, "rx": 0.208, "rz_f": 0.150, "rz_b": 0.135, "sq": 0.32},
-		{"y":  0.23, "rx": 0.196, "rz_f": 0.134, "rz_b": 0.128, "sq": 0.28}
+		{"y": -0.10, "rx": 0.180, "rz_f": 0.130, "rz_b": 0.124, "sq": 0.28},
+		{"y":  0.09, "rx": 0.202, "rz_f": 0.148, "rz_b": 0.134, "sq": 0.30},
+		{"y":  0.23, "rx": 0.190, "rz_f": 0.132, "rz_b": 0.126, "sq": 0.26}
 	]
-	v3.add_child(_mesh_part(_loft_mesh("vest_l3_v1", v3_rings, 24, true, true), Vector3.ZERO, heavy_l3))
-	v3.add_child(_mesh_part(_box(Vector3(0.25, 0.27, 0.034)), Vector3(0, 0.08, 0.148), steel_trim))
-	# Side & rear neck ballistic collar yoke (open in front so chin moves freely)
+	v3.add_child(_mesh_part(_loft_mesh("vest_l3_v2", v3_rings, 24, true, true), Vector3.ZERO, heavy_l3))
+	v3.add_child(_mesh_part(_box(Vector3(0.23, 0.26, 0.032)), Vector3(0, 0.08, 0.146), steel_trim))
 	for sx in [-1.0, 1.0]:
-		v3.add_child(_mesh_part(_box(Vector3(0.032, 0.065, 0.15)), Vector3(sx * 0.095, 0.285, -0.01), heavy_l3, Vector3(0, 0, sx * -16)))
-		v3.add_child(_mesh_part(_box(Vector3(0.085, 0.038, 0.20)), Vector3(sx * 0.16, 0.255, 0.0), heavy_l3, Vector3(0, 0, sx * -18)))
-	v3.add_child(_mesh_part(_box(Vector3(0.18, 0.068, 0.032)), Vector3(0, 0.290, -0.085), heavy_l3, Vector3(14, 0, 0)))
-	for px in [-0.082, 0.0, 0.082]:
-		v3.add_child(_mesh_part(_box(Vector3(0.064, 0.12, 0.042)), Vector3(px, -0.05, 0.168), pouch_m))
-		v3.add_child(_mesh_part(_box(Vector3(0.066, 0.018, 0.045)), Vector3(px, -0.01, 0.170), steel_trim))
-	v3.add_child(_mesh_part(_box(Vector3(0.11, 0.034, 0.016)), Vector3(0, 0.18, 0.168), _mat(Color(0.76, 0.61, 0.24), 0.72, 0.30)))
+		v3.add_child(_mesh_part(_box(Vector3(0.028, 0.058, 0.14)), Vector3(sx * 0.090, 0.280, -0.01), heavy_l3, Vector3(0, 0, sx * -16)))
+		v3.add_child(_mesh_part(_box(Vector3(0.078, 0.032, 0.18)), Vector3(sx * 0.152, 0.250, 0.0), heavy_l3, Vector3(0, 0, sx * -18)))
+	v3.add_child(_mesh_part(_box(Vector3(0.17, 0.062, 0.030)), Vector3(0, 0.284, -0.082), heavy_l3, Vector3(14, 0, 0)))
+	for px in [-0.076, 0.0, 0.076]:
+		v3.add_child(_mesh_part(_box(Vector3(0.060, 0.115, 0.038)), Vector3(px, -0.05, 0.164), pouch_m))
+		v3.add_child(_mesh_part(_box(Vector3(0.062, 0.016, 0.041)), Vector3(px, -0.01, 0.166), steel_trim))
+	v3.add_child(_mesh_part(_box(Vector3(0.105, 0.030, 0.015)), Vector3(0, 0.18, 0.164), _mat(Color(0.76, 0.61, 0.24), 0.72, 0.30)))
 	vest_nodes[3] = v3
 
-	# --- Helper for Sleek Anatomically-Fitted Helmet Shell ---
 	var _helmet_shell := func(key: String, pad: float) -> ArrayMesh:
 		var rings := [
-			{"y": 0.115, "rx": 0.082 + pad, "rz_f": 0.045,       "rz_b": 0.112 + pad, "z_off": -0.020, "sq": 0.12},
-			{"y": 0.158, "rx": 0.086 + pad, "rz_f": 0.092 + pad, "rz_b": 0.116 + pad, "z_off": -0.008, "sq": 0.14},
-			{"y": 0.195, "rx": 0.083 + pad, "rz_f": 0.090 + pad, "rz_b": 0.112 + pad, "z_off": -0.006, "sq": 0.14},
-			{"y": 0.232, "rx": 0.068 + pad * 0.85, "rz_f": 0.075 + pad * 0.85, "rz_b": 0.092 + pad * 0.85, "z_off": -0.008, "sq": 0.10},
-			{"y": 0.258 + pad * 0.7, "rx": 0.030, "rz_f": 0.036, "rz_b": 0.042, "z_off": -0.008, "sq": 0.06}
+			{"y": 0.125, "rx": 0.080 + pad, "rz_f": 0.042,       "rz_b": 0.110 + pad, "z_off": -0.018, "sq": 0.12},
+			{"y": 0.166, "rx": 0.084 + pad, "rz_f": 0.090 + pad, "rz_b": 0.114 + pad, "z_off": -0.008, "sq": 0.14},
+			{"y": 0.200, "rx": 0.081 + pad, "rz_f": 0.088 + pad, "rz_b": 0.110 + pad, "z_off": -0.006, "sq": 0.14},
+			{"y": 0.236, "rx": 0.066 + pad * 0.85, "rz_f": 0.073 + pad * 0.85, "rz_b": 0.090 + pad * 0.85, "z_off": -0.008, "sq": 0.10},
+			{"y": 0.260 + pad * 0.65, "rx": 0.028, "rz_f": 0.034, "rz_b": 0.040, "z_off": -0.008, "sq": 0.06}
 		]
 		return _loft_mesh(key, rings, 24, false, true)
 
@@ -933,13 +1117,12 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	var h1 := Node3D.new()
 	h1.visible = false
 	head_pivot.add_child(h1)
-	var h1_shell := _mat(Color(0.36, 0.38, 0.34), 0.18, 0.48, 0.0, "ballistic", 0.30)
-	h1.add_child(_mesh_part(_helmet_shell.call("helm_l1_v1", 0.011), Vector3.ZERO, h1_shell))
+	var h1_shell := _mat(Color(0.32, 0.34, 0.31), 0.16, 0.50, 0.0, "ballistic", 0.30)
+	h1.add_child(_mesh_part(_helmet_shell.call("helm_l1_v2", 0.010), Vector3.ZERO, h1_shell))
 	for sx in [-1.0, 1.0]:
-		h1.add_child(_mesh_part(_box(Vector3(0.014, 0.065, 0.075)), Vector3(sx * 0.088, 0.138, -0.015), strap_m))
-		# Chinstrap along jawline
-		h1.add_child(_mesh_part(_box(Vector3(0.010, 0.095, 0.016)), Vector3(sx * 0.062, 0.095, 0.012), strap_m, Vector3(14, 0, sx * 18)))
-	h1.add_child(_mesh_part(_box(Vector3(0.08, 0.014, 0.018)), Vector3(0, 0.050, 0.042), strap_m))
+		h1.add_child(_mesh_part(_box(Vector3(0.013, 0.060, 0.072)), Vector3(sx * 0.086, 0.145, -0.015), strap_m))
+		h1.add_child(_mesh_part(_box(Vector3(0.009, 0.092, 0.014)), Vector3(sx * 0.060, 0.098, 0.012), strap_m, Vector3(14, 0, sx * 18)))
+	h1.add_child(_mesh_part(_box(Vector3(0.075, 0.012, 0.016)), Vector3(0, 0.052, 0.042), strap_m))
 	helm_nodes[1] = h1
 
 	# --- Level 2 Helmet: ACH / PASGT Ballistic Kevlar + NVG Mount ---
@@ -947,12 +1130,12 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	h2.visible = false
 	head_pivot.add_child(h2)
 	var h2_shell := _mat(Color(0.22, 0.26, 0.19), 0.12, 0.64, 0.0, "weave", 0.45)
-	h2.add_child(_mesh_part(_helmet_shell.call("helm_l2_v1", 0.015), Vector3.ZERO, h2_shell))
-	h2.add_child(_mesh_part(_box(Vector3(0.145, 0.016, 0.048)), Vector3(0, 0.178, 0.098), h2_shell, Vector3(12, 0, 0)))
-	h2.add_child(_mesh_part(_box(Vector3(0.036, 0.040, 0.018)), Vector3(0, 0.205, 0.106), steel_trim, Vector3(-16, 0, 0)))
+	h2.add_child(_mesh_part(_helmet_shell.call("helm_l2_v2", 0.014), Vector3.ZERO, h2_shell))
+	h2.add_child(_mesh_part(_box(Vector3(0.140, 0.015, 0.044)), Vector3(0, 0.184, 0.094), h2_shell, Vector3(14, 0, 0)))
+	h2.add_child(_mesh_part(_box(Vector3(0.034, 0.038, 0.016)), Vector3(0, 0.210, 0.102), steel_trim, Vector3(-16, 0, 0)))
 	for sx in [-1.0, 1.0]:
-		h2.add_child(_mesh_part(_box(Vector3(0.016, 0.075, 0.088)), Vector3(sx * 0.092, 0.135, -0.018), h2_shell, Vector3(0, 0, sx * -6)))
-		h2.add_child(_mesh_part(_box(Vector3(0.010, 0.095, 0.016)), Vector3(sx * 0.064, 0.095, 0.012), strap_m, Vector3(14, 0, sx * 18)))
+		h2.add_child(_mesh_part(_box(Vector3(0.014, 0.072, 0.084)), Vector3(sx * 0.090, 0.142, -0.018), h2_shell, Vector3(0, 0, sx * -6)))
+		h2.add_child(_mesh_part(_box(Vector3(0.009, 0.092, 0.014)), Vector3(sx * 0.062, 0.098, 0.012), strap_m, Vector3(14, 0, sx * 18)))
 	helm_nodes[2] = h2
 
 	# --- Level 3 Helmet: Spetsnaz Altyn K6-3 Titanium Helmet & Armored Visor ---
@@ -962,20 +1145,18 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 	var h3_shell := _mat(Color(0.16, 0.18, 0.21), 0.55, 0.36)
 	var h3_visor := _mat(Color(0.21, 0.23, 0.26), 0.65, 0.32)
 	var slit_m := _mat(Color(0.02, 0.03, 0.04), 0.88, 0.08)
-	h3.add_child(_mesh_part(_helmet_shell.call("helm_l3_v1", 0.020), Vector3.ZERO, h3_shell))
-	# Wraparound titanium face shield
+	h3.add_child(_mesh_part(_helmet_shell.call("helm_l3_v2", 0.019), Vector3.ZERO, h3_shell))
 	var visor_rings := [
-		{"y": 0.072, "rx": 0.088, "rz_f": 0.112, "rz_b": 0.042, "z_off": 0.008, "sq": 0.24},
-		{"y": 0.130, "rx": 0.094, "rz_f": 0.116, "rz_b": 0.048, "z_off": 0.006, "sq": 0.24},
-		{"y": 0.182, "rx": 0.090, "rz_f": 0.106, "rz_b": 0.045, "z_off": 0.002, "sq": 0.20}
+		{"y": 0.072, "rx": 0.086, "rz_f": 0.110, "rz_b": 0.042, "z_off": 0.008, "sq": 0.24},
+		{"y": 0.130, "rx": 0.092, "rz_f": 0.114, "rz_b": 0.048, "z_off": 0.006, "sq": 0.24},
+		{"y": 0.182, "rx": 0.088, "rz_f": 0.104, "rz_b": 0.045, "z_off": 0.002, "sq": 0.20}
 	]
-	h3.add_child(_mesh_part(_loft_mesh("helm_l3_visor_v1", visor_rings, 22, true, true), Vector3.ZERO, h3_visor))
-	# Armored glass viewport slit + steel frame & ear pivots
-	h3.add_child(_mesh_part(_box(Vector3(0.112, 0.020, 0.024)), Vector3(0, 0.144, 0.114), slit_m))
-	h3.add_child(_mesh_part(_box(Vector3(0.126, 0.010, 0.026)), Vector3(0, 0.160, 0.114), steel_trim))
-	h3.add_child(_mesh_part(_box(Vector3(0.126, 0.010, 0.026)), Vector3(0, 0.128, 0.114), steel_trim))
+	h3.add_child(_mesh_part(_loft_mesh("helm_l3_visor_v2", visor_rings, 22, true, true), Vector3.ZERO, h3_visor))
+	h3.add_child(_mesh_part(_box(Vector3(0.110, 0.020, 0.024)), Vector3(0, 0.144, 0.112), slit_m))
+	h3.add_child(_mesh_part(_box(Vector3(0.124, 0.010, 0.026)), Vector3(0, 0.160, 0.112), steel_trim))
+	h3.add_child(_mesh_part(_box(Vector3(0.124, 0.010, 0.026)), Vector3(0, 0.128, 0.112), steel_trim))
 	for sx in [-1.0, 1.0]:
-		h3.add_child(_mesh_part(_cyl(0.022, 0.022, 0.022, 12), Vector3(sx * 0.096, 0.140, -0.004), steel_trim, Vector3(0, 0, 90)))
+		h3.add_child(_mesh_part(_cyl(0.021, 0.021, 0.020, 12), Vector3(sx * 0.094, 0.140, -0.004), steel_trim, Vector3(0, 0, 90)))
 	helm_nodes[3] = h3
 
 	parts["vest_nodes"] = vest_nodes
@@ -997,7 +1178,7 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	var is_poet := (id == "poetic_lyricist")
 	var is_comedy := (id == "comedy_king")
 
-	# Pelvis pivot (world y = 0.91m -> total height ~1.80m human)
+	# Pelvis pivot (world y = 0.91m -> 1.80m human proportion)
 	var pelvis := Node3D.new()
 	pelvis.position = Vector3(0, PELVIS_STAND_Y, 0)
 	parent.add_child(pelvis)
@@ -1005,13 +1186,13 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 
 	var pant_col := Color(0.15, 0.15, 0.17) if is_comedy else (Color(0.82, 0.78, 0.69) if is_poet else (Color(0.16, 0.17, 0.22) if is_nawab else primary.darkened(0.18)))
 	var pelvis_rings := [
-		{"y": -0.06, "rx": 0.146, "rz_f": 0.092, "rz_b": 0.104, "sq": 0.14},
-		{"y":  0.02, "rx": 0.158, "rz_f": 0.100, "rz_b": 0.108, "sq": 0.16},
-		{"y":  0.09, "rx": 0.154, "rz_f": 0.098, "rz_b": 0.102, "sq": 0.14}
+		{"y": -0.065, "rx": 0.138, "rz_f": 0.088, "rz_b": 0.098, "sq": 0.10},
+		{"y":  0.015, "rx": 0.148, "rz_f": 0.096, "rz_b": 0.102, "sq": 0.14},
+		{"y":  0.085, "rx": 0.146, "rz_f": 0.095, "rz_b": 0.098, "sq": 0.14}
 	]
-	pelvis.add_child(_mesh_part(_loft_mesh("pelvis_v1", pelvis_rings, 22, true, true), Vector3.ZERO, _cloth_mat(pant_col)))
+	pelvis.add_child(_mesh_part(_loft_mesh("pelvis_v2", pelvis_rings, 24, true, true), Vector3.ZERO, _cloth_mat(pant_col)))
 
-	# Thoracic torso pivot relative to pelvis (world y = 0.91 + 0.29 = 1.20m)
+	# Torso pivot relative to pelvis (world y = 1.20m)
 	var torso := Node3D.new()
 	torso.position = Vector3(0, TORSO_OFFSET_Y, 0)
 	pelvis.add_child(torso)
@@ -1019,26 +1200,29 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 
 	torso.add_child(_mesh_part(_build_anatomical_torso_mesh(id), Vector3.ZERO, torso_mat))
 
-	# Collar geometry tailored per character
+	# Tailored collar per outfit
 	if is_nawab:
-		torso.add_child(_mesh_part(_cyl(0.066, 0.072, 0.060, 20), Vector3(0, 0.315, -0.002), _cloth_mat(primary)))
-		torso.add_child(_mesh_part(_cyl(0.068, 0.069, 0.014, 20), Vector3(0, 0.340, -0.002), _mat(secondary, 0.78, 0.26)))
+		torso.add_child(_mesh_part(_cyl(0.064, 0.070, 0.056, 20), Vector3(0, 0.312, -0.002), _cloth_mat(primary)))
+		torso.add_child(_mesh_part(_cyl(0.066, 0.067, 0.012, 20), Vector3(0, 0.336, -0.002), _mat(secondary, 0.78, 0.26)))
 	elif is_poet:
-		torso.add_child(_mesh_part(_cyl(0.065, 0.071, 0.052, 20), Vector3(0, 0.310, -0.002), _cloth_mat(primary)))
-		torso.add_child(_mesh_part(_cyl(0.066, 0.068, 0.012, 20), Vector3(0, 0.332, -0.002), _mat(Color(0.76, 0.62, 0.26), 0.35, 0.45)))
+		torso.add_child(_mesh_part(_cyl(0.063, 0.069, 0.050, 20), Vector3(0, 0.308, -0.002), _cloth_mat(primary)))
+		torso.add_child(_mesh_part(_cyl(0.064, 0.066, 0.010, 20), Vector3(0, 0.329, -0.002), _mat(Color(0.76, 0.62, 0.26), 0.35, 0.45)))
 	elif is_athlete:
-		torso.add_child(_mesh_part(_cyl(0.067, 0.073, 0.058, 20), Vector3(0, 0.314, -0.002), _cloth_mat(primary)))
-		torso.add_child(_mesh_part(_cyl(0.068, 0.069, 0.012, 20), Vector3(0, 0.338, -0.002), _mat(secondary, 0.20, 0.45)))
+		torso.add_child(_mesh_part(_cyl(0.065, 0.071, 0.055, 20), Vector3(0, 0.312, -0.002), _cloth_mat(primary)))
+		torso.add_child(_mesh_part(_cyl(0.066, 0.067, 0.010, 20), Vector3(0, 0.335, -0.002), _mat(secondary, 0.20, 0.45)))
 	else:
-		# Crew-neck cotton tee + folded shirt collar
-		torso.add_child(_mesh_part(_cyl(0.064, 0.072, 0.044, 20), Vector3(0, 0.308, -0.002), _cloth_mat(Color(0.86, 0.85, 0.82))))
+		torso.add_child(_mesh_part(_cyl(0.062, 0.068, 0.038, 20), Vector3(0, 0.305, -0.002), _cloth_mat(Color(0.86, 0.85, 0.82))))
 
-	# Leather tactical/dress belt + buckle + hip pouches
+	# Contoured lofted waist belt matching exact torso waist squircle
 	var belt_col := Color(0.42, 0.08, 0.11) if is_nawab else (Color(0.28, 0.16, 0.09) if is_poet else Color(0.11, 0.10, 0.09))
-	torso.add_child(_mesh_part(_cyl(0.146, 0.149, 0.042, 22), Vector3(0, -0.225, 0), _leather_mat(belt_col), Vector3.ZERO, Vector3(1.02, 1.0, 0.68)))
-	torso.add_child(_mesh_part(_box(Vector3(0.052, 0.044, 0.018)), Vector3(0, -0.225, 0.098), _mat(Color(0.78, 0.65, 0.24), 0.85, 0.24)))
+	var belt_rings := [
+		{"y": -0.245, "rx": 0.149, "rz_f": 0.096, "rz_b": 0.098, "sq": 0.14},
+		{"y": -0.205, "rx": 0.147, "rz_f": 0.095, "rz_b": 0.096, "sq": 0.14}
+	]
+	torso.add_child(_mesh_part(_loft_mesh("waist_belt_v2", belt_rings, 24, true, true), Vector3.ZERO, _leather_mat(belt_col)))
+	torso.add_child(_mesh_part(_box(Vector3(0.048, 0.038, 0.014)), Vector3(0, -0.225, 0.096), _mat(Color(0.78, 0.65, 0.24), 0.85, 0.24)))
 	for sx in [-1.0, 1.0]:
-		torso.add_child(_mesh_part(_box(Vector3(0.032, 0.065, 0.055)), Vector3(sx * 0.162, -0.23, 0.015), _leather_mat(Color(0.12, 0.12, 0.13))))
+		torso.add_child(_mesh_part(_box(Vector3(0.026, 0.060, 0.052)), Vector3(sx * 0.152, -0.23, 0.012), _leather_mat(Color(0.12, 0.12, 0.13))))
 
 	_build_backpack(id, data, torso)
 
@@ -1048,59 +1232,53 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	torso.add_child(head_pivot)
 	parts["head"] = head_pivot
 
-	var jaw_w := 1.04 if is_nawab else (0.98 if is_poet else (1.02 if is_comedy else 1.00))
-	var brow_s := 1.15 if is_nawab else (1.10 if is_poet else 0.95)
-	var head_mesh := _build_human_head_mesh("head_" + id, skin, jaw_w, brow_s)
-	head_pivot.add_child(_mesh_part(head_mesh, Vector3.ZERO, _skin_mat(skin, true)))
+	var jaw_w := 1.03 if is_nawab else (0.97 if is_poet else (1.00 if is_comedy else 0.99))
+	var brow_s := 1.12 if is_nawab else (1.08 if is_poet else 0.96)
+	var head_mesh := _build_human_head_mesh("head_v2_" + id, jaw_w, brow_s)
+	head_pivot.add_child(_mesh_part(head_mesh, Vector3.ZERO, _build_head_skin_mat(id, skin, hair_col)))
 
-	# Sculpted Ears with helix angle & subtle inner concha shadow
 	var ear_mat := _skin_mat(skin.darkened(0.06))
 	var ear_inner := _skin_mat(skin.darkened(0.18))
 	for side in [-1.0, 1.0]:
-		head_pivot.add_child(_mesh_part(_sphere(0.022, 12), Vector3(side * 0.075, 0.135, -0.008), ear_mat, Vector3(-10, side * -18, 0), Vector3(0.32, 1.05, 0.68)))
-		head_pivot.add_child(_mesh_part(_sphere(0.012, 10), Vector3(side * 0.077, 0.133, -0.006), ear_inner, Vector3(-10, side * -18, 0), Vector3(0.25, 0.85, 0.50)))
+		head_pivot.add_child(_mesh_part(_sphere(0.021, 12), Vector3(side * 0.074, 0.134, -0.008), ear_mat, Vector3(-10, side * -18, 0), Vector3(0.32, 1.02, 0.66)))
+		head_pivot.add_child(_mesh_part(_sphere(0.011, 10), Vector3(side * 0.076, 0.132, -0.006), ear_inner, Vector3(-10, side * -18, 0), Vector3(0.24, 0.82, 0.48)))
 
-	# Recessed Realistic Eyes inside orbital sockets + upper eyelid fold + brows
 	var sclera_m := _mat(Color(0.89, 0.87, 0.84), 0.0, 0.25)
-	var iris_m := _mat(Color(0.15, 0.09, 0.06), 0.12, 0.16)
+	var iris_m := _mat(Color(0.14, 0.08, 0.05), 0.12, 0.16)
 	var pupil_m := _mat(Color(0.02, 0.02, 0.02), 0.2, 0.10)
 	var lid_m := _skin_mat(skin.darkened(0.14))
 	var brow_m := _hair_mat(hair_col)
 	for side in [-1.0, 1.0]:
-		var ex: float = side * 0.0285
+		var ex: float = side * 0.029
 		var ey := 0.144
 		var ez := 0.074
-		# Eyeball seated inside socket
-		head_pivot.add_child(_mesh_part(_sphere(0.0115, 14), Vector3(ex, ey, ez), sclera_m, Vector3.ZERO, Vector3(1.05, 0.90, 0.85)))
-		head_pivot.add_child(_mesh_part(_sphere(0.0065, 12), Vector3(ex, ey, ez + 0.0062), iris_m, Vector3.ZERO, Vector3(1.0, 1.0, 0.55)))
-		head_pivot.add_child(_mesh_part(_sphere(0.0032, 8), Vector3(ex, ey, ez + 0.0092), pupil_m))
-		# Upper eyelid crease wrapping eyeball -> eliminates cartoonish round-eye stare!
-		head_pivot.add_child(_mesh_part(_capsule(0.0042, 0.022, 10), Vector3(ex, ey + 0.0068, ez + 0.0065), lid_m, Vector3(12, side * -14, 90 - side * 5)))
-		# Eyebrow matching brow ridge
-		head_pivot.add_child(_mesh_part(_capsule(0.0040, 0.028, 10), Vector3(ex, ey + 0.0185, ez + 0.0125), brow_m, Vector3(0, side * -12, 90 - side * 7)))
+		head_pivot.add_child(_mesh_part(_sphere(0.0112, 14), Vector3(ex, ey, ez), sclera_m, Vector3.ZERO, Vector3(1.06, 0.86, 0.82)))
+		head_pivot.add_child(_mesh_part(_sphere(0.0062, 12), Vector3(ex, ey, ez + 0.0060), iris_m, Vector3.ZERO, Vector3(1.0, 1.0, 0.55)))
+		head_pivot.add_child(_mesh_part(_sphere(0.0030, 8), Vector3(ex, ey, ez + 0.0088), pupil_m))
+		head_pivot.add_child(_mesh_part(_capsule(0.0038, 0.022, 10), Vector3(ex, ey + 0.0064, ez + 0.0064), lid_m, Vector3(12, side * -14, 90 - side * 5)))
+		head_pivot.add_child(_mesh_part(_capsule(0.0036, 0.027, 10), Vector3(ex, ey + 0.0180, ez + 0.0122), brow_m, Vector3(0, side * -12, 90 - side * 7)))
 
-	# Arms tucked realistically at anatomical shoulder height
+	# Arms tucked neatly onto rounded clavicle/shoulder socket (x = +/- 0.175)
 	var sleeve_col := primary
 	var trim_col := secondary
-	var l_arm_dict := _build_arm_limb(Vector3(-0.205, 0.215, -0.004), sleeve_col, trim_col, skin, is_athlete, -1.0, id)
+	var l_arm_dict := _build_arm_limb(Vector3(-0.175, 0.206, -0.004), sleeve_col, trim_col, skin, is_athlete, -1.0, id)
 	torso.add_child(l_arm_dict["shoulder"])
 	parts["left_arm"] = l_arm_dict["shoulder"]
 	parts["left_elbow"] = l_arm_dict["elbow"]
 
-	var r_arm_dict := _build_arm_limb(Vector3(0.205, 0.215, -0.004), sleeve_col, trim_col, skin, is_athlete, 1.0, id)
+	var r_arm_dict := _build_arm_limb(Vector3(0.175, 0.206, -0.004), sleeve_col, trim_col, skin, is_athlete, 1.0, id)
 	torso.add_child(r_arm_dict["shoulder"])
 	parts["right_arm"] = r_arm_dict["shoulder"]
 	parts["right_elbow"] = r_arm_dict["elbow"]
 
-	# Legs & Footwear
 	var shoe_col := Color(0.11, 0.19, 0.13) if is_athlete else (Color(0.42, 0.21, 0.10) if is_poet else (Color(0.08, 0.08, 0.10) if is_nawab else Color(0.22, 0.12, 0.12)))
-	var l_leg_dict := _build_leg_limb(Vector3(-0.095, -0.02, 0), pant_col, secondary, shoe_col, is_athlete, id)
+	var l_leg_dict := _build_leg_limb(Vector3(-0.088, -0.02, 0), pant_col, secondary, shoe_col, is_athlete, id)
 	pelvis.add_child(l_leg_dict["hip"])
 	parts["left_leg"] = l_leg_dict["hip"]
 	parts["left_knee"] = l_leg_dict["knee"]
 	parts["left_ankle"] = l_leg_dict["ankle"]
 
-	var r_leg_dict := _build_leg_limb(Vector3(0.095, -0.02, 0), pant_col, secondary, shoe_col, is_athlete, id)
+	var r_leg_dict := _build_leg_limb(Vector3(0.088, -0.02, 0), pant_col, secondary, shoe_col, is_athlete, id)
 	pelvis.add_child(r_leg_dict["hip"])
 	parts["right_leg"] = r_leg_dict["hip"]
 	parts["right_knee"] = r_leg_dict["knee"]
@@ -1122,15 +1300,16 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 
 	return parts
 
-static func _build_scalp_hair(id: String, hair_col: Color, receded: bool = false) -> ArrayMesh:
-	var key := "hair_scalp_" + id
-	var front_z := 0.068 if receded else 0.086
+static func _build_scalp_hair(id: String, receded: bool = false) -> ArrayMesh:
+	var key := "hair_scalp_v2_" + id
+	var front_z := 0.064 if receded else 0.084
 	var rings := [
-		{"y": 0.125, "rx": 0.076, "rz_f": -0.015, "rz_b": 0.104, "z_off": -0.008, "sq": 0.08},
-		{"y": 0.165, "rx": 0.080, "rz_f": 0.045,  "rz_b": 0.107, "z_off": -0.006, "sq": 0.10},
-		{"y": 0.198, "rx": 0.078, "rz_f": front_z, "rz_b": 0.104, "z_off": -0.006, "sq": 0.10},
-		{"y": 0.232, "rx": 0.064, "rz_f": 0.074,  "rz_b": 0.088, "z_off": -0.007, "sq": 0.08},
-		{"y": 0.256, "rx": 0.028, "rz_f": 0.036,  "rz_b": 0.042, "z_off": -0.007, "sq": 0.04}
+		{"y": 0.078, "rx": 0.058, "rz_f": -0.025, "rz_b": 0.078, "z_off": -0.008, "sq": 0.06},
+		{"y": 0.125, "rx": 0.075, "rz_f": -0.015, "rz_b": 0.103, "z_off": -0.008, "sq": 0.08},
+		{"y": 0.165, "rx": 0.079, "rz_f": 0.044,  "rz_b": 0.107, "z_off": -0.006, "sq": 0.10},
+		{"y": 0.198, "rx": 0.077, "rz_f": front_z, "rz_b": 0.104, "z_off": -0.006, "sq": 0.10},
+		{"y": 0.232, "rx": 0.063, "rz_f": 0.073,  "rz_b": 0.088, "z_off": -0.007, "sq": 0.08},
+		{"y": 0.256, "rx": 0.026, "rz_f": 0.034,  "rz_b": 0.040, "z_off": -0.007, "sq": 0.04}
 	]
 	return _loft_mesh(key, rings, 24, false, true)
 
@@ -1144,151 +1323,99 @@ static func _build_headwear(id: String, data: Dictionary, head_pivot: Node3D, ha
 			var gold_m := _mat(data["color_secondary"], 0.88, 0.22)
 			var ruby_m := _mat(Color(0.62, 0.08, 0.12), 0.35, 0.22, 0.18)
 			var lens_m := _mat(Color(0.05, 0.07, 0.11, 0.92), 0.78, 0.08)
-			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, hair_col, false), Vector3.ZERO, hair_m))
-			# Sideburns & sculpted groomed imperial mustache + neatly trimmed beard
-			for side in [-1.0, 1.0]:
-				head_pivot.add_child(_mesh_part(_box(Vector3(0.008, 0.052, 0.020)), Vector3(side * 0.071, 0.135, 0.024), hair_m))
-				head_pivot.add_child(_mesh_part(_capsule(0.006, 0.032, 8), Vector3(side * 0.016, 0.104, 0.088), hair_m, Vector3(0, side * -22, 90 - side * 12)))
-			head_pivot.add_child(_mesh_part(_capsule(0.011, 0.034, 10), Vector3(0, 0.062, 0.084), hair_m, Vector3(12, 0, 0)))
+			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, false), Vector3.ZERO, hair_m))
 
-			# Refined royal velvet Nawabi cap + woven gold band + subtle antique gold kalgi brooch
 			var cap_rings := [
-				{"y": 0.195, "rx": 0.082, "rz_f": 0.095, "rz_b": 0.108, "z_off": -0.005, "sq": 0.14},
-				{"y": 0.250, "rx": 0.076, "rz_f": 0.088, "rz_b": 0.102, "z_off": -0.006, "sq": 0.14},
-				{"y": 0.278, "rx": 0.048, "rz_f": 0.058, "rz_b": 0.068, "z_off": -0.006, "sq": 0.10}
+				{"y": 0.195, "rx": 0.081, "rz_f": 0.094, "rz_b": 0.107, "z_off": -0.005, "sq": 0.14},
+				{"y": 0.250, "rx": 0.075, "rz_f": 0.087, "rz_b": 0.101, "z_off": -0.006, "sq": 0.14},
+				{"y": 0.278, "rx": 0.046, "rz_f": 0.056, "rz_b": 0.066, "z_off": -0.006, "sq": 0.10}
 			]
-			hat_target.add_child(_mesh_part(_loft_mesh("nawab_cap_v1", cap_rings, 22, true, true), Vector3.ZERO, _cloth_mat(data["color_primary"])))
-			hat_target.add_child(_mesh_part(_cyl(0.081, 0.083, 0.016, 22), Vector3(0, 0.205, -0.005), gold_m, Vector3.ZERO, Vector3(1.0, 1.0, 1.15)))
-			# Sleek kalgi jewel clasp in front
-			hat_target.add_child(_mesh_part(_box(Vector3(0.022, 0.026, 0.014)), Vector3(0, 0.232, 0.094), gold_m))
-			hat_target.add_child(_mesh_part(_sphere(0.007, 10), Vector3(0, 0.232, 0.102), ruby_m))
-			hat_target.add_child(_mesh_part(_cyl(0.003, 0.012, 0.052, 8), Vector3(0, 0.268, 0.090), gold_m, Vector3(-16, 0, 0)))
+			hat_target.add_child(_mesh_part(_loft_mesh("nawab_cap_v2", cap_rings, 22, true, true), Vector3.ZERO, _cloth_mat(data["color_primary"])))
+			hat_target.add_child(_mesh_part(_cyl(0.080, 0.082, 0.015, 22), Vector3(0, 0.205, -0.005), gold_m, Vector3.ZERO, Vector3(1.0, 1.0, 1.15)))
+			hat_target.add_child(_mesh_part(_box(Vector3(0.020, 0.024, 0.012)), Vector3(0, 0.232, 0.092), gold_m))
+			hat_target.add_child(_mesh_part(_sphere(0.0065, 10), Vector3(0, 0.232, 0.100), ruby_m))
+			hat_target.add_child(_mesh_part(_cyl(0.003, 0.011, 0.048, 8), Vector3(0, 0.266, 0.088), gold_m, Vector3(-16, 0, 0)))
 
-			# Fitted thin-wire aviator sunglasses resting properly on nose bridge & ears
 			for side in [-1.0, 1.0]:
-				head_pivot.add_child(_mesh_part(_cyl(0.022, 0.018, 0.005, 16), Vector3(side * 0.029, 0.142, 0.088), lens_m, Vector3(90, 0, side * -6)))
-				head_pivot.add_child(_mesh_part(_cyl(0.024, 0.020, 0.003, 16), Vector3(side * 0.029, 0.142, 0.086), gold_m, Vector3(90, 0, side * -6)))
-				head_pivot.add_child(_mesh_part(_box(Vector3(0.004, 0.004, 0.092)), Vector3(side * 0.068, 0.146, 0.042), gold_m))
+				head_pivot.add_child(_mesh_part(_cyl(0.021, 0.017, 0.005, 16), Vector3(side * 0.029, 0.142, 0.088), lens_m, Vector3(90, 0, side * -6)))
+				head_pivot.add_child(_mesh_part(_cyl(0.023, 0.019, 0.003, 16), Vector3(side * 0.029, 0.142, 0.086), gold_m, Vector3(90, 0, side * -6)))
+				head_pivot.add_child(_mesh_part(_box(Vector3(0.004, 0.004, 0.090)), Vector3(side * 0.068, 0.146, 0.042), gold_m))
 			head_pivot.add_child(_mesh_part(_box(Vector3(0.026, 0.004, 0.005)), Vector3(0, 0.152, 0.090), gold_m))
 			head_pivot.add_child(_mesh_part(_box(Vector3(0.018, 0.004, 0.005)), Vector3(0, 0.143, 0.090), gold_m))
 
 		"shawl":
 			var frame_m := _mat(Color(0.24, 0.15, 0.09), 0.55, 0.28)
-			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, hair_col, true), Vector3.ZERO, hair_m))
-			# Sideburns & veteran salt-and-pepper beard + mustache
-			for side in [-1.0, 1.0]:
-				head_pivot.add_child(_mesh_part(_box(Vector3(0.008, 0.050, 0.022)), Vector3(side * 0.071, 0.132, 0.020), hair_m))
-				head_pivot.add_child(_mesh_part(_capsule(0.005, 0.026, 8), Vector3(side * 0.014, 0.104, 0.087), hair_m, Vector3(0, side * -20, 90 - side * 8)))
-			head_pivot.add_child(_mesh_part(_capsule(0.015, 0.040, 10), Vector3(0, 0.064, 0.082), hair_m, Vector3(10, 0, 0)))
-			# Classic round tortoise-shell reading spectacles
+			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, true), Vector3.ZERO, hair_m))
 			for side in [-1.0, 1.0]:
 				var rim := TorusMesh.new()
-				rim.inner_radius = 0.016
-				rim.outer_radius = 0.020
+				rim.inner_radius = 0.0155
+				rim.outer_radius = 0.0190
 				head_pivot.add_child(_mesh_part(rim, Vector3(side * 0.029, 0.144, 0.087), frame_m, Vector3(90, 0, 0)))
-				head_pivot.add_child(_mesh_part(_box(Vector3(0.004, 0.004, 0.090)), Vector3(side * 0.068, 0.146, 0.042), frame_m))
+				head_pivot.add_child(_mesh_part(_box(Vector3(0.004, 0.004, 0.088)), Vector3(side * 0.068, 0.146, 0.042), frame_m))
 			head_pivot.add_child(_mesh_part(_box(Vector3(0.018, 0.004, 0.005)), Vector3(0, 0.145, 0.088), frame_m))
 
 		"mustache":
-			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, hair_col, false), Vector3.ZERO, hair_m))
-			# Signature sculpted curled handlebar mustache
-			head_pivot.add_child(_mesh_part(_capsule(0.008, 0.036, 10), Vector3(0, 0.104, 0.090), hair_m, Vector3(0, 0, 90)))
+			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, false), Vector3.ZERO, hair_m))
+			# Signature curled handlebar mustache hugging upper lip cleanly
+			head_pivot.add_child(_mesh_part(_capsule(0.0065, 0.030, 10), Vector3(0, 0.103, 0.089), hair_m, Vector3(0, 0, 90)))
 			for side in [-1.0, 1.0]:
-				head_pivot.add_child(_mesh_part(_capsule(0.0055, 0.028, 10), Vector3(side * 0.024, 0.108, 0.084), hair_m, Vector3(0, side * -26, side * 52)))
-			# Embroidered white & teal Lucknowi velvet Topi
+				head_pivot.add_child(_mesh_part(_capsule(0.0048, 0.024, 10), Vector3(side * 0.022, 0.107, 0.083), hair_m, Vector3(0, side * -26, side * 50)))
 			var topi_rings := [
-				{"y": 0.195, "rx": 0.079, "rz_f": 0.092, "rz_b": 0.105, "z_off": -0.005, "sq": 0.12},
-				{"y": 0.242, "rx": 0.074, "rz_f": 0.086, "rz_b": 0.098, "z_off": -0.005, "sq": 0.12},
-				{"y": 0.258, "rx": 0.056, "rz_f": 0.066, "rz_b": 0.076, "z_off": -0.005, "sq": 0.10}
+				{"y": 0.180, "rx": 0.079, "rz_f": 0.092, "rz_b": 0.105, "z_off": -0.005, "sq": 0.12},
+				{"y": 0.232, "rx": 0.074, "rz_f": 0.085, "rz_b": 0.098, "z_off": -0.005, "sq": 0.12},
+				{"y": 0.250, "rx": 0.055, "rz_f": 0.065, "rz_b": 0.075, "z_off": -0.005, "sq": 0.10}
 			]
-			hat_target.add_child(_mesh_part(_loft_mesh("comedy_topi_v1", topi_rings, 22, true, true), Vector3.ZERO, _cloth_mat(Color(0.88, 0.86, 0.80)), Vector3(-4, 0, 3)))
-			hat_target.add_child(_mesh_part(_cyl(0.078, 0.080, 0.014, 22), Vector3(0, 0.205, -0.005), _cloth_mat(data["color_secondary"]), Vector3(-4, 0, 3), Vector3(1.0, 1.0, 1.15)))
+			hat_target.add_child(_mesh_part(_loft_mesh("comedy_topi_v3", topi_rings, 22, true, true), Vector3.ZERO, _cloth_mat(Color(0.88, 0.86, 0.80)), Vector3(-4, 0, 3)))
+			hat_target.add_child(_mesh_part(_cyl(0.078, 0.080, 0.015, 22), Vector3(0, 0.190, -0.005), _cloth_mat(data["color_secondary"]), Vector3(-4, 0, 3), Vector3(1.0, 1.0, 1.15)))
 
 		"hockey_stick":
-			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, hair_col, false), Vector3.ZERO, hair_m))
-			# Athletic swept hair crest & nape taper + performance sweatband
-			hat_target.add_child(_mesh_part(_capsule(0.036, 0.095, 12), Vector3(0, 0.236, 0.002), hair_m, Vector3(84, 0, 0), Vector3(1.45, 1.0, 0.52)))
-			hat_target.add_child(_mesh_part(_cyl(0.082, 0.082, 0.024, 22), Vector3(0, 0.184, -0.004), _cloth_mat(data["color_primary"]), Vector3(-8, 0, 0), Vector3(1.0, 1.0, 1.15)))
-			hat_target.add_child(_mesh_part(_cyl(0.083, 0.083, 0.008, 22), Vector3(0, 0.184, -0.004), _mat(data["color_secondary"], 0.15, 0.5), Vector3(-8, 0, 0), Vector3(1.0, 1.0, 1.15)))
+			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, false), Vector3.ZERO, hair_m))
+			hat_target.add_child(_mesh_part(_capsule(0.032, 0.088, 12), Vector3(0, 0.236, 0.002), hair_m, Vector3(84, 0, 0), Vector3(1.42, 1.0, 0.50)))
+			hat_target.add_child(_mesh_part(_cyl(0.081, 0.081, 0.022, 22), Vector3(0, 0.184, -0.004), _cloth_mat(data["color_primary"]), Vector3(-8, 0, 0), Vector3(1.0, 1.0, 1.15)))
+			hat_target.add_child(_mesh_part(_cyl(0.082, 0.082, 0.007, 22), Vector3(0, 0.184, -0.004), _mat(data["color_secondary"], 0.15, 0.5), Vector3(-8, 0, 0), Vector3(1.0, 1.0, 1.15)))
 
 static func _build_torso_extras(id: String, data: Dictionary, torso: Node3D) -> void:
 	match data["accessory"]:
 		"shawl":
-			var shawl_m := _cloth_mat(data["color_secondary"], 0.90)
 			var gold_b := _mat(Color(0.76, 0.62, 0.24), 0.35, 0.45)
 			var kurta_m := _cloth_mat(data["color_primary"], 0.88)
-			# Tailored split chikankari kurta skirt below waist (world y ~ 0.91 -> 0.72)
-			torso.add_child(_mesh_part(_box(Vector3(0.31, 0.18, 0.095)), Vector3(0, -0.35, -0.055), kurta_m))
-			torso.add_child(_mesh_part(_box(Vector3(0.315, 0.016, 0.098)), Vector3(0, -0.435, -0.055), gold_b))
-			for side in [-1.0, 1.0]:
-				torso.add_child(_mesh_part(_box(Vector3(0.145, 0.18, 0.090)), Vector3(side * 0.082, -0.35, 0.048), kurta_m))
-				torso.add_child(_mesh_part(_box(Vector3(0.148, 0.016, 0.094)), Vector3(side * 0.082, -0.435, 0.048), gold_b))
-
-			# Smooth lofted Kashmiri pashmina shawl draped over left shoulder, chest, and back
-			var shawl_sh_rings := [
-				{"y": -0.02, "rx": 0.16, "rz_f": 0.125, "rz_b": 0.125, "sq": 0.16},
-				{"y":  0.03, "rx": 0.13, "rz_f": 0.118, "rz_b": 0.118, "sq": 0.14}
-			]
-			torso.add_child(_mesh_part(_loft_mesh("poet_shawl_top_v1", shawl_sh_rings, 18, true, true), Vector3(-0.02, 0.22, -0.002), shawl_m, Vector3(0, 0, -14)))
-			var drape_rings := [
-				{"y": -0.26, "rx": 0.058, "rz_f": 0.020, "rz_b": 0.018, "sq": 0.26},
-				{"y":  0.00, "rx": 0.068, "rz_f": 0.022, "rz_b": 0.020, "sq": 0.24},
-				{"y":  0.22, "rx": 0.062, "rz_f": 0.020, "rz_b": 0.018, "sq": 0.22}
-			]
-			var drape_m := _loft_mesh("poet_shawl_drape_v1", drape_rings, 16, true, true)
-			torso.add_child(_mesh_part(drape_m, Vector3(-0.082, 0.02, 0.106), shawl_m, Vector3(4, 12, -16)))
-			torso.add_child(_mesh_part(_box(Vector3(0.012, 0.44, 0.014)), Vector3(-0.035, 0.01, 0.122), gold_b, Vector3(4, 12, -16)))
-			torso.add_child(_mesh_part(drape_m, Vector3(-0.078, 0.05, -0.104), shawl_m, Vector3(-4, -10, 14)))
-
-			# Fountain pen clip in chest pocket
-			torso.add_child(_mesh_part(_cyl(0.006, 0.006, 0.095, 8), Vector3(0.095, 0.11, 0.126), _mat(Color(0.80, 0.66, 0.22), 0.85, 0.22), Vector3(0, 0, 8)))
+			# Curved open-front pleated chikankari kurta lower hem
+			torso.add_child(_mesh_part(_build_open_skirt_mesh("poet_skirt_v2", -0.43, -0.22, false), Vector3.ZERO, kurta_m))
+			torso.add_child(_mesh_part(_build_open_skirt_mesh("poet_skirt_trim_v2", -0.43, -0.22, true), Vector3.ZERO, gold_b))
+			# Soft shoulder cloth fold hugging left trapezius smoothly (front/back sash painted directly on torso garment texture)
+			torso.add_child(_mesh_part(_capsule(0.034, 0.13, 14), Vector3(-0.105, 0.255, 0.002), _cloth_mat(data["color_secondary"], 0.90), Vector3(90, 0, 12), Vector3(1.3, 1.0, 0.52)))
+			torso.add_child(_mesh_part(_cyl(0.0055, 0.0055, 0.085, 8), Vector3(0.092, 0.11, 0.120), _mat(Color(0.80, 0.66, 0.22), 0.85, 0.22), Vector3(0, 0, 8)))
 
 		"hockey_stick":
 			var gold_a := _mat(data["color_secondary"], 0.22, 0.48)
-			# Athletic track jacket front zip & brass piping
-			torso.add_child(_mesh_part(_box(Vector3(0.014, 0.48, 0.016)), Vector3(0, 0.02, 0.122), gold_a))
-			torso.add_child(_mesh_part(_box(Vector3(0.34, 0.028, 0.23)), Vector3(0, 0.12, 0.005), gold_a))
-			torso.add_child(_mesh_part(_cyl(0.022, 0.022, 0.012, 12), Vector3(0.095, 0.18, 0.124), _mat(Color(0.84, 0.68, 0.22), 0.88, 0.22), Vector3(90, 0, 0)))
+			torso.add_child(_mesh_part(_cyl(0.020, 0.020, 0.010, 12), Vector3(0.095, 0.18, 0.118), _mat(Color(0.84, 0.68, 0.22), 0.88, 0.22), Vector3(90, 0, 0)))
 
-			# Composite field hockey stick mounted across back pack
 			var stick := Node3D.new()
-			stick.position = Vector3(0.04, 0.04, -0.275)
+			stick.position = Vector3(0.04, 0.04, -0.268)
 			stick.rotation_degrees = Vector3(0, 0, -28)
-			stick.add_child(_mesh_part(_cyl(0.016, 0.016, 0.86, 10), Vector3(0, 0.04, 0), _mat(Color(0.14, 0.15, 0.16), 0.25, 0.42)))
-			stick.add_child(_mesh_part(_cyl(0.018, 0.018, 0.24, 10), Vector3(0, 0.34, 0), gold_a))
-			stick.add_child(_mesh_part(_box(Vector3(0.13, 0.044, 0.026)), Vector3(0.06, -0.39, 0), _mat(Color(0.10, 0.10, 0.12), 0.2, 0.45), Vector3(0, 0, -18)))
+			stick.add_child(_mesh_part(_cyl(0.015, 0.015, 0.84, 10), Vector3(0, 0.04, 0), _mat(Color(0.14, 0.15, 0.16), 0.25, 0.42)))
+			stick.add_child(_mesh_part(_cyl(0.017, 0.017, 0.23, 10), Vector3(0, 0.33, 0), gold_a))
+			stick.add_child(_mesh_part(_box(Vector3(0.125, 0.042, 0.024)), Vector3(0.058, -0.38, 0), _mat(Color(0.10, 0.10, 0.12), 0.2, 0.45), Vector3(0, 0, -18)))
 			torso.add_child(stick)
 
 	if id == "nawab_e_bhopal":
 		var coat_mat := _cloth_mat(data["color_primary"], 0.80)
 		var gold_trim := _mat(data["color_secondary"], 0.84, 0.24)
 		var crimson_silk := _cloth_mat(Color(0.48, 0.08, 0.11), 0.72)
-		# Tailored split sherwani coat lower panels with gold hem trim
-		torso.add_child(_mesh_part(_box(Vector3(0.32, 0.20, 0.098)), Vector3(0, -0.36, -0.056), coat_mat))
-		torso.add_child(_mesh_part(_box(Vector3(0.325, 0.018, 0.102)), Vector3(0, -0.455, -0.056), gold_trim))
+		# Curved open-front pleated sherwani lower coat hem
+		torso.add_child(_mesh_part(_build_open_skirt_mesh("nawab_skirt_v2", -0.45, -0.22, false), Vector3.ZERO, coat_mat))
+		torso.add_child(_mesh_part(_build_open_skirt_mesh("nawab_skirt_trim_v2", -0.45, -0.22, true), Vector3.ZERO, gold_trim))
 		for side in [-1.0, 1.0]:
-			torso.add_child(_mesh_part(_box(Vector3(0.15, 0.20, 0.092)), Vector3(side * 0.085, -0.36, 0.048), coat_mat))
-			torso.add_child(_mesh_part(_box(Vector3(0.154, 0.018, 0.096)), Vector3(side * 0.085, -0.455, 0.048), gold_trim))
-			torso.add_child(_mesh_part(_box(Vector3(0.095, 0.018, 0.075)), Vector3(side * 0.155, 0.255, -0.002), gold_trim, Vector3(0, 0, side * -14)))
-		# Center antique brass button placket
-		torso.add_child(_mesh_part(_box(Vector3(0.036, 0.46, 0.018)), Vector3(0, 0.02, 0.120), gold_trim))
+			torso.add_child(_mesh_part(_box(Vector3(0.075, 0.014, 0.062)), Vector3(side * 0.138, 0.255, -0.002), gold_trim, Vector3(0, 0, side * -14)))
 		for by in [0.18, 0.09, 0.00, -0.09, -0.18]:
-			torso.add_child(_mesh_part(_sphere(0.011, 10), Vector3(0, by, 0.129), gold_trim))
-		# Crimson silk pocket square + left hip sash tail
-		torso.add_child(_mesh_part(_box(Vector3(0.055, 0.032, 0.016)), Vector3(0.095, 0.135, 0.122), crimson_silk))
-		torso.add_child(_mesh_part(_box(Vector3(0.050, 0.16, 0.026)), Vector3(-0.152, -0.32, 0.068), crimson_silk, Vector3(0, 0, 8)))
-		torso.add_child(_mesh_part(_box(Vector3(0.052, 0.018, 0.028)), Vector3(-0.162, -0.395, 0.068), gold_trim, Vector3(0, 0, 8)))
+			torso.add_child(_mesh_part(_sphere(0.009, 10), Vector3(0, by, 0.118 - absf(by) * 0.04), gold_trim))
+		torso.add_child(_mesh_part(_box(Vector3(0.042, 0.15, 0.020)), Vector3(-0.145, -0.32, 0.064), crimson_silk, Vector3(0, 0, 8)))
+		torso.add_child(_mesh_part(_box(Vector3(0.044, 0.016, 0.022)), Vector3(-0.154, -0.39, 0.064), gold_trim, Vector3(0, 0, 8)))
 
 	if id == "comedy_king":
-		var teal_m := _cloth_mat(data["color_secondary"])
 		var brass_btn := _mat(Color(0.80, 0.66, 0.26), 0.78, 0.28)
-		# Open linen camp-collar over white crew tee + tailored buttons
-		torso.add_child(_mesh_part(_box(Vector3(0.085, 0.21, 0.018)), Vector3(0, 0.14, 0.120), _cloth_mat(Color(0.88, 0.87, 0.84))))
-		for side in [-1.0, 1.0]:
-			torso.add_child(_mesh_part(_box(Vector3(0.048, 0.22, 0.022)), Vector3(side * 0.058, 0.135, 0.122), teal_m, Vector3(0, 0, side * -8)))
-		for by in [0.00, -0.08, -0.16]:
-			torso.add_child(_mesh_part(_sphere(0.009, 8), Vector3(0, by, 0.118), brass_btn))
-		torso.add_child(_mesh_part(_box(Vector3(0.052, 0.030, 0.016)), Vector3(0.105, 0.115, 0.120), _cloth_mat(Color(0.84, 0.68, 0.26))))
+		for by in [-0.01, -0.09, -0.17]:
+			torso.add_child(_mesh_part(_sphere(0.0075, 8), Vector3(0, by, 0.106), brass_btn))
 
 static func build_weapon_mesh(weapon_id: String) -> Node3D:
 	var root := Node3D.new()
@@ -1846,7 +1973,7 @@ static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving:
 
 	var hip_crouch: float = deg_to_rad(-54.0) if crouching else 0.0
 	var knee_crouch: float = deg_to_rad(88.0) if crouching else deg_to_rad(4.0)
-	var stance_splay: float = deg_to_rad(5.5) if (absf(lean) > 0.1 or not moving) else deg_to_rad(2.0)
+	var stance_splay: float = deg_to_rad(4.8) if (absf(lean) > 0.1 or not moving) else deg_to_rad(2.0)
 	var arm_yaw_aim: float = clampf(aim_yaw_rel * 0.25, -0.35, 0.35)
 
 	if airborne:
@@ -1913,10 +2040,10 @@ static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving:
 		else:
 			l_arm.rotation.x = lerpf(l_arm.rotation.x, swing * 0.78, 0.32)
 			l_arm.rotation.y = lerpf(l_arm.rotation.y, 0.0, 0.28)
-			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-7.0), 0.28)
+			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-10.0), 0.28)
 			r_arm.rotation.x = lerpf(r_arm.rotation.x, -swing * 0.78, 0.32)
 			r_arm.rotation.y = lerpf(r_arm.rotation.y, 0.0, 0.28)
-			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(7.0), 0.28)
+			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(10.0), 0.28)
 			if l_elb:
 				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-28.0) - sprint_blend * deg_to_rad(56.0) - maxf(0.0, -swing) * 0.35, 0.28)
 			if r_elb:
@@ -1947,7 +2074,7 @@ static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving:
 			var aim_shoulder_x: float = deg_to_rad(-38.0 if scoped else -22.0) - clampf(aim_pitch * 0.55, -0.5, 0.5)
 			r_arm.rotation.x = lerpf(r_arm.rotation.x, aim_shoulder_x, 0.26)
 			r_arm.rotation.y = lerpf(r_arm.rotation.y, arm_yaw_aim, 0.26)
-			r_arm.rotation.z = lerpf(r_arm.rotation.z, 0.0, 0.26)
+			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(6.0), 0.26)
 			l_arm.rotation.x = lerpf(l_arm.rotation.x, deg_to_rad(-32.0) - clampf(aim_pitch * 0.4, -0.4, 0.4), 0.26)
 			l_arm.rotation.y = lerpf(l_arm.rotation.y, deg_to_rad(-26.0) + arm_yaw_aim, 0.26)
 			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-14.0), 0.26)
@@ -1957,16 +2084,16 @@ static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving:
 				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-82.0), 0.26)
 		else:
 			var sw: float = sin(idle_time * 1.6) * 0.030
-			l_arm.rotation.x = lerpf(l_arm.rotation.x, sw, 0.2)
+			l_arm.rotation.x = lerpf(l_arm.rotation.x, deg_to_rad(-4.0) + sw, 0.2)
 			l_arm.rotation.y = lerpf(l_arm.rotation.y, 0.0, 0.2)
-			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-8.0), 0.2)
-			r_arm.rotation.x = lerpf(r_arm.rotation.x, -sw, 0.2)
+			l_arm.rotation.z = lerpf(l_arm.rotation.z, deg_to_rad(-10.0), 0.2)
+			r_arm.rotation.x = lerpf(r_arm.rotation.x, deg_to_rad(-4.0) - sw, 0.2)
 			r_arm.rotation.y = lerpf(r_arm.rotation.y, 0.0, 0.2)
-			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(8.0), 0.2)
+			r_arm.rotation.z = lerpf(r_arm.rotation.z, deg_to_rad(10.0), 0.2)
 			if l_elb:
-				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-16.0), 0.2)
+				l_elb.rotation.x = lerpf(l_elb.rotation.x, deg_to_rad(-18.0), 0.2)
 			if r_elb:
-				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-16.0), 0.2)
+				r_elb.rotation.x = lerpf(r_elb.rotation.x, deg_to_rad(-18.0), 0.2)
 
 	if w_mount and is_instance_valid(w_mount):
 		if armed:
