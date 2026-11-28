@@ -71,12 +71,15 @@ func _ready() -> void:
 			_build_jeep_body()
 			_build_jeep_wheels()
 			_build_jeep_lights()
-			driver_seat.position = Vector3(0.40, 0.62, 0.08)
+			# Driving pose puts the hips 0.42 m above the rig origin, so seat
+			# markers sit 0.42 m below the cushion top (feet were on the cushion).
+			# Right-hand drive (India): driver on the right = -X when facing +Z.
+			driver_seat.position = Vector3(-0.40, 0.67, -0.05)
 		"motorcycle":
 			mass = 115.0
 			center_of_mass = Vector3(0.0, -0.28, -0.05)
 			engine_power = 860.0
-			brake_power = 26.0
+			brake_power = 13.0 # was 26: 20 -> 0 m/s in 0.8 s
 			max_steer = 0.52
 			max_hp = 420.0
 			max_speed_mps = 29.0
@@ -85,7 +88,7 @@ func _ready() -> void:
 			_build_motorcycle_body()
 			_build_motorcycle_wheels()
 			_build_motorcycle_lights()
-			driver_seat.position = Vector3(0.0, 0.72, -0.18)
+			driver_seat.position = Vector3(0.0, 0.415, -0.24) # saddle top 0.815
 		"boat":
 			mass = 260.0
 			gravity_scale = 0.0
@@ -97,10 +100,10 @@ func _ready() -> void:
 			max_speed_mps = BOAT_MAX_SPEED
 			_build_boat_body()
 			_build_boat_lights()
-			driver_seat.position = Vector3(0.0, 0.68, -0.58)
+			driver_seat.position = Vector3(0.0, 0.56, -1.05) # helm seat top 0.98
 		_:
 			mass = 180.0
-			center_of_mass = Vector3(0.0, -0.26, -0.18)
+			center_of_mass = Vector3(0.0, -0.40, -0.18) # lower: rolled 31 deg in turns
 			engine_power = 760.0
 			brake_power = 26.0
 			max_steer = 0.56
@@ -109,9 +112,11 @@ func _ready() -> void:
 			_build_rickshaw_body()
 			_build_rickshaw_wheels()
 			_build_rickshaw_lights()
-			driver_seat.position = Vector3(0.0, 0.56, 0.40)
+			driver_seat.position = Vector3(0.0, 0.20, 0.10) # cushion top 0.59
 
 	hp = max_hp
+	if OS.is_debug_build() and vehicle_variant != "boat" and FileAccess.file_exists("user://bench_vehicle"):
+		_debug_seat_showcase()
 	if vehicle_variant != "boat":
 		_snap_to_ground()
 	else:
@@ -270,6 +275,7 @@ func _build_rickshaw_wheels() -> void:
 	front.damping_compression = 1.6
 	front.damping_relaxation = 2.0
 	front.wheel_friction_slip = 3.2
+	front.wheel_roll_influence = 0.04
 	add_child(front)
 	_wheels.append(front)
 	_build_wheel_visual(front, true, 0.35, Color(0.95, 0.78, 0.10))
@@ -285,6 +291,7 @@ func _build_rickshaw_wheels() -> void:
 		wheel.damping_compression = 1.6
 		wheel.damping_relaxation = 2.0
 		wheel.wheel_friction_slip = 3.6
+		wheel.wheel_roll_influence = 0.04
 		add_child(wheel)
 		_wheels.append(wheel)
 		_build_wheel_visual(wheel, false, 0.35, Color(0.95, 0.78, 0.10))
@@ -346,6 +353,13 @@ func _build_jeep_body() -> void:
 		_add_cyl(0.04, 0.04, 0.75, Vector3(side * 0.76, 1.36, -1.42), dark, Vector3(0, 0, 0), 8)
 		_add_cyl(0.04, 0.04, 1.80, Vector3(side * 0.76, 1.72, -0.52), dark, Vector3(90, 0, 0), 8)
 	_add_box(Vector3(1.56, 0.09, 1.75), Vector3(0, 1.75, -0.54), dark)
+	# Bucket seats on top of the tub (the driver used to sit on bare body).
+	var jseat := _mat(Color(0.20, 0.17, 0.14), 0.05, 0.8)
+	for sx in [-0.40, 0.40]:
+		_add_box(Vector3(0.50, 0.10, 0.50), Vector3(sx, 1.04, -0.05), jseat)            # cushion (top 1.09)
+		_add_box(Vector3(0.50, 0.48, 0.09), Vector3(sx, 1.31, -0.33), jseat, Vector3(-8, 0, 0)) # backrest
+	# Steering wheel in front of the right-hand driver seat.
+	_add_cyl(0.19, 0.19, 0.04, Vector3(-0.40, 1.30, 0.30), dark, Vector3(-60, 0, 0), 16)
 	# Roof beacon bar
 	_add_box(Vector3(0.85, 0.08, 0.18), Vector3(0, 1.83, 0.10), _mat(Color(1.0, 0.65, 0.1), 0.1, 0.2, 1.2))
 	# Rear spare wheel
@@ -378,6 +392,7 @@ func _build_jeep_wheels() -> void:
 			wheel.damping_compression = 1.8
 			wheel.damping_relaxation = 2.2
 			wheel.wheel_friction_slip = 3.8
+			wheel.wheel_roll_influence = 0.04
 			add_child(wheel)
 			_wheels.append(wheel)
 			_build_wheel_visual(wheel, is_front, 0.43, Color(0.75, 0.78, 0.80))
@@ -456,6 +471,7 @@ func _build_motorcycle_wheels() -> void:
 	front.damping_compression = 1.6
 	front.damping_relaxation = 2.0
 	front.wheel_friction_slip = 3.8
+	front.wheel_roll_influence = 0.04
 	add_child(front)
 	_wheels.append(front)
 	_build_wheel_visual(front, true, 0.33, Color(0.85, 0.85, 0.88))
@@ -470,6 +486,7 @@ func _build_motorcycle_wheels() -> void:
 	rear.damping_compression = 1.6
 	rear.damping_relaxation = 2.0
 	rear.wheel_friction_slip = 4.2
+	rear.wheel_roll_influence = 0.04
 	add_child(rear)
 	_wheels.append(rear)
 	_build_wheel_visual(rear, false, 0.33, Color(0.85, 0.85, 0.88))
@@ -508,6 +525,10 @@ func _build_boat_body() -> void:
 	_add_box(Vector3(1.0, 0.65, 0.9), Vector3(0, 0.1, 1.6), hull_col, Vector3(-20, 0, 0))
 	_add_box(Vector3(1.4, 0.08, 3.8), Vector3(0, 0.56, 0), deck_col)
 	_add_box(Vector3(0.9, 0.45, 0.85), Vector3(0, 0.82, -0.25), deck_col)
+	# Helm seat behind the console (pedestal + cushion, top at 0.98).
+	var bseat := _mat(Color(0.20, 0.17, 0.14), 0.05, 0.8)
+	_add_box(Vector3(0.45, 0.28, 0.40), Vector3(0, 0.74, -1.05), deck_col)
+	_add_box(Vector3(0.60, 0.10, 0.50), Vector3(0, 0.93, -1.05), bseat)
 	_add_box(Vector3(0.7, 0.3, 0.05), Vector3(0, 0.96, 0.15), glass)
 	_add_box(Vector3(1.54, 0.09, 3.85), Vector3(0, 0.52, 0), orange) # Life stripe
 
@@ -666,6 +687,24 @@ func _snap_to_ground() -> void:
 
 func _physics_process(delta: float) -> void:
 	_physics_process_impl(delta)
+	_seat_fire()
+
+# Shooting from the seat: while the driver holds the trigger (VehicleCombatHUD
+# fire pad / left click), fire their weapon through the normal Player._fire()
+# (cooldowns, ammo, recoil, hits all apply). Player._fire() only excludes the
+# player from its rays, so drop this vehicle out of collision for that call
+# or the shots would hit our own bodywork.
+func _seat_fire() -> void:
+	if not driver or not is_instance_valid(driver):
+		return
+	if driver.get("_fire_held") != true or str(driver.get("current_weapon")) == "unarmed":
+		return
+	if not driver.has_method("_fire"):
+		return
+	var saved_layer := collision_layer
+	collision_layer = 0
+	driver.call("_fire")
+	collision_layer = saved_layer
 
 func _physics_process_impl(delta: float) -> void:
 	# Tick impact cooldowns
@@ -766,12 +805,23 @@ func _physics_process_impl(delta: float) -> void:
 		# Subtle engine braking when coasting
 		desired_brake = brake_power * 0.08
 
+	# Arcade cornering assist: top up drive force while steering under throttle
+	# so turning does not bog the vehicle down.
+	if desired_engine > 0.0 and absf(steering) > 0.02:
+		desired_engine *= 1.0 + 0.8 * clampf(absf(steering) / maxf(max_steer, 0.01), 0.0, 1.0)
+	# Overspeed limiter: sliding through corners could push total speed well
+	# past top speed (forward_speed alone stayed under the cap).
+	if not boosting and speed > max_speed_mps * 1.04:
+		desired_engine = 0.0
+		desired_brake = maxf(desired_brake, brake_power * 0.25)
 	engine_force = desired_engine
 	brake = desired_brake
 
 	# Speed-sensitive steering prevents high-speed flip-outs
 	var speed_norm: float = clampf(speed / maxf(max_speed_mps, 1.0), 0.0, 1.0)
-	var cur_max_steer: float = lerpf(max_steer, max_steer * 0.42, speed_norm)
+	# Narrower lock at speed: the raycast-vehicle tyres scrub a lot of speed at
+	# large slip angles (jeep fell 27 -> 8 m/s in one turn).
+	var cur_max_steer: float = lerpf(max_steer, max_steer * 0.28, speed_norm)
 	steering = move_toward(steering, steer_input * cur_max_steer, 2.8 * delta)
 
 	# Keep upright stability & lean visual Royal Enfield into turns
@@ -782,8 +832,8 @@ func _physics_process_impl(delta: float) -> void:
 		rotation.x = clampf(rotation.x, -0.55, 0.55)
 	elif vehicle_variant == "auto_rickshaw":
 		# Anti-tip torque for 3-wheeler stability while leaning playfully into sharp corners
-		if absf(rotation.z) > 0.25:
-			apply_torque(Vector3(0.0, 0.0, -rotation.z * mass * 12.0))
+		if absf(rotation.z) > 0.15: # was 0.25: tilted ~25 deg in normal turns
+			apply_torque(Vector3(0.0, 0.0, -rotation.z * mass * 20.0))
 		if body_root:
 			body_root.rotation.z = lerpf(body_root.rotation.z, steer_input * 0.14 * clampf(speed / 10.0, 0.0, 1.0), 6.0 * delta)
 	elif absf(rotation.z) > 0.85 or absf(rotation.x) > 0.95:
@@ -917,24 +967,59 @@ func _physics_process_boat(delta: float) -> void:
 
 	_check_ram_damage(speed)
 
+# Half-extents (x = width, z = length) of each vehicle's body footprint.
+const RAM_HALF := {
+	"bhopal_jeep": Vector2(0.92, 1.80),
+	"auto_rickshaw": Vector2(0.70, 1.55),
+	"motorcycle": Vector2(0.35, 1.10),
+	"boat": Vector2(0.78, 2.10),
+}
+const RAM_TARGET_RADIUS := 0.45
+const RAM_MIN_SPEED := 4.0
+
+# Run-over damage. The old check measured from the vehicle CENTRE (1.55 m /
+# 2.1 m), but the bumper alone is ~1.6-1.8 m out, so physics shoved enemies
+# aside before they ever counted as hit. Test against the body footprint in
+# the vehicle's own frame instead, and only for targets we are moving into.
 func _check_ram_damage(speed: float) -> void:
-	if speed < 6.0 or not driver or not is_instance_valid(driver):
+	if speed < RAM_MIN_SPEED or not driver or not is_instance_valid(driver):
 		return
-	var hit_rad: float = 2.1 if vehicle_variant == "bhopal_jeep" or vehicle_variant == "boat" else 1.55
+	var half: Vector2 = RAM_HALF.get(vehicle_variant, Vector2(0.75, 1.6))
+	var inv := global_transform.affine_inverse()
 	var targets := get_tree().get_nodes_in_group("bot") + get_tree().get_nodes_in_group("player")
 	for t in targets:
-		if t == driver or not is_instance_valid(t):
+		if t == driver or not is_instance_valid(t) or not (t is Node3D):
 			continue
 		var tid: int = t.get_instance_id()
 		if _impact_cooldowns.has(tid):
 			continue
-		if global_position.distance_to(t.global_position) <= hit_rad:
-			var dmg: float = clampf((speed - 4.5) * 11.5, 18.0, 120.0)
-			if t.has_method("take_damage"):
-				t.take_damage(dmg, driver, false)
-			_impact_cooldowns[tid] = 0.9
-			if _fx_audio:
-				_fx_audio.play_impact(clampf(speed / 22.0, 0.3, 1.0))
+		var tp: Vector3 = (t as Node3D).global_position
+		var lp: Vector3 = inv * (tp + Vector3(0, 0.9, 0))
+		if absf(lp.y) > 2.2:
+			continue # above/below (e.g. on a roof, or we are airborne over them)
+		if absf(lp.x) > half.x + RAM_TARGET_RADIUS or absf(lp.z) > half.y + RAM_TARGET_RADIUS:
+			continue
+		# Must be driving INTO them (not them walking into a parked/slow side).
+		var to_t := tp - global_position
+		to_t.y = 0.0
+		var closing: float = linear_velocity.dot(to_t.normalized()) if to_t.length() > 0.01 else speed
+		if closing < RAM_MIN_SPEED * 0.6:
+			continue
+		var dmg: float = clampf((speed - 3.5) * 12.0, 18.0, 140.0)
+		if vehicle_variant == "bhopal_jeep":
+			dmg *= 1.2 # heavier
+		if t.has_method("take_damage"):
+			t.take_damage(dmg, driver, false)
+		# Knock the target away from the vehicle and up a little.
+		if "velocity" in t:
+			var push := to_t.normalized() * clampf(speed * 0.55, 3.0, 12.0) + Vector3(0, clampf(speed * 0.25, 2.0, 6.0), 0)
+			t.velocity = push
+		_impact_cooldowns[tid] = 0.9
+		# Hitting someone costs a little speed and vehicle HP, like PUBG.
+		linear_velocity *= 0.9
+		hp = maxf(1.0, hp - dmg * 0.08)
+		if _fx_audio:
+			_fx_audio.play_impact(clampf(speed / 22.0, 0.3, 1.0))
 
 func take_damage(amount: float, _attacker: Node = null, _is_headshot: bool = false) -> void:
 	if hp <= 0.0:
@@ -962,6 +1047,7 @@ func enter(player: Node3D) -> void:
 	if driver:
 		return
 	driver = player
+	VehicleCombatHUD.ensure(get_tree())
 	headlights_on = true
 	for light in _headlights:
 		light.light_energy = 3.8
@@ -980,3 +1066,34 @@ func _exit_vehicle() -> void:
 	for light in _headlights:
 		light.light_energy = 0.0
 	p.exit_vehicle(exit_point.global_position)
+
+# Debug only (user://bench_vehicle): each land vehicle type in turn parks next
+# to the player and the player gets in, so screenshots can verify seating.
+static var _showcase_claimed: Dictionary = {}
+static var _showcase_order: int = 0
+
+func _debug_seat_showcase() -> void:
+	if _showcase_claimed.has(vehicle_variant):
+		return
+	_showcase_claimed[vehicle_variant] = true
+	var slot: int = _showcase_order
+	_showcase_order += 1
+	await get_tree().create_timer(12.0 + slot * 8.0).timeout
+	var p: Node3D = get_tree().get_first_node_in_group("player") as Node3D
+	if p == null:
+		return
+	if p.get("current_vehicle") != null and p.get("current_vehicle") is BhopalVehicle:
+		(p.get("current_vehicle") as BhopalVehicle).request_exit()
+		await get_tree().create_timer(0.5).timeout
+	var fwd: Vector3 = -p.global_transform.basis.z
+	fwd.y = 0.0
+	global_transform = Transform3D(Basis(Vector3.UP, atan2(fwd.x, fwd.z)), p.global_position + Vector3(0, 0.6, 0))
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	await get_tree().create_timer(1.0).timeout
+	enter(p)
+	var f := FileAccess.open("user://showcase.log", FileAccess.READ_WRITE if FileAccess.file_exists("user://showcase.log") else FileAccess.WRITE)
+	if f:
+		f.seek_end()
+		f.store_line("VSHOW seated %s" % vehicle_variant)
+		f.close()
