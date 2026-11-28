@@ -114,6 +114,11 @@ func _ready() -> void:
 	if not bench_mode:
 		_show_app_flow()
 		_app_flow.begin_external_loading()
+		if return_to_lobby:
+			# Back from a match: go straight to the lobby; START MATCH unlocks
+			# when the world below has finished loading.
+			return_to_lobby = false
+			_app_flow.open_lobby_early()
 	await get_tree().process_frame
 
 	_loading_progress(0.06, "LOADING BHOPAL 3D TERRAIN...")
@@ -997,90 +1002,59 @@ func _end_match(won: bool) -> void:
 	match_ended.emit(won)
 
 func _on_match_ended(won: bool) -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 30
-	layer.process_mode = Node.PROCESS_MODE_ALWAYS
-	add_child(layer)
-
-	var bg := ColorRect.new()
-	bg.color = Color(0.0, 0.0, 0.0, 0.78)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(bg)
-
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(center)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 260)
-	center.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 16)
-	panel.add_child(vbox)
-
-	var title := Label.new()
-	title.text = "VICTORY ROYALE!\nBHOPAL CHAMPION" if won else "ELIMINATED"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.2) if won else Color(1.0, 0.35, 0.35))
-	vbox.add_child(title)
-
 	var placement: int = 1 if won else int(clamp(alive_count + 1, 2, max(total_combatants, 2)))
 	var player := get_tree().get_first_node_in_group("player")
 	var player_kills := kills
 	if player and is_instance_valid(player):
 		player_kills = int(player.get("kills"))
-
-	var stats := Label.new()
 	var p_dmg: float = float(player.get("damage_dealt")) if player and is_instance_valid(player) and player.get("damage_dealt") != null else 0.0
-	stats.text = "Rank: #%d / %d   |   Elims: %d   |   Dmg: %.0f   |   Time: %ds" % [placement, max(total_combatants, alive_count), player_kills, p_dmg, int(match_elapsed)]
-	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stats.add_theme_font_size_override("font_size", 18)
-	vbox.add_child(stats)
+	var total: int = max(total_combatants, alive_count)
 
-	var highlights := Label.new()
-	highlights.text = "Match Headshots: %d   |   Longest Kill: %.0fm   |   Survival Bonus: +%d" % [headshots, longest_kill_m, survival_bonus]
-	highlights.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	highlights.add_theme_font_size_override("font_size", 13)
-	highlights.add_theme_color_override("font_color", Color(0.7, 0.8, 0.95))
-	vbox.add_child(highlights)
-
-	var xp_lbl := Label.new()
+	# XP before/after so the results screen can animate the level bar.
+	var d := {
+		"won": won, "placement": placement, "total": total,
+		"kills": player_kills, "damage": p_dmg, "time": match_elapsed,
+		"headshots": headshots, "longest": longest_kill_m, "bonus": survival_bonus,
+		"map_name": "BHOPAL ROYALE",
+	}
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
 	if profile != null:
+		var lvl0: int = int(profile.get("level"))
+		var xp0: int = int(profile.get("xp"))
 		profile.call("record_match", player_kills, placement, won)
-		var xp_gain: int = int(profile.get("last_xp_gain"))
-		var lvl: int = int(profile.get("level"))
-		var leveled: bool = bool(profile.get("last_leveled_up"))
-		xp_lbl.text = "+%d XP  —  Level %d%s" % [xp_gain, lvl, "  (LEVEL UP!)" if leveled else ""]
+		var lvl1: int = int(profile.get("level"))
+		var xp1: int = int(profile.get("xp"))
+		var need1: int = int(profile.call("xp_for_next_level"))
+		d["xp_gain"] = int(profile.get("last_xp_gain"))
+		d["leveled_up"] = bool(profile.get("last_leveled_up"))
+		d["level"] = lvl1
+		d["xp_now"] = xp1
+		d["xp_need"] = need1
+		d["xp_from"] = 0.0 if lvl1 > lvl0 else float(xp0) / float(max(lvl0 * 500, 1))
+		d["xp_to"] = float(xp1) / float(max(need1, 1))
+	if won:
+		d["tagline"] = "Last fighter standing in the Lake City."
 	else:
-		xp_lbl.text = "Match Complete"
-	xp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	xp_lbl.add_theme_font_size_override("font_size", 15)
-	xp_lbl.add_theme_color_override("font_color", Color(0.4, 0.95, 0.5))
-	vbox.add_child(xp_lbl)
+		var outlasted: int = max(total - placement, 0)
+		if outlasted == 0:
+			d["tagline"] = "Tough drop. Loot up faster and climb the ranks next match."
+		else:
+			d["tagline"] = "You outlasted %d fighter%s. Drop again and climb the ranks." % [outlasted, "" if outlasted == 1 else "s"]
 
-	var btn_row := HBoxContainer.new()
-	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 12)
-	vbox.add_child(btn_row)
-
-	var btn := Button.new()
-	btn.text = "PLAY AGAIN"
-	btn.custom_minimum_size = Vector2(200, 48)
-	btn.pressed.connect(_restart_match)
-	btn_row.add_child(btn)
-
-	var quit_btn := Button.new()
-	quit_btn.text = "QUIT GAME"
-	quit_btn.custom_minimum_size = Vector2(160, 48)
-	quit_btn.pressed.connect(func(): get_tree().quit())
-	btn_row.add_child(quit_btn)
-
+	var res := MatchResults.new()
+	res.show_results(d, self)
+	add_child(res)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
+
+# Survives reload_current_scene(): the next load opens straight into the
+# lobby (world keeps loading behind it) instead of splash -> lobby.
+static var return_to_lobby := false
+
+func return_to_lobby_now() -> void:
+	return_to_lobby = true
+	get_tree().paused = false
+	get_tree().reload_current_scene()
 
 func _restart_match() -> void:
 	get_tree().paused = false

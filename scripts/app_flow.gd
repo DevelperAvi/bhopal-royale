@@ -105,6 +105,8 @@ var _lobby_bp_lbl: Label
 var _lobby_season_lbl: Label
 var _lobby_avatar_bg: PanelContainer
 var _lobby_avatar_lbl: Label = null
+var _lobby_last_panel: PanelContainer = null
+var _lobby_last_lbl: Label = null
 var _lobby_map_name_lbl: Label
 var _lobby_map_sub_lbl: Label
 var _lobby_map_thumb: Control
@@ -132,6 +134,7 @@ var _preview_drag_active: bool = false
 var _preview_drag_idx: int = -1
 var _preview_drag_last_x: float = 0.0
 var _idle_time: float = 0.0
+var _preview_armor_lvl: int = 0
 
 func _ready() -> void:
 	layer = 40
@@ -228,6 +231,32 @@ func set_load_progress(frac: float, text: String, creep_to: float = -1.0) -> voi
 func finish_external_loading() -> void:
 	_ext_target = 1.0
 	_ext_done = true
+	if _lobby_map_thumb and is_instance_valid(_lobby_map_thumb):
+		_lobby_map_thumb.queue_redraw() # real map is available now
+
+# Returning from a match: skip splash/permission/login and open the lobby at
+# once; the world keeps loading underneath and START MATCH unlocks when done.
+func open_lobby_early() -> void:
+	_enter_lobby()
+
+func _world_ready() -> bool:
+	return not _ext_loading or _ext_done
+
+const START_LABEL := "START MATCH  ▸▸"
+
+func _update_start_button(delta: float) -> void:
+	if not _start_btn or not is_instance_valid(_start_btn):
+		return
+	if _world_ready():
+		if _start_btn.disabled:
+			_start_btn.disabled = false
+			_start_btn.text = START_LABEL
+		return
+	var pct := int(_splash_progress(delta) * 100.0)
+	var txt := "PREPARING MAP…  %d%%" % pct
+	if _start_btn.text != txt:
+		_start_btn.text = txt
+	_start_btn.disabled = true
 
 func _splash_progress(delta: float) -> float:
 	if not _ext_loading:
@@ -301,6 +330,7 @@ func _process(delta: float) -> void:
 
 	if _lobby.visible:
 		_idle_time += delta
+		_update_start_button(delta)
 		if _preview_model_root and is_instance_valid(_preview_model_root):
 			_preview_model_root.rotation.y = _preview_yaw # rig already faces +Z (the camera); PI showed its back
 			if _preview_rig_parts.size() > 0:
@@ -782,16 +812,18 @@ func _build_lobby() -> void:
 	right_hdr.add_child(_lobby_bp_lbl)
 
 	var set_btn := Button.new()
-	set_btn.text = "SETTINGS"
-	set_btn.custom_minimum_size = Vector2(90, 38)
-	UITheme.apply_action_button(set_btn, UITheme.COL_UTILITY, 10, 12)
+	set_btn.custom_minimum_size = Vector2(46, 42)
+	set_btn.tooltip_text = "Settings"
+	UITheme.apply_action_button(set_btn, UITheme.COL_UTILITY, 12, 12)
+	_icon_button(set_btn, "gear", Color(0.86, 0.92, 1.0), 22.0)
 	set_btn.pressed.connect(_open_settings_ui)
 	right_hdr.add_child(set_btn)
 
 	var quit_btn := Button.new()
-	quit_btn.text = "QUIT"
-	quit_btn.custom_minimum_size = Vector2(60, 38)
-	UITheme.apply_action_button(quit_btn, UITheme.COL_DANGER, 10, 12)
+	quit_btn.custom_minimum_size = Vector2(46, 42)
+	quit_btn.tooltip_text = "Quit"
+	UITheme.apply_action_button(quit_btn, UITheme.COL_NEUTRAL, 12, 12)
+	_icon_button(quit_btn, "power", Color(0.95, 0.55, 0.52), 20.0)
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	right_hdr.add_child(quit_btn)
 
@@ -801,10 +833,29 @@ func _build_lobby() -> void:
 	launch_col.anchor_top = 1.0
 	launch_col.anchor_right = 0.0
 	launch_col.anchor_bottom = 1.0
-	launch_col.position = Vector2(18, -176)
-	launch_col.size = Vector2(284, 160)
+	launch_col.position = Vector2(18, -214)
+	launch_col.size = Vector2(284, 198)
 	launch_col.add_theme_constant_override("separation", 8)
 	_lobby.add_child(launch_col)
+
+	# Last-match strip (links the results screen to the lobby).
+	_lobby_last_panel = PanelContainer.new()
+	var lm_sb := StyleBoxFlat.new()
+	lm_sb.bg_color = Color(0.03, 0.05, 0.09, 0.82)
+	lm_sb.set_corner_radius_all(8)
+	lm_sb.border_width_left = 3
+	lm_sb.border_color = UITheme.COL_UTILITY
+	lm_sb.content_margin_left = 10
+	lm_sb.content_margin_right = 8
+	lm_sb.content_margin_top = 4
+	lm_sb.content_margin_bottom = 4
+	_lobby_last_panel.add_theme_stylebox_override("panel", lm_sb)
+	_lobby_last_panel.visible = false
+	launch_col.add_child(_lobby_last_panel)
+	_lobby_last_lbl = Label.new()
+	_lobby_last_lbl.add_theme_font_size_override("font_size", 11)
+	_lobby_last_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0))
+	_lobby_last_panel.add_child(_lobby_last_lbl)
 
 	var map_btn := Button.new()
 	map_btn.text = ""
@@ -855,7 +906,7 @@ func _build_lobby() -> void:
 	map_inner.add_child(mode_chip)
 
 	_start_btn = Button.new()
-	_start_btn.text = "START MATCH  ▸▸"
+	_start_btn.text = START_LABEL
 	_start_btn.custom_minimum_size = Vector2(284, 74)
 	UITheme.apply_action_button(_start_btn, UITheme.COL_GOLD, 14, 22)
 	var start_sb: StyleBoxFlat = _start_btn.get_theme_stylebox("normal").duplicate()
@@ -865,22 +916,54 @@ func _build_lobby() -> void:
 	var start_hover: StyleBoxFlat = start_sb.duplicate()
 	start_hover.bg_color = Color(0.98, 0.74, 0.16, 1.0)
 	_start_btn.add_theme_stylebox_override("hover", start_hover)
+	for st_name in ["normal", "hover", "pressed", "disabled"]:
+		var ssb: StyleBox = _start_btn.get_theme_stylebox(st_name)
+		if ssb:
+			ssb = ssb.duplicate()
+			ssb.content_margin_bottom = 16
+			_start_btn.add_theme_stylebox_override(st_name, ssb)
+	var mode_line := Label.new()
+	mode_line.text = "CLASSIC  •  SOLO  •  12 FIGHTERS"
+	mode_line.add_theme_font_size_override("font_size", 11)
+	mode_line.add_theme_color_override("font_color", Color(0.12, 0.08, 0.02, 0.85))
+	mode_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mode_line.anchor_left = 0.0
+	mode_line.anchor_right = 1.0
+	mode_line.anchor_top = 1.0
+	mode_line.anchor_bottom = 1.0
+	mode_line.offset_top = -22.0
+	mode_line.offset_bottom = -6.0
+	mode_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_start_btn.add_child(mode_line)
 	_start_btn.pressed.connect(_on_start_match)
 	launch_col.add_child(_start_btn)
 
-	# ---- Bottom-Right Loadout Readout + PUBG Dock ----
+	# ---- Fighter nameplate under the podium (fighter • perk • drop weapon) ----
+	var nameplate := PanelContainer.new()
+	nameplate.anchor_left = 0.5
+	nameplate.anchor_right = 0.5
+	nameplate.anchor_top = 1.0
+	nameplate.anchor_bottom = 1.0
+	nameplate.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	nameplate.offset_top = -136.0 # above the nav dock (top -86) so they never overlap
+	nameplate.offset_bottom = -100.0
+	var np_sb := StyleBoxFlat.new()
+	np_sb.bg_color = Color(0.02, 0.04, 0.08, 0.78)
+	np_sb.set_corner_radius_all(10)
+	np_sb.border_width_top = 2
+	np_sb.border_color = UITheme.COL_GOLD
+	np_sb.content_margin_left = 14
+	np_sb.content_margin_right = 14
+	np_sb.content_margin_top = 4
+	np_sb.content_margin_bottom = 4
+	nameplate.add_theme_stylebox_override("panel", np_sb)
+	nameplate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(nameplate)
 	var chip_row := HBoxContainer.new()
-	chip_row.anchor_left = 1.0
-	chip_row.anchor_top = 1.0
-	chip_row.anchor_right = 1.0
-	chip_row.anchor_bottom = 1.0
-	chip_row.offset_left = -560.0
-	chip_row.offset_right = -20.0
-	chip_row.offset_top = -98.0
-	chip_row.offset_bottom = -70.0
-	chip_row.alignment = BoxContainer.ALIGNMENT_END
-	chip_row.add_theme_constant_override("separation", 8)
-	_lobby.add_child(chip_row)
+	chip_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	chip_row.add_theme_constant_override("separation", 10)
+	chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nameplate.add_child(chip_row)
 
 	_lobby_gun_chip_icon = Control.new()
 	_lobby_gun_chip_icon.custom_minimum_size = Vector2(54, 24)
@@ -888,7 +971,8 @@ func _build_lobby() -> void:
 	chip_row.add_child(_lobby_gun_chip_icon)
 
 	_lobby_loadout_chip = Label.new()
-	_lobby_loadout_chip.add_theme_font_size_override("font_size", 12)
+	_lobby_loadout_chip.add_theme_font_size_override("font_size", 13)
+	_lobby_loadout_chip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lobby_loadout_chip.add_theme_color_override("font_color", Color(0.90, 0.94, 1.0))
 	chip_row.add_child(_lobby_loadout_chip)
 
@@ -899,7 +983,7 @@ func _build_lobby() -> void:
 	nav_dock.anchor_bottom = 1.0
 	nav_dock.offset_left = -560.0
 	nav_dock.offset_right = -18.0
-	nav_dock.offset_top = -66.0
+	nav_dock.offset_top = -86.0
 	nav_dock.offset_bottom = -14.0
 	UITheme.apply_panel(nav_dock, UITheme.COL_NEUTRAL, 12)
 	var dock_sb: StyleBoxFlat = nav_dock.get_theme_stylebox("panel").duplicate()
@@ -922,10 +1006,26 @@ func _build_lobby() -> void:
 	]:
 		var tid: String = tab_spec["id"]
 		var b := Button.new()
-		b.text = tab_spec["label"]
+		b.text = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(96, 38)
+		b.custom_minimum_size = Vector2(96, 58)
 		UITheme.apply_action_button(b, UITheme.COL_NEUTRAL, 10, 13)
+		var bv := VBoxContainer.new()
+		bv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bv.alignment = BoxContainer.ALIGNMENT_CENTER
+		bv.add_theme_constant_override("separation", 2)
+		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(bv)
+		var bic := _make_icon({"clothes": "shirt", "guns": "rifle", "map": "map", "career": "trophy"}[tid], UITheme.COL_GOLD, 22.0)
+		bic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		bv.add_child(bic)
+		var bl := Label.new()
+		bl.text = tab_spec["label"]
+		bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bl.add_theme_font_size_override("font_size", 12)
+		bl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+		bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.add_child(bl)
 		b.pressed.connect(func(): _toggle_drawer(tid))
 		dock_row.add_child(b)
 		_nav_buttons[tid] = b
@@ -1004,6 +1104,22 @@ func _build_3d_lobby_stage() -> void:
 	_preview_container.stretch = true
 	_preview_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby.add_child(_preview_container)
+	# Soft vignette: darkens the edges so the eye lands on the fighter.
+	var vig := TextureRect.new()
+	var vg := GradientTexture2D.new()
+	vg.fill = GradientTexture2D.FILL_RADIAL
+	vg.fill_from = Vector2(0.5, 0.45)
+	vg.fill_to = Vector2(1.05, 1.05)
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0, 0, 0, 0.0))
+	grad.set_color(1, Color(0.0, 0.01, 0.03, 0.62))
+	vg.gradient = grad
+	vig.texture = vg
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.stretch_mode = TextureRect.STRETCH_SCALE
+	vig.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(vig)
 
 	_preview_viewport = SubViewport.new()
 	_preview_viewport.own_world_3d = true
@@ -1130,6 +1246,7 @@ func _rebuild_preview_character() -> void:
 			var wn: Node3D = _preview_weapons[wkey] as Node3D
 			if wn:
 				wn.visible = (selected_weapon_id != "" and wkey == selected_weapon_id)
+	Characters.update_armor_visuals(_preview_rig_parts, _preview_armor_lvl, _preview_armor_lvl)
 
 func _on_preview_drag_input(event: InputEvent) -> void:
 	if not _lobby.visible:
@@ -1336,6 +1453,33 @@ func _build_drawer_maps() -> void:
 		vb.add_child(desc)
 
 func _build_drawer_clothes() -> void:
+	# Armor gear preview selector bar (lets player inspect Lv1/Lv2/Lv3 vest + helmet on fighter)
+	var gear_bar := PanelContainer.new()
+	UITheme.apply_panel(gear_bar, UITheme.COL_UTILITY, 10)
+	_drawer_content.add_child(gear_bar)
+	var g_row := HBoxContainer.new()
+	g_row.add_theme_constant_override("separation", 6)
+	gear_bar.add_child(g_row)
+	var g_lbl := Label.new()
+	g_lbl.text = "ARMOR PREVIEW:"
+	g_lbl.add_theme_font_size_override("font_size", 11)
+	g_lbl.add_theme_color_override("font_color", UITheme.COL_NEUTRAL)
+	g_row.add_child(g_lbl)
+	for lvl_idx in range(4):
+		var g_btn := Button.new()
+		g_btn.text = "NONE" if lvl_idx == 0 else ("LV.%d" % lvl_idx)
+		g_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		g_btn.custom_minimum_size = Vector2(54, 28)
+		var is_cur: bool = (lvl_idx == _preview_armor_lvl)
+		UITheme.apply_action_button(g_btn, UITheme.COL_GOLD if is_cur else UITheme.COL_NEUTRAL, 8, 11)
+		var target_lvl: int = lvl_idx
+		g_btn.pressed.connect(func():
+			_preview_armor_lvl = target_lvl
+			Characters.update_armor_visuals(_preview_rig_parts, _preview_armor_lvl, _preview_armor_lvl)
+			_populate_drawer("clothes")
+		)
+		g_row.add_child(g_btn)
+
 	for cid in Characters.get_ids():
 		var data := Characters.get_data(cid)
 		var is_sel: bool = (cid == selected_character_id)
@@ -1616,6 +1760,7 @@ func _compute_rank_name(lvl: int, kills_tot: int) -> String:
 	return "SILVER"
 
 func _refresh_lobby_ui() -> void:
+	_refresh_last_match()
 	if _lobby_avatar_lbl:
 		_lobby_avatar_lbl.text = _initial(player_name)
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
@@ -1646,7 +1791,7 @@ func _refresh_lobby_ui() -> void:
 	if _lobby_avatar_bg:
 		UITheme.apply_panel(_lobby_avatar_bg, cdata["color_secondary"], 10)
 	if _lobby_season_lbl:
-		_lobby_season_lbl.text = "S1 LAKE CITY  •  PERK: %s" % String(cdata["perk_label"]).to_upper()
+		_lobby_season_lbl.text = "SEASON 1  •  LAKE CITY"
 
 	var map_name := "BHOPAL ROYALE"
 	var map_mode := "CLASSIC • SOLO • TPP"
@@ -1666,7 +1811,7 @@ func _refresh_lobby_ui() -> void:
 	if selected_weapon_id != "" and Player.WEAPON_TABLE.has(selected_weapon_id):
 		w_label = Player.WEAPON_TABLE[selected_weapon_id]["label"]
 	if _lobby_loadout_chip:
-		_lobby_loadout_chip.text = "%s  |  DROP: %s" % [cdata["display_name"], w_label]
+		_lobby_loadout_chip.text = "%s   •   %s   •   DROP: %s" % [String(cdata["display_name"]).to_upper(), String(cdata["perk_label"]).to_upper(), w_label.to_upper()]
 	if _lobby_gun_chip_icon:
 		_lobby_gun_chip_icon.queue_redraw()
 
@@ -1806,6 +1951,8 @@ func _draw_loading_flight_map() -> void:
 	]), Color.WHITE)
 
 func _on_start_match() -> void:
+	if not _world_ready():
+		return # map still loading (button shows progress)
 	_save_to_profile()
 	var map_name := "BHOPAL ROYALE"
 	for m in MAPS:
@@ -1886,3 +2033,76 @@ func _flight_corridor(cn: Control) -> Array:
 	var scale: float = (minf(sz.x, sz.y) - 8.0) / (half_w * 2.0)
 	var origin := sz * 0.5
 	return [origin + Vector2(-half_w, half_w * 0.55) * scale, origin + Vector2(half_w, -half_w * 0.55) * scale]
+
+# ---------------- lobby icons (vector-drawn, no image assets) ----------------
+static func _make_icon(kind: String, col: Color, sz: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(sz, sz)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func(): _draw_icon(c, kind, col))
+	return c
+
+static func _draw_icon(c: Control, kind: String, col: Color) -> void:
+	var s: Vector2 = c.size
+	var m: Vector2 = s * 0.5
+	var r: float = minf(s.x, s.y) * 0.5
+	match kind:
+		"gear":
+			for i in 8:
+				var a := TAU * float(i) / 8.0
+				c.draw_line(m + Vector2(cos(a), sin(a)) * r * 0.55, m + Vector2(cos(a), sin(a)) * r * 0.92, col, r * 0.28)
+			c.draw_circle(m, r * 0.62, col)
+			c.draw_circle(m, r * 0.26, Color(0.05, 0.07, 0.11))
+		"power":
+			c.draw_arc(m, r * 0.7, -PI * 0.5 + 0.7, PI * 1.5 - 0.7, 24, col, r * 0.16)
+			c.draw_line(m + Vector2(0, -r * 0.9), m + Vector2(0, -r * 0.15), col, r * 0.16)
+		"shirt":
+			c.draw_colored_polygon(PackedVector2Array([
+				m + Vector2(-r * 0.35, -r * 0.8), m + Vector2(-r * 0.95, -r * 0.45), m + Vector2(-r * 0.72, -r * 0.05),
+				m + Vector2(-r * 0.5, -r * 0.18), m + Vector2(-r * 0.5, r * 0.85), m + Vector2(r * 0.5, r * 0.85),
+				m + Vector2(r * 0.5, -r * 0.18), m + Vector2(r * 0.72, -r * 0.05), m + Vector2(r * 0.95, -r * 0.45),
+				m + Vector2(r * 0.35, -r * 0.8), m + Vector2(0, -r * 0.5)]), col)
+		"rifle":
+			c.draw_rect(Rect2(m + Vector2(-r * 0.95, -r * 0.18), Vector2(r * 1.5, r * 0.3)), col)          # body+barrel
+			c.draw_rect(Rect2(m + Vector2(r * 0.5, -r * 0.1), Vector2(r * 0.45, r * 0.12)), col)          # muzzle
+			c.draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.95, -r * 0.18), m + Vector2(-r * 0.6, -r * 0.18), m + Vector2(-r * 0.75, r * 0.4), m + Vector2(-r * 1.0, r * 0.3)]), col) # stock
+			c.draw_rect(Rect2(m + Vector2(-r * 0.15, r * 0.1), Vector2(r * 0.22, r * 0.5)), col)          # magazine
+			c.draw_rect(Rect2(m + Vector2(-r * 0.45, r * 0.1), Vector2(r * 0.16, r * 0.38)), col)         # grip
+		"map":
+			var pts := PackedVector2Array([m + Vector2(-r * 0.9, -r * 0.6), m + Vector2(-r * 0.3, -r * 0.8), m + Vector2(r * 0.3, -r * 0.6), m + Vector2(r * 0.9, -r * 0.8),
+				m + Vector2(r * 0.9, r * 0.6), m + Vector2(r * 0.3, r * 0.8), m + Vector2(-r * 0.3, r * 0.6), m + Vector2(-r * 0.9, r * 0.8)])
+			c.draw_colored_polygon(pts, col)
+			var dark := Color(0.05, 0.07, 0.11, 0.7)
+			c.draw_line(m + Vector2(-r * 0.3, -r * 0.8), m + Vector2(-r * 0.3, r * 0.6), dark, 1.5)
+			c.draw_line(m + Vector2(r * 0.3, -r * 0.6), m + Vector2(r * 0.3, r * 0.8), dark, 1.5)
+		"trophy":
+			c.draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.6, -r * 0.85), m + Vector2(r * 0.6, -r * 0.85), m + Vector2(r * 0.45, -r * 0.1), m + Vector2(r * 0.12, r * 0.15), m + Vector2(-r * 0.12, r * 0.15), m + Vector2(-r * 0.45, -r * 0.1)]), col)
+			c.draw_arc(m + Vector2(-r * 0.6, -r * 0.45), r * 0.28, PI * 0.5, PI * 1.5, 12, col, r * 0.12)
+			c.draw_arc(m + Vector2(r * 0.6, -r * 0.45), r * 0.28, -PI * 0.5, PI * 0.5, 12, col, r * 0.12)
+			c.draw_rect(Rect2(m + Vector2(-r * 0.1, r * 0.1), Vector2(r * 0.2, r * 0.45)), col)
+			c.draw_rect(Rect2(m + Vector2(-r * 0.5, r * 0.55), Vector2(r * 1.0, r * 0.25)), col)
+
+static func _icon_button(btn: Button, kind: String, col: Color, icon_sz: float) -> void:
+	btn.text = ""
+	var ic := _make_icon(kind, col, icon_sz)
+	ic.set_anchors_preset(Control.PRESET_CENTER)
+	ic.offset_left = -icon_sz * 0.5
+	ic.offset_top = -icon_sz * 0.5
+	ic.offset_right = icon_sz * 0.5
+	ic.offset_bottom = icon_sz * 0.5
+	btn.add_child(ic)
+
+func _refresh_last_match() -> void:
+	if _lobby_last_panel == null:
+		return
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	var place: int = int(profile.get("last_placement")) if profile != null and profile.get("last_placement") != null else 0
+	_lobby_last_panel.visible = place > 0
+	if place <= 0:
+		return
+	var won: bool = profile.get("last_won") == true
+	_lobby_last_lbl.text = "LAST MATCH   %s   •   %d KILLS   •   +%d XP" % [
+		"WIN #1" if won else "#%d" % place, int(profile.get("last_kills")), int(profile.get("last_xp_gain"))]
+	var sb: StyleBoxFlat = _lobby_last_panel.get_theme_stylebox("panel")
+	if sb:
+		sb.border_color = UITheme.COL_GOLD if won else UITheme.COL_UTILITY

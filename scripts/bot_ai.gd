@@ -399,16 +399,22 @@ func _check_nearby_loot() -> void:
 					medkits += 1
 				"armor1":
 					armor = max(armor, 30.0)
+					_sync_armor_visuals()
 				"armor2":
 					armor = max(armor, 60.0)
+					_sync_armor_visuals()
 				"armor3":
 					armor = max(armor, 100.0)
+					_sync_armor_visuals()
 				"helmet1":
 					helmet = max(helmet, 30.0)
+					_sync_armor_visuals()
 				"helmet2":
 					helmet = max(helmet, 60.0)
+					_sync_armor_visuals()
 				"helmet3":
 					helmet = max(helmet, 100.0)
+					_sync_armor_visuals()
 				"bandage":
 					medkits += 1
 				"assault_rifle", "sniper", "shotgun", "smg", "dmr", "pistol", "lmg":
@@ -654,6 +660,9 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 func add_kill() -> void:
 	kills += 1
 
+func _sync_armor_visuals() -> void:
+	Characters.update_armor_visuals(rig_parts, Characters.armor_tier(armor), Characters.armor_tier(helmet))
+
 func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false) -> void:
 	if hp <= 0.0:
 		return
@@ -668,6 +677,7 @@ func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false
 		var absorbed = min(dmg * 0.5, armor)
 		armor -= absorbed
 		dmg -= absorbed
+	_sync_armor_visuals()
 	hp = max(0.0, hp - dmg)
 	_motion.on_hit(clampf(dmg * 0.008, 0.08, 0.25))
 	if hp <= 0.0:

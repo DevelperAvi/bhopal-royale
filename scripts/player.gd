@@ -395,6 +395,12 @@ func set_character(id: String) -> void:
 	rig_parts = Characters.build_character_rig(character_id, model_root)
 	_build_weapons()
 	_update_weapon_visual()
+	_sync_armor_visuals()
+
+func _sync_armor_visuals() -> void:
+	var a_lvl: int = Characters.armor_tier(armor_capacity) if armor > 0.5 else 0
+	var h_lvl: int = Characters.armor_tier(helmet_capacity) if helmet > 0.5 else 0
+	Characters.update_armor_visuals(rig_parts, a_lvl, h_lvl)
 
 func refresh_input_mode() -> void:
 	var touch_on := _is_touch_device() or (_touch_hud != null and _touch_hud.visible)
@@ -3044,24 +3050,30 @@ func _apply_loot(loot_type: String) -> void:
 			if armor < 30.0:
 				armor_capacity = 30.0
 				armor = 30.0
+			_sync_armor_visuals()
 		"armor2":
 			if armor < 60.0:
 				armor_capacity = 60.0
 				armor = 60.0
+			_sync_armor_visuals()
 		"armor3":
 			armor_capacity = 100.0
 			armor = 100.0
+			_sync_armor_visuals()
 		"helmet1":
 			if helmet < 30.0:
 				helmet_capacity = 30.0
 				helmet = 30.0
+			_sync_armor_visuals()
 		"helmet2":
 			if helmet < 60.0:
 				helmet_capacity = 60.0
 				helmet = 60.0
+			_sync_armor_visuals()
 		"helmet3":
 			helmet_capacity = 100.0
 			helmet = 100.0
+			_sync_armor_visuals()
 		"scope_2x", "scope_4x", "scope_8x":
 			if current_weapon != "unarmed":
 				var tier: int = {"scope_2x": 1, "scope_4x": 2, "scope_8x": 3}[loot_type]
@@ -3288,6 +3300,7 @@ func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false
 		var absorbed = min(dmg * 0.5, armor)
 		armor -= absorbed
 		dmg -= absorbed
+	_sync_armor_visuals()
 	hp = max(0.0, hp - dmg)
 	_vignette_alpha = 0.85
 	_motion.on_hit(clampf(dmg * 0.008, 0.08, 0.28))
