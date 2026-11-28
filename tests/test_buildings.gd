@@ -93,6 +93,10 @@ func _init() -> void:
 		print("FIXTEST glass blocks=%s shot_breaks=%s" % [glass_blocks, shot_clears])
 
 		var player: Node3D = main.get_node("Player")
+		# The match starts in the plane with player collisions OFF; skydiving
+		# turns them on. Without this the test player walked through walls.
+		if player.has_method("force_eject_from_plane"):
+			player.force_eject_from_plane()
 		player.set("move_state", 3)
 		player.global_position = Vector3(wp.x, wp.y - 1.6, wp.z) + n * 1.2
 		var before := signf((player.global_position - wp).dot(n))
@@ -144,6 +148,51 @@ func _init() -> void:
 			else:
 				print("  walk-fail depth=%.2f y=%.2f base_y=%.2f" % [depth, player.global_position.y, bxf.origin.y])
 		print("FIXTEST walk_in_through_door %d/%d" % [walked, walk_tries])
+
+		# Climb the stairs of two-storey buildings with the joystick.
+		var climbed := 0
+		var climb_tries := 0
+		var nav_up := 0
+		for bs in blds:
+			if climb_tries >= 6:
+				break
+			if not bs.get_meta("two_storey", false):
+				continue
+			climb_tries += 1
+			var stair: Dictionary = bs.get_meta("stair")
+			var sxf: Transform3D = bs.global_transform
+			var foot: Vector3 = sxf * Vector3(stair["x0"] - 0.6, 0.05, stair["z"])
+			var head: Vector3 = sxf * Vector3(stair["x1"] + 0.6, stair["top_y"], stair["z"])
+			player.global_position = foot
+			player.velocity = Vector3.ZERO
+			player.look_at(Vector3(head.x, foot.y, head.z), Vector3.UP)
+			for i in 200:
+				# Steer like a real thumb: aim the stick at the stair head relative to
+				# the body's current facing (the motion code re-orients the body).
+				var want: Vector3 = head - player.global_position
+				want.y = 0.0
+				var loc: Vector3 = player.global_transform.basis.inverse() * want.normalized()
+				player.set_touch_move(Vector2(loc.x, loc.z).normalized())
+				await physics_frame
+			var up: float = player.global_position.y - sxf.origin.y
+			player.set_touch_move(Vector2.ZERO)
+			if up > float(stair["top_y"]) - 0.4:
+				climbed += 1
+			else:
+				print("  climb-fail reached_y=%.2f pos_along=%.2f" % [up, (sxf.affine_inverse() * player.global_position).x])
+				var cb: CharacterBody3D = player
+				for k in cb.get_slide_collision_count():
+					var sc := cb.get_slide_collision(k)
+					print("    touching %s n=%s on_floor=%s vel=%s" % [(sc.get_collider() as Node).name, str(sxf.basis.inverse() * sc.get_normal()), cb.is_on_floor(), str(cb.velocity)])
+			var p_from := NavigationServer3D.map_get_closest_point(nav_map, sxf * Vector3(0, 0.1, 0))
+			var p_to := NavigationServer3D.map_get_closest_point(nav_map, head)
+			var npath := NavigationServer3D.map_get_path(nav_map, p_from, p_to, true)
+			# Path must END on the upper floor (navmesh sits ~0.4 m above surfaces
+			# because of cell_height voxelisation, so compare against the snapped goal).
+			if npath.size() > 0 and npath[npath.size() - 1].distance_to(p_to) < 0.6 and (npath[npath.size() - 1].y - sxf.origin.y) > float(stair["top_y"]) - 0.5:
+				nav_up += 1
+		print("FIXTEST stairs climbed %d/%d nav_upstairs %d/%d" % [climbed, climb_tries, nav_up, climb_tries])
+		walked = walked if (climb_tries > 0 and climbed == climb_tries) else -1
 		fx_ok = closed_blocks and open_clear and glass_blocks and shot_clears and vaulted and walked == walk_tries
 	pass_all = pass_all and fx_ok
 	print("RESULT: %s" % ("ALL PASS" if pass_all else "FAILURES"))

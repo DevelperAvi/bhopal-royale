@@ -17,20 +17,32 @@ const WALL_T := 0.3
 const DOOR_W := 2.2   # navmesh agent_radius is 1.0 → needs > 2.0 m
 const DOOR_H := 2.6
 const CEIL_Y := 3.2
-const MIN_RECT := 0.85
+const MIN_RECT := 0.70 # L-ish shapes become their bounding rectangle (overlap-checked)
 # Tall blocks work too: the enterable room is the ground floor (ceiling at
 # CEIL_Y) and the storeys above stay closed. A 12 m cap left the dense city's
 # taller blocks solid, which players read as "can't enter buildings".
 const MAX_HEIGHT := 80.0
 const MIN_SIDE := 4.0
 const GROUND_Y := -0.05 # top of GameManager's BaseGround box
+# Second storey + straight stair (smooth ramp collision, ~36 degrees).
+const FLOOR2_Y := 3.4        # floor-2 walking surface (top of the floor-1 ceiling)
+const FLOOR2_MIN_H := 6.3
+const STAIR_W := 2.0          # navmesh erodes 0.5 m per side; 1.2 left no lane for bots
+const STAIR_RUN := 4.6
+const STAIR_APPROACH := 1.5  # free floor before the stair foot (navmesh erodes 0.5 m from walls)
+const STAIR_LANDING := 1.6   # free floor after the stair head
+# Box kinds in _build_shell
+const KIND_SOLID := 0            # drawn (interior/exterior) + collision
+const KIND_FLOOR := 1            # drawn with floor material + collision
+const KIND_VISUAL_FLOOR := 2     # drawn with floor material, no collision (stair steps)
+const KIND_COLLISION_ONLY := 3   # collision only, may be rotated (stair ramp)
 const WIN_W := 1.4
 const WIN_SILL := 1.0
 const WIN_TOP := 2.2
 
 # Converts eligible buildings under map_root. Returns world-space interior
 # floor points (one per converted building) for loot placement.
-static func convert(map_root: Node, max_count: int = 400) -> Array:
+static func convert(map_root: Node, max_count: int = 400, lake_rect: Rect2 = Rect2()) -> Array:
 	var pal: Dictionary = BhopalMap.create_architecture_palette()
 	var facade_mats: Array = pal["facade"]
 	var interior_mat := StandardMaterial3D.new()
@@ -55,6 +67,8 @@ static func convert(map_root: Node, max_count: int = 400) -> Array:
 		blockers.append((b.global_transform * b.get_aabb()).grow(0.4))
 
 	var points: Array = []
+	var skipped_lake := 0
+	var placed: Array = [] # footprints already converted
 	var converted := 0
 	for bi in candidates.size():
 		var b: MeshInstance3D = candidates[bi]
@@ -63,19 +77,31 @@ static func convert(map_root: Node, max_count: int = 400) -> Array:
 		var fp: Dictionary = _footprint(b)
 		if fp.is_empty():
 			continue
+		# Some OSM blocks stand inside the (rectangular) Upper Lake area, where
+		# the player counts as swimming at ground level. Leave those solid.
+		var fc: Vector3 = fp["center"]
+		if lake_rect.has_area() and lake_rect.grow(maxf(fp["half"].x, fp["half"].y)).has_point(Vector2(fc.x, fc.z)):
+			skipped_lake += 1
+			continue
 		if not _orient_door(fp, blockers, bi, abs(hash(b.name))):
 			continue # every side is walled in by neighbours: leave it solid
+		# L-shaped blocks become their bounding rectangle; skip any that would
+		# then intrude into a building already converted.
+		if _overlaps_any(fp, placed):
+			continue
+		placed.append(fp)
 		var shell := _build_shell(fp, facade_mats[abs(hash(b.name)) % facade_mats.size()], interior_mat, floor_mat, abs(hash(b.name)))
 		b.get_parent().add_child(shell)
 		shell.global_transform = Transform3D(Basis(Vector3.UP, fp["angle"]), fp["center"])
-		points.append(fp["center"] + Vector3(0, 0.25, 0))
+		for lp in shell.get_meta("loot_local"):
+			points.append(shell.global_transform * lp)
 		# Remove the solid block now (not queue_free) so no trimesh collision
 		# gets generated for it later this frame.
 		b.get_parent().remove_child(b)
 		b.free()
 		converted += 1
 	if OS.is_debug_build():
-		print("BUILDINGS: converted %d of %d to enterable" % [converted, candidates.size()])
+		print("BUILDINGS: converted %d of %d to enterable (%d left solid in the lake)" % [converted, candidates.size(), skipped_lake])
 	return points
 
 static func _is_building(mi: MeshInstance3D) -> bool:
@@ -188,7 +214,7 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	var H: float = fp["height"]
 	var door_sign: float = 1.0 # _orient_door() rotated the frame so +Z is clear
 	var t := WALL_T
-	var boxes: Array = [] # [center, size, is_floor]
+	var boxes: Array = [] # [center, size, KIND_*, optional Basis]
 
 	var dz: float = door_sign * (hb - t * 0.5)
 	var bz: float = -dz
@@ -196,39 +222,96 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	var door_h: float = minf(DOOR_H, H - 0.4)
 	var win_h: float = WIN_TOP - WIN_SILL
 	var windows: Array = [] # [local centre, outward normal]
+	var in_x: float = ha * 2.0 - t * 2.0
+	var in_z: float = hb * 2.0 - t * 2.0
 
-	# Front (door) wall, plus side windows on long fronts.
-	var front_open: Array = [[0.0, door_w, 0.0, door_h]]
+	# ---- second storey? needs height plus room for a straight stair run ----
+	var x0: float = -ha + t + STAIR_APPROACH        # stair foot (bottom)
+	var x1: float = x0 + STAIR_RUN                   # stair head (top)
+	var two_storey: bool = H >= FLOOR2_MIN_H and (x1 + STAIR_LANDING) <= (ha - t) and in_z >= STAIR_W + 2.3
+	var f2: float = FLOOR2_Y                         # floor-2 walking surface
+	var ceil2: float = f2 + 3.1                      # floor-2 ceiling (if not the roof)
+	var has_ceil2: bool = two_storey and H > ceil2 + 0.6
+	var top_room: float = ceil2 if has_ceil2 else H - 0.2
+
+	# Window bands per storey (each wall column can stack several openings).
+	var bands: Array = [[WIN_SILL, WIN_TOP]]
+	if two_storey and f2 + WIN_TOP + 0.2 < top_room:
+		bands.append([f2 + WIN_SILL, f2 + WIN_TOP])
+
+	# Front (door) wall: doorway (+ a window above it upstairs), side windows on long fronts.
+	var door_col: Array = [[0.0, door_h]]
+	if bands.size() > 1:
+		door_col.append(bands[1])
+	var front_open: Array = [[0.0, door_w, door_col]]
 	if ha * 2.0 >= 8.0:
 		for sx in [-1.0, 1.0]:
-			front_open.append([sx * ha * 0.55, WIN_W, WIN_SILL, WIN_TOP])
-			windows.append([Vector3(sx * ha * 0.55, WIN_SILL + win_h * 0.5, dz), Vector3(0, 0, 1)])
+			front_open.append([sx * ha * 0.55, WIN_W, bands])
+			for bnd in bands:
+				windows.append([Vector3(sx * ha * 0.55, bnd[0] + win_h * 0.5, dz), Vector3(0, 0, 1)])
 	_wall(boxes, true, dz, -ha, ha, H, front_open)
-	# Back wall: one or two windows.
+	# Back wall: one or two window columns.
 	var back_open: Array = []
 	var back_xs: Array = [-ha * 0.5, ha * 0.5] if ha * 2.0 >= 9.0 else ([0.0] if ha * 2.0 >= 3.6 else [])
 	for wx in back_xs:
-		back_open.append([wx, WIN_W, WIN_SILL, WIN_TOP])
-		windows.append([Vector3(wx, WIN_SILL + win_h * 0.5, bz), Vector3(0, 0, -1)])
+		back_open.append([wx, WIN_W, bands])
+		for bnd in bands:
+			windows.append([Vector3(wx, bnd[0] + win_h * 0.5, bz), Vector3(0, 0, -1)])
 	_wall(boxes, true, bz, -ha, ha, H, back_open)
-	# Side walls: one centred window each when long enough.
+	# Side walls: one centred window column each when long enough.
 	var side_len: float = hb * 2.0 - t * 2.0
 	for sx in [-1.0, 1.0]:
 		var xc: float = sx * (ha - t * 0.5)
 		var side_open: Array = []
 		if side_len >= 3.6:
-			side_open.append([0.0, WIN_W, WIN_SILL, WIN_TOP])
-			windows.append([Vector3(xc, WIN_SILL + win_h * 0.5, 0.0), Vector3(sx, 0, 0)])
+			side_open.append([0.0, WIN_W, bands])
+			for bnd in bands:
+				windows.append([Vector3(xc, bnd[0] + win_h * 0.5, 0.0), Vector3(sx, 0, 0)])
 		_wall(boxes, false, xc, -hb + t, hb - t, H, side_open)
-	var in_x: float = ha * 2.0 - t * 2.0
-	var in_z: float = hb * 2.0 - t * 2.0
+
 	# Floor top only 1 cm above the outside ground: enough to avoid z-fighting
 	# with the base ground plane, too small to block the character capsule
 	# (a 16 cm slab edge stopped players at the doorway on device).
-	boxes.append([Vector3(0, -0.03, 0), Vector3(in_x, 0.08, in_z), true])                       # floor
-	if H > CEIL_Y + 0.8:
-		boxes.append([Vector3(0, CEIL_Y + 0.1, 0), Vector3(in_x, 0.2, in_z), false])          # ceiling
-	boxes.append([Vector3(0, H - 0.1, 0), Vector3(in_x, 0.2, in_z), false])                     # roof slab
+	boxes.append([Vector3(0, -0.03, 0), Vector3(in_x, 0.08, in_z), KIND_FLOOR])
+	var loot_local: Array = [Vector3(0, 0.25, 0)]
+
+	if two_storey:
+		# Stair strip runs along the inside of the back wall (local -Z side).
+		var zs0: float = -hb + t
+		var zs1: float = zs0 + STAIR_W
+		var zsc: float = (zs0 + zs1) * 0.5
+		var rise: float = f2
+		# Floor 2 slab (top at f2) with a stairwell hole over the stair run.
+		var front_z0: float = zs1
+		var front_z1: float = hb - t
+		boxes.append([Vector3(0, f2 - 0.1, (front_z0 + front_z1) * 0.5), Vector3(in_x, 0.2, front_z1 - front_z0), KIND_FLOOR])
+		var left_x0: float = -ha + t
+		if x0 - left_x0 > 0.05:
+			boxes.append([Vector3((left_x0 + x0) * 0.5, f2 - 0.1, zsc), Vector3(x0 - left_x0, 0.2, STAIR_W), KIND_FLOOR])
+		var right_x1: float = ha - t
+		boxes.append([Vector3((x1 + right_x1) * 0.5, f2 - 0.1, zsc), Vector3(right_x1 - x1, 0.2, STAIR_W), KIND_FLOOR]) # top landing
+		# Visual steps (solid blocks) — drawn, but collision is the smooth ramp
+		# below because a capsule stalls on step edges.
+		var steps := 17
+		for i in steps:
+			var sx0: float = x0 + STAIR_RUN * float(i) / steps
+			var sx1: float = x0 + STAIR_RUN * float(i + 1) / steps
+			var sh: float = rise * float(i + 1) / steps
+			boxes.append([Vector3((sx0 + sx1) * 0.5, sh * 0.5, zsc), Vector3(sx1 - sx0, sh, STAIR_W), KIND_VISUAL_FLOOR])
+		var ang: float = atan2(rise, STAIR_RUN)
+		var ramp_len: float = sqrt(STAIR_RUN * STAIR_RUN + rise * rise)
+		var nrm := Vector3(-sin(ang), cos(ang), 0.0)
+		var mid := Vector3((x0 + x1) * 0.5, rise * 0.5, zsc) - nrm * 0.1
+		boxes.append([mid, Vector3(ramp_len + 0.3, 0.2, STAIR_W), KIND_COLLISION_ONLY, Basis(Vector3(0, 0, 1), ang)])
+		# Railings upstairs around the stairwell (open edge + foot end).
+		boxes.append([Vector3((x0 + x1) * 0.5, f2 + 0.5, zs1 + 0.04), Vector3(STAIR_RUN, 1.0, 0.08), KIND_SOLID])
+		boxes.append([Vector3(x0 - 0.04, f2 + 0.5, zsc), Vector3(0.08, 1.0, STAIR_W), KIND_SOLID])
+		if has_ceil2:
+			boxes.append([Vector3(0, ceil2 + 0.1, 0), Vector3(in_x, 0.2, in_z), KIND_SOLID])
+		loot_local.append(Vector3(ha * 0.3, f2 + 0.25, (front_z0 + front_z1) * 0.5))
+	elif H > CEIL_Y + 0.8:
+		boxes.append([Vector3(0, CEIL_Y + 0.1, 0), Vector3(in_x, 0.2, in_z), KIND_SOLID])          # ceiling
+	boxes.append([Vector3(0, H - 0.1, 0), Vector3(in_x, 0.2, in_z), KIND_SOLID])                     # roof slab
 
 	var st_ext := SurfaceTool.new()
 	var st_int := SurfaceTool.new()
@@ -236,7 +319,11 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	for st in [st_ext, st_int, st_floor]:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for bx in boxes:
-		_add_box(bx[0], bx[1], ha, hb, H, st_ext, st_floor if bx[2] else st_int)
+		var kind: int = bx[2]
+		if kind == KIND_COLLISION_ONLY:
+			continue
+		var is_floor: bool = kind == KIND_FLOOR or kind == KIND_VISUAL_FLOOR
+		_add_box(bx[0], bx[1], ha, hb, H, st_ext, st_floor if is_floor else st_int)
 	var mesh := ArrayMesh.new()
 	st_ext.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, facade)
@@ -251,6 +338,9 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	mi.add_to_group("enterable_building")
 	mi.set_meta("door_local", Vector3(0, 1.0, door_sign * hb)) # doorway centre on the outer face
 	mi.set_meta("half", Vector2(ha, hb))
+	mi.set_meta("two_storey", two_storey)
+	mi.set_meta("stair", {"x0": x0, "x1": x1, "z": -hb + t + STAIR_W * 0.5, "top_y": f2} if two_storey else {})
+	mi.set_meta("loot_local", loot_local)
 	# Fixtures are spawned after the navmesh bake (add_fixtures) so doors and
 	# glass don't cut doorways out of the bots' navigation.
 	mi.set_meta("door", {"hinge": Vector3(-door_w * 0.5, 0.0, dz), "width": door_w, "height": door_h})
@@ -259,17 +349,23 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	var body := StaticBody3D.new()
 	mi.add_child(body)
 	for bx in boxes:
+		var kind2: int = bx[2]
+		if kind2 == KIND_VISUAL_FLOOR:
+			continue
 		var cs := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
 		shape.size = bx[1]
 		cs.shape = shape
 		cs.position = bx[0]
+		if bx.size() > 3:
+			cs.basis = bx[3]
 		body.add_child(cs)
 	return mi
 
 # Appends wall boxes for a straight wall with rectangular openings.
 # along_x: wall runs along local X at z = fixed (else along Z at x = fixed).
-# openings: [centre_along, width, bottom, top] (bottom 0 = doorway).
+# openings: [centre_along, width, [[bottom, top], ...]] — one column can hold
+# several stacked openings (bottom 0 = doorway).
 static func _wall(boxes: Array, along_x: bool, fixed: float, from: float, to: float, H: float, openings: Array) -> void:
 	openings.sort_custom(func(a, b): return a[0] < b[0])
 	var cur := from
@@ -278,10 +374,15 @@ static func _wall(boxes: Array, along_x: bool, fixed: float, from: float, to: fl
 		var o1: float = o[0] + o[1] * 0.5
 		if o0 > cur + 0.01:
 			_seg(boxes, along_x, fixed, cur, o0, 0.0, H)
-		if o[2] > 0.01:
-			_seg(boxes, along_x, fixed, o0, o1, 0.0, o[2])
-		if o[3] < H - 0.01:
-			_seg(boxes, along_x, fixed, o0, o1, o[3], H)
+		var gaps: Array = (o[2] as Array).duplicate()
+		gaps.sort_custom(func(a, b): return a[0] < b[0])
+		var y := 0.0
+		for g in gaps:
+			if g[0] > y + 0.01:
+				_seg(boxes, along_x, fixed, o0, o1, y, g[0])
+			y = maxf(y, g[1])
+		if y < H - 0.01:
+			_seg(boxes, along_x, fixed, o0, o1, y, H)
 		cur = o1
 	if to > cur + 0.01:
 		_seg(boxes, along_x, fixed, cur, to, 0.0, H)
@@ -289,9 +390,9 @@ static func _wall(boxes: Array, along_x: bool, fixed: float, from: float, to: fl
 static func _seg(boxes: Array, along_x: bool, fixed: float, a: float, b: float, y0: float, y1: float) -> void:
 	var mid := (a + b) * 0.5
 	if along_x:
-		boxes.append([Vector3(mid, (y0 + y1) * 0.5, fixed), Vector3(b - a, y1 - y0, WALL_T), false])
+		boxes.append([Vector3(mid, (y0 + y1) * 0.5, fixed), Vector3(b - a, y1 - y0, WALL_T), KIND_SOLID])
 	else:
-		boxes.append([Vector3(fixed, (y0 + y1) * 0.5, mid), Vector3(WALL_T, y1 - y0, b - a), false])
+		boxes.append([Vector3(fixed, (y0 + y1) * 0.5, mid), Vector3(WALL_T, y1 - y0, b - a), KIND_SOLID])
 
 # Spawns doors and breakable glass for every converted building, plus the
 # interaction overlay. Call AFTER the navmesh has been baked.
@@ -312,6 +413,15 @@ static func add_fixtures(scene_root: Node) -> void:
 		b.add_child(door)
 		door.position = d["hinge"]
 		hud.register_door(door)
+		# Explicit navmesh link up each staircase: voxelisation of a narrow ramp
+		# in a tight room often leaves foot/top disconnected for bots.
+		var st: Dictionary = b.get_meta("stair", {})
+		if not st.is_empty():
+			var link := NavigationLink3D.new()
+			link.bidirectional = true
+			link.start_position = Vector3(st["x0"] - 0.8, 0.05, st["z"])
+			link.end_position = Vector3(st["x1"] + 0.8, st["top_y"] + 0.05, st["z"])
+			b.add_child(link)
 		for w in b.get_meta("windows"):
 			var glass := BreakableWindow.new()
 			glass.setup(Vector2(WIN_W, WIN_TOP - WIN_SILL), w[1])
@@ -353,3 +463,28 @@ static func _add_box(c: Vector3, s: Vector3, ha: float, hb: float, H: float, st_
 			st.set_normal(n)
 			st.set_uv(Vector2(p.dot(f[1]), p.dot(f[2])) * 0.25)
 			st.add_vertex(p)
+
+# True if footprint `fp` (center/angle/half) intrudes into any placed one.
+# Samples a 5x5 grid of fp's rectangle in each other footprint's frame.
+static func _overlaps_any(fp: Dictionary, placed: Array) -> bool:
+	for o in placed:
+		if _intrudes(fp, o) or _intrudes(o, fp):
+			return true
+	return false
+
+# True if rectangle fp has sample points inside rectangle other.
+static func _intrudes(fp: Dictionary, other: Dictionary) -> bool:
+	var placed: Array = [other]
+	var xa := Transform3D(Basis(Vector3.UP, fp["angle"]), fp["center"])
+	var ha: Vector2 = fp["half"]
+	for o in placed:
+		if (o["center"] as Vector3).distance_to(fp["center"]) > (ha.length() + (o["half"] as Vector2).length()):
+			continue
+		var inv_o := Transform3D(Basis(Vector3.UP, o["angle"]), o["center"]).affine_inverse()
+		var hb: Vector2 = o["half"]
+		for sx in [-0.95, -0.5, 0.0, 0.5, 0.95]:
+			for sz in [-0.95, -0.5, 0.0, 0.5, 0.95]:
+				var p: Vector3 = inv_o * (xa * Vector3(sx * ha.x, 0.0, sz * ha.y))
+				if absf(p.x) < hb.x - 0.2 and absf(p.z) < hb.y - 0.2:
+					return true
+	return false

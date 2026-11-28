@@ -308,7 +308,9 @@ func _load_map() -> void:
 		map_parent.add_child(map_root)
 		# Hollow out suitable OSM blocks into enterable buildings first, so
 		# they get box collisions (not trimesh) and doorways in the navmesh.
-		building_loot_points = EnterableBuildings.convert(map_root)
+		# Same rectangle as Player._is_in_deep_water() (swimming zone).
+		var lake := Rect2(-map_size * 0.48 - 148.0, 120.0 - 415.0, 296.0, 830.0)
+		building_loot_points = EnterableBuildings.convert(map_root, 400, lake)
 		_generate_trimesh_collisions(map_root)
 		_build_real_map_ground_and_lake(map_root)
 	else:
@@ -1019,6 +1021,12 @@ func _run_benchmark() -> void:
 	var sum := 0.0
 	for s in samples:
 		sum += float(s)
-	print("BENCH avg_fps=%.1f min=%d max=%d draws=%d objs=%d" % [sum / samples.size(), samples.min(), samples.max(),
+	var bench_line := "BENCH avg_fps=%.1f min=%d max=%d draws=%d objs=%d" % [sum / samples.size(), samples.min(), samples.max(),
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
-		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)])
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)]
+	print(bench_line)
+	# Also to a file: logcat on the shared test phone can be cleared by others.
+	var bf := FileAccess.open("user://bench.log", FileAccess.WRITE)
+	if bf:
+		bf.store_line(bench_line)
+		bf.close()
