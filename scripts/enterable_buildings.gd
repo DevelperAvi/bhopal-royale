@@ -138,7 +138,9 @@ static func _footprint(mi: MeshInstance3D) -> Dictionary:
 	# Some OSM blocks start below the base ground (top at y = -0.05); a floor
 	# down there would be buried, so start the shell at ground level instead.
 	var top_y: float = base_y + h
-	base_y = maxf(base_y, GROUND_Y)
+	# Always start the shell exactly at ground level (walls extend down if the
+	# OSM block floats a little), so the doorway has no step to climb.
+	base_y = GROUND_Y
 	h = top_y - base_y
 	if h < 2.8:
 		return {}
@@ -220,7 +222,10 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 		_wall(boxes, false, xc, -hb + t, hb - t, H, side_open)
 	var in_x: float = ha * 2.0 - t * 2.0
 	var in_z: float = hb * 2.0 - t * 2.0
-	boxes.append([Vector3(0, 0.08, 0), Vector3(in_x, 0.16, in_z), true])                        # floor
+	# Floor top only 1 cm above the outside ground: enough to avoid z-fighting
+	# with the base ground plane, too small to block the character capsule
+	# (a 16 cm slab edge stopped players at the doorway on device).
+	boxes.append([Vector3(0, -0.03, 0), Vector3(in_x, 0.08, in_z), true])                       # floor
 	if H > CEIL_Y + 0.8:
 		boxes.append([Vector3(0, CEIL_Y + 0.1, 0), Vector3(in_x, 0.2, in_z), false])          # ceiling
 	boxes.append([Vector3(0, H - 0.1, 0), Vector3(in_x, 0.2, in_z), false])                     # roof slab

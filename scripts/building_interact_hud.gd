@@ -73,16 +73,29 @@ func _debug_door_showcase() -> void:
 	_player.global_position = stand
 	_player.velocity = Vector3.ZERO
 	_player.look_at(Vector3(best.centre_world().x, stand.y, best.centre_world().z), Vector3.UP)
-	print("SHOWCASE at_door")
+	_showcase_log("SHOWCASE at_door")
 	await get_tree().create_timer(4.0).timeout
 	best.set_open(true)
-	print("SHOWCASE door_open")
-	await get_tree().create_timer(4.0).timeout
+	_showcase_log("SHOWCASE door_open")
+	# Log progress through the doorway for ~6 s (driven by a real joystick
+	# swipe from adb) so we can see where/why the player stops.
+	for i in 24:
+		await get_tree().create_timer(0.25).timeout
+		var depth: float = -(_player.global_position - best.centre_world()).dot(outward)
+		var hits: Array = []
+		if _player is CharacterBody3D:
+			var cb: CharacterBody3D = _player
+			for k in cb.get_slide_collision_count():
+				var col := cb.get_slide_collision(k)
+				var obj: Object = col.get_collider()
+				hits.append("%s n=%s" % [(obj as Node).name if obj is Node else str(obj), str(col.get_normal()).substr(0, 22)])
+		_showcase_log("SHOWCASE walk depth=%.2f y=%.2f state=%s vel=%s hits=%s" % [depth, _player.global_position.y, str(_player.get("move_state")), str(_player.velocity).substr(0, 30), ", ".join(hits)])
+	await get_tree().create_timer(1.0).timeout
 	for c in b.get_children():
 		if c is BreakableWindow:
 			c.shatter()
 			break
-	print("SHOWCASE window_broken")
+	_showcase_log("SHOWCASE window_broken")
 
 func _process(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
@@ -182,3 +195,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	_act()
 	get_viewport().set_input_as_handled()
+
+# Debug showcase output also goes to user://showcase.log, because logcat can
+# be cleared by other tools sharing the test phone.
+func _showcase_log(msg: String) -> void:
+	print(msg)
+	var fa := FileAccess.open("user://showcase.log", FileAccess.READ_WRITE if FileAccess.file_exists("user://showcase.log") else FileAccess.WRITE)
+	if fa:
+		fa.seek_end()
+		fa.store_line(msg)
+		fa.close()

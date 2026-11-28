@@ -30,8 +30,10 @@ func _init() -> void:
 		if hit.is_empty() or (hit.collider is StaticBody3D and hit.collider.get_parent() != b):
 			door_ok += 1
 		# 2) through a solid side wall: must hit this building
-		var side_out: Vector3 = xf * Vector3(half.x + 3.0, 1.0, 0)
-		var q2 := PhysicsRayQueryParameters3D.create(inside, side_out) # from inside outward: neighbours can't interfere
+		# 0.5 m: solid wall below the window sill (1.0 m) of the centred side window.
+		var side_out: Vector3 = xf * Vector3(half.x + 3.0, 0.5, 0)
+		var inside_low: Vector3 = xf * Vector3(0, 0.5, 0)
+		var q2 := PhysicsRayQueryParameters3D.create(inside_low, side_out) # from inside outward: neighbours can't interfere
 		var hit2 := space.intersect_ray(q2)
 		if not hit2.is_empty() and hit2.collider.get_parent() == b:
 			wall_ok += 1
@@ -124,9 +126,14 @@ func _init() -> void:
 			var out_dir: Vector3 = (bxf.basis * Vector3(0, 0, 1)).normalized()
 			var dc: Vector3 = dd.centre_world()
 			player.set_physics_process(true)
-			player.global_position = Vector3(dc.x, bxf.origin.y + 0.3, dc.z) + out_dir * 2.5
+			# Alternate straight and angled approaches (the phone repro was angled).
+			var side_dir: Vector3 = out_dir.cross(Vector3.UP).normalized()
+			var angled: bool = walk_tries % 2 == 0
+			var start_p: Vector3 = Vector3(dc.x, bxf.origin.y + 0.05, dc.z) + out_dir * 2.5 + (side_dir * 0.6 if angled else Vector3.ZERO)
+			player.global_position = start_p
 			player.velocity = Vector3.ZERO
-			player.look_at(player.global_position - out_dir, Vector3.UP)
+			var aim: Vector3 = Vector3(dc.x, start_p.y, dc.z) - out_dir * 3.0
+			player.look_at(aim, Vector3.UP)
 			player.set_touch_move(Vector2(0, -1))
 			for i in 150:
 				await physics_frame

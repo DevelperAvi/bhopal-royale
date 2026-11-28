@@ -110,8 +110,8 @@ func vault(player: Node3D) -> bool:
 	var side: float = signf((player.global_position - centre).dot(n))
 	if side == 0.0:
 		side = 1.0
-	# Pane centre sits 1.6 m above the shell base; interior floor top is +0.16.
-	var floor_y: float = centre.y - 1.6 + 0.16
+	# Pane centre sits 1.6 m above the shell base; interior floor top is +0.01.
+	var floor_y: float = centre.y - 1.6 + 0.01
 	var start: Vector3 = player.global_position
 	var end_pos: Vector3 = Vector3(centre.x, floor_y + 0.1, centre.z) - n * side * 1.0
 	var peak_y: float = centre.y - size.y * 0.5 + 0.45 # just over the sill
