@@ -1414,7 +1414,9 @@ func sync_hud(p: Node) -> void:
 		UITheme.apply_action_button(_scope_btn, UITheme.COL_GOLD if scoped_on else UITheme.COL_UTILITY, _corner(_scope_btn), 12)
 		_set_button_icon(_scope_btn, "scope", -1, scoped_on)
 
-	_reload_btn.visible = (ms == 3 and armed) or ms == 4
+	# Driving controls (horn, lights, exit, pedals, arrows) live in VehicleCombatHUD.
+	_reload_btn.visible = (ms == 3 and armed)
+	_stick_bg.visible = (ms != 4)
 	if ms == 4:
 		_set_button_icon(_reload_btn, "horn")
 	else:
@@ -1478,7 +1480,7 @@ func sync_hud(p: Node) -> void:
 		UITheme.apply_action_button(_prone_btn, UITheme.COL_GOLD if pr_on else UITheme.COL_NEUTRAL, _corner(_prone_btn), 12)
 
 	if _sit_btn:
-		_sit_btn.visible = (ms == 3 or ms == 4)
+		_sit_btn.visible = (ms == 3)
 		if ms == 4:
 			var l_on: bool = p.current_vehicle != null and is_instance_valid(p.current_vehicle) and p.current_vehicle.get("headlights_on") == true
 			_set_button_icon(_sit_btn, "headlight", -1, l_on)
@@ -1514,10 +1516,8 @@ func sync_hud(p: Node) -> void:
 			_set_button_icon(_jump_btn, "parachute")
 		2: # PARACHUTE
 			_jump_btn.visible = false
-		4: # DRIVING
-			_set_button_icon(_jump_btn, "brake")
-			_set_button_icon(_use_btn, "loot_exit")
-			use_vis = true
+		4: # DRIVING (arrows + pedals + exit are in VehicleCombatHUD)
+			pass
 		5: # SWIMMING
 			_set_button_icon(_jump_btn, "swim_up")
 			_set_button_icon(_use_btn, "loot_use")
@@ -1533,7 +1533,7 @@ func sync_hud(p: Node) -> void:
 	_use_btn.visible = use_vis
 	_sync_loot_list(p, ms)
 	if ms != 2:
-		_jump_btn.visible = true
+		_jump_btn.visible = (ms != 4)
 
 	# Update primary weapon cards (slots 0 and 1)
 	for i in range(min(2, _slot_cards.size())):
