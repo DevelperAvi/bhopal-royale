@@ -24,6 +24,21 @@ var _player: Node3D = null
 
 func register_door(d: BuildingDoor) -> void:
 	_doors.append(d)
+	# Doors never move: cache the doorway centre once and bucket it in a
+	# coarse grid so the bot check only looks at nearby doors.
+	var c: Vector3 = d.centre_world()
+	_door_centres[d] = c
+	var cell := _cell(c)
+	if not _door_grid.has(cell):
+		_door_grid[cell] = []
+	(_door_grid[cell] as Array).append(d)
+
+const GRID := 8.0 # metres per cell (> DOOR_RANGE)
+var _door_centres: Dictionary = {} # BuildingDoor -> Vector3
+var _door_grid: Dictionary = {}    # Vector2i -> Array[BuildingDoor]
+
+func _cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / GRID), floori(p.z / GRID))
 
 func register_window(w: BreakableWindow) -> void:
 	_windows.append(w)
@@ -126,7 +141,7 @@ func _scan() -> void:
 		for d in _doors:
 			if not is_instance_valid(d):
 				continue
-			var dist: float = (d as BuildingDoor).centre_world().distance_to(pp + Vector3(0, 1.0, 0))
+			var dist: float = (_door_centres.get(d, Vector3.INF) as Vector3).distance_to(pp + Vector3(0, 1.0, 0))
 			if dist < DOOR_RANGE and dist < best_d:
 				best = d
 				best_d = dist
@@ -177,14 +192,25 @@ func _facing(world_pos: Vector3) -> float:
 		return 1.0
 	return fwd.normalized().dot(to.normalized())
 
+# Was 12 bots x ~250 doors with a transform per door every call: measured
+# 21-29 ms/s on the test phone as 6-7 ms hitches 4x per second. Now each bot
+# checks only the doors in its own and neighbouring grid cells, using cached
+# centres (squared distances, no transforms).
 func _open_doors_for_bots() -> void:
+	var r2 := DOOR_RANGE * DOOR_RANGE
 	for bot in get_tree().get_nodes_in_group("bot"):
 		if not is_instance_valid(bot):
 			continue
 		var bp: Vector3 = (bot as Node3D).global_position + Vector3(0, 1.0, 0)
-		for d in _doors:
-			if is_instance_valid(d) and not d.is_open and (d as BuildingDoor).centre_world().distance_to(bp) < DOOR_RANGE:
-				d.set_open(true)
+		var bc := _cell(bp)
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				var bucket = _door_grid.get(Vector2i(bc.x + dx, bc.y + dz))
+				if bucket == null:
+					continue
+				for d in bucket:
+					if is_instance_valid(d) and not d.is_open and (_door_centres[d] as Vector3).distance_squared_to(bp) < r2:
+						d.set_open(true)
 
 # Desktop: F/interact acts on the door/window when nothing else is nearby
 # (loot and vehicles keep priority in Player).

@@ -10,6 +10,11 @@ var total_kills: int = 0
 var best_placement: int = 999
 var last_xp_gain: int = 0
 var last_leveled_up: bool = false
+var permissions_granted: bool = false
+var player_name: String = ""
+var selected_character_id: String = "nawab_e_bhopal"
+var selected_map_id: String = "bhopal_royale"
+var selected_weapon_id: String = ""
 
 func _ready() -> void:
 	load_profile()
@@ -28,6 +33,11 @@ func load_profile() -> void:
 		matches_played = data.get("matches_played", 0)
 		total_kills = data.get("total_kills", 0)
 		best_placement = data.get("best_placement", 999)
+		permissions_granted = bool(data.get("permissions_granted", false))
+		player_name = String(data.get("player_name", ""))
+		selected_character_id = String(data.get("selected_character_id", "nawab_e_bhopal"))
+		selected_map_id = String(data.get("selected_map_id", "bhopal_royale"))
+		selected_weapon_id = String(data.get("selected_weapon_id", ""))
 
 func save_profile() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -35,7 +45,12 @@ func save_profile() -> void:
 		return
 	f.store_var({
 		"xp": xp, "level": level, "matches_played": matches_played,
-		"total_kills": total_kills, "best_placement": best_placement
+		"total_kills": total_kills, "best_placement": best_placement,
+		"permissions_granted": permissions_granted,
+		"player_name": player_name,
+		"selected_character_id": selected_character_id,
+		"selected_map_id": selected_map_id,
+		"selected_weapon_id": selected_weapon_id
 	})
 	f.close()
 

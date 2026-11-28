@@ -434,9 +434,9 @@ func _enter_plane_state() -> void:
 	spring_arm.rotation = Vector3(-0.32, 0.0, 0.0)
 	spring_arm.spring_length = 22.0
 	_target_spring_length = 22.0
-	if _wind_audio:
-		_wind_audio.start_continuous(62.0, 0.08, true)
 	if game_manager and game_manager.plane:
+		if _wind_audio:
+			_wind_audio.start_continuous(62.0, 0.08, true)
 		global_position = game_manager.plane.global_position
 		rotation.y = game_manager.plane.rotation.y
 

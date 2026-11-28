@@ -40,6 +40,8 @@ var _strafe_dir: float = 1.0
 var _strafe_timer: float = 0.0
 var _anim_phase: float = 0.0
 var _anim_skip: int = 0
+var _hag_timer: float = 0.0
+var _hag_cache: float = 999.0
 var _steer_timer: float = 0.0
 var _steer_cache_dir: Vector3 = Vector3.ZERO
 var _steer_cache_out: Vector3 = Vector3.ZERO
@@ -246,20 +248,7 @@ func _physics_process_impl(delta: float) -> void:
 		moving, combat_locked, false, false, false
 	)
 
-	# Animation LOD: full rate up close, every 2nd tick mid-range, every 4th far,
-	# none past 220m (bot is a few pixels tall) or when off-screen.
-	var cam := get_viewport().get_camera_3d()
-	var step := 1
-	if cam:
-		var d2: float = cam.global_position.distance_squared_to(global_position)
-		if d2 > 220.0 * 220.0 or not cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)):
-			step = 0
-		elif d2 > 90.0 * 90.0:
-			step = 4
-		elif d2 > 35.0 * 35.0:
-			step = 2
-	_anim_skip += 1
-	if step > 0 and (_anim_skip + _bot_lod_offset) % step == 0:
+	if _anim_lod_due():
 		Characters.animate(
 			rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover,
 			false, combat_locked, 0.0, false, false, 0.0,
@@ -309,11 +298,17 @@ func _process_freefall(delta: float) -> void:
 	velocity.x = move_toward(velocity.x, dir.x * 16.0, 20.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * 16.0, 20.0 * delta)
 	move_and_slide()
-	Characters.animate(rig_parts, 0.0, 0.55, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Time.get_ticks_msec() * 0.001, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, false)
+	if _anim_lod_due():
+		Characters.animate(rig_parts, 0.0, 0.55, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Time.get_ticks_msec() * 0.001, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, false)
 	if is_on_floor():
 		_land()
 		return
-	if _height_above_ground() <= PARACHUTE_DEPLOY_ALTITUDE or global_position.y <= PARACHUTE_DEPLOY_ALTITUDE:
+	# Altitude ray (400 m down) only 10x per second per bot, not every tick.
+	_hag_timer -= delta
+	if _hag_timer <= 0.0:
+		_hag_timer = 0.1
+		_hag_cache = _height_above_ground()
+	if _hag_cache <= PARACHUTE_DEPLOY_ALTITUDE or global_position.y <= PARACHUTE_DEPLOY_ALTITUDE:
 		move_state = MoveState.PARACHUTE
 		_parachute_time = 0.0
 		_parachute_stalled_time = 0.0
@@ -346,7 +341,8 @@ func _process_parachute(delta: float) -> void:
 			var bloom := 1.0 - pow(1.0 - unfurl_t, 3.0) + sin(unfurl_t * PI) * 0.06
 			canopy.scale = Vector3(lerpf(0.24, 1.0, bloom), lerpf(0.40, 1.0, bloom), lerpf(0.20, 1.0, bloom))
 			canopy.rotation.z = sin(_parachute_time * 2.8) * deg_to_rad(3.2)
-	Characters.animate(rig_parts, 0.0, 0.0, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _parachute_time, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, true)
+	if _anim_lod_due():
+		Characters.animate(rig_parts, 0.0, 0.0, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _parachute_time, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, true)
 
 	var landed := is_on_floor() or _has_ground_under_feet(0.35)
 	if not landed and get_slide_collision_count() > 0 and abs(global_position.y - prev_y) < 0.03:
@@ -689,3 +685,21 @@ func _die() -> void:
 		game_manager.kill_feed.emit("%s eliminated %s" % [killer_name, display_name])
 		game_manager.report_death(self)
 	queue_free()
+
+# Animation LOD shared by ground, freefall and parachute poses: full rate up
+# close, every 2nd tick mid-range, every 4th far, none past 220 m or when
+# off-screen. (Airborne bots used to animate every tick: all 12 are in the air
+# during the drop, which pulled the plane phase well below 60 FPS on device.)
+func _anim_lod_due() -> bool:
+	var cam := get_viewport().get_camera_3d()
+	var step := 1
+	if cam:
+		var d2: float = cam.global_position.distance_squared_to(global_position)
+		if d2 > 220.0 * 220.0 or not cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)):
+			step = 0
+		elif d2 > 90.0 * 90.0:
+			step = 4
+		elif d2 > 35.0 * 35.0:
+			step = 2
+	_anim_skip += 1
+	return step > 0 and (_anim_skip + _bot_lod_offset) % step == 0

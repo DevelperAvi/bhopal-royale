@@ -194,6 +194,26 @@ func _init() -> void:
 		print("FIXTEST stairs climbed %d/%d nav_upstairs %d/%d" % [climbed, climb_tries, nav_up, climb_tries])
 		walked = walked if (climb_tries > 0 and climbed == climb_tries) else -1
 		fx_ok = closed_blocks and open_clear and glass_blocks and shot_clears and vaulted and walked == walk_tries
+	# Bots open a closed door they stand next to (grid lookup).
+	var hud: Node = main.find_child("BuildingInteractHUD", true, false)
+	var bot_door_ok := false
+	if hud:
+		var bdoor: BuildingDoor = null
+		for bb in blds:
+			for c in bb.get_children():
+				if c is BuildingDoor and not c.is_open:
+					bdoor = c
+					break
+			if bdoor:
+				break
+		var abot: Node3D = main.get_tree().get_first_node_in_group("bot")
+		if bdoor and abot:
+			abot.set_physics_process(false)
+			abot.global_position = bdoor.centre_world() + Vector3(0, -1.0, 0) + (bdoor.get_parent().global_transform.basis * Vector3(0, 0, 1.2))
+			hud._open_doors_for_bots()
+			bot_door_ok = bdoor.is_open
+	print("FIXTEST bot_opens_door=%s" % bot_door_ok)
+	pass_all = pass_all and bot_door_ok
 	pass_all = pass_all and fx_ok
 	print("RESULT: %s" % ("ALL PASS" if pass_all else "FAILURES"))
 	quit(0 if pass_all else 1)

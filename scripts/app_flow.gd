@@ -1,42 +1,143 @@
 extends CanvasLayer
 class_name AppFlow
 
+const LOGO_PATH := "res://assets/logo_bhopal_royale.png"
+const SPLASH_DURATION := 2.0
+const LOADING_DURATION := 1.25
+
+const MAPS := [
+	{
+		"id": "bhopal_royale",
+		"name": "BHOPAL ROYALE",
+		"sub": "UPPER LAKE • OLD BHOPAL",
+		"desc": "Classic 1km sunlit warzone — Bhojtal Lake, heritage rooftops & markets.",
+		"mode": "CLASSIC • SOLO • TPP",
+		"accent": Color(0.96, 0.78, 0.22),
+		"locked": false
+	},
+	{
+		"id": "van_vihar",
+		"name": "VAN VIHAR WILDS",
+		"sub": "DENSE JUNGLE FOG",
+		"desc": "Low-visibility tactical jungle atmosphere with ambush sightlines.",
+		"mode": "CLASSIC • SOLO • FOG",
+		"accent": Color(0.28, 0.78, 0.42),
+		"locked": false
+	},
+	{
+		"id": "mp_nagar",
+		"name": "MP NAGAR METRO",
+		"sub": "URBAN HIGH-RISE DISTRICT",
+		"desc": "Close-quarters neon towers and rooftop zipways.",
+		"mode": "ARENA • COMING SOON",
+		"accent": Color(0.50, 0.56, 0.68),
+		"locked": true
+	}
+]
+
+const WEAPON_CATALOG := [
+	{"id": "", "title": "UNARMED DROP", "tag": "LOOT ON LANDING", "desc": "Drop empty-handed and scavenge weapons from Bhopal crates."},
+	{"id": "assault_rifle", "title": "M416 ASSAULT", "tag": "FULL-AUTO AR", "desc": "Balanced mid-range rifle with steady recoil & 30-rd mag."},
+	{"id": "sniper", "title": "AWM SNIPER", "tag": "BOLT-ACTION SR", "desc": "Extreme long-range precision rifle (250m) with lethal damage."},
+	{"id": "dmr", "title": "MINI-14 DMR", "tag": "MARKSMAN RIFLE", "desc": "Fast semi-auto precision fire for mid-to-long engagements."},
+	{"id": "smg", "title": "UMP45 SMG", "tag": "HIGH ROF SMG", "desc": "Rapid close-quarters shredder with snappy handling."},
+	{"id": "lmg", "title": "M249 LMG", "tag": "45-RD SQUAD MG", "desc": "Sustained suppression fire with large 45-round drum."},
+	{"id": "shotgun", "title": "S12K SHOTGUN", "tag": "7-PELLET CQB", "desc": "Devastating close-range room clearer inside buildings."},
+	{"id": "pistol", "title": "P92 TACTICAL", "tag": "SIDEARM", "desc": "Compact lightweight backup pistol with fast reload."}
+]
+
+const LOADING_TIPS := [
+	"TIP: Gyroscope aiming is active — tilt your device in ADS to fine-tune headshots.",
+	"TIP: Drag the move stick upward to lock Auto-Sprint across open Bhopal roads.",
+	"TIP: Shoot from inside vehicles or ram enemies at speed with the Jeep or Auto-Rickshaw.",
+	"TIP: Smoke grenades block enemy bot sightlines so you can heal or reposition safely.",
+	"TIP: Pull back on the stick while parachuting to flare and soften your touchdown.",
+	"TIP: Customize any HUD button's position, size, and opacity via the HUD Edit icon."
+]
+
 var game_manager: Node = null
 var player_name: String = "Guest%d" % (randi() % 90000 + 10000)
 var selected_character_id: String = "nawab_e_bhopal"
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
 
-const MAPS := [
-	{"id": "bhopal_royale", "name": "Bhopal Royale", "desc": "Upper Lake to Old Bhopal — the full 1km warzone", "locked": false},
-	{"id": "van_vihar", "name": "Van Vihar Wilds", "desc": "Same warzone under a dense foggy jungle atmosphere", "locked": false},
-	{"id": "mp_nagar", "name": "MP Nagar Metro", "desc": "Urban high-rise map", "locked": true}
-]
-
+var _logo_tex: Texture2D = null
 var _root: Control
 var _splash: Control
 var _permission: Control
 var _login: Control
 var _lobby: Control
-var _panel_map: Control
-var _panel_clothes: Control
-var _panel_loadout: Control
+var _loading: Control
 
+# Splash FX & controls
+var _splash_fx: Control
 var _splash_bar: ProgressBar
 var _splash_label: Label
+var _splash_pct_lbl: Label
+var _splash_logo_rect: TextureRect
 var _splash_elapsed: float = 0.0
-const SPLASH_DURATION := 1.8
+var _embers: Array = []
 
+# Match Loading controls
+var _load_bar: ProgressBar
+var _load_status: Label
+var _load_map_title: Label
+var _load_brief_label: Label
+var _load_tip_label: Label
+var _load_map_canvas: Control
+var _load_weapon_preview: Control
+var _load_elapsed: float = 0.0
+var _loading_active: bool = false
+
+# Login & rename
 var _name_edit: LineEdit
-var _lobby_char_label: Label
-var _lobby_map_label: Label
-var _lobby_weapon_label: Label
-var _clothes_buttons: Array = []
-var _weapon_buttons: Array = []
+var _rename_modal: Control = null
+var _rename_edit: LineEdit = null
+
+# Lobby header & cards
+var _lobby_name_lbl: Label
+var _lobby_lvl_lbl: Label
+var _lobby_xp_bar: ProgressBar
+var _lobby_stats_lbl: Label
+var _lobby_rank_lbl: Label
+var _lobby_tier_icon: Control
+var _lobby_bp_lbl: Label
+var _lobby_season_lbl: Label
+var _lobby_avatar_bg: PanelContainer
+var _lobby_map_name_lbl: Label
+var _lobby_map_sub_lbl: Label
+var _lobby_map_thumb: Control
+var _lobby_loadout_chip: Label
+var _lobby_gun_chip_icon: Control
+var _start_btn: Button
+
+# Right Drawer (Map / Clothes / Guns / Career)
+var _drawer_panel: PanelContainer
+var _drawer_title: Label
+var _drawer_scroll: ScrollContainer
+var _drawer_content: VBoxContainer
+var _drawer_tab: String = ""
+var _nav_buttons: Dictionary = {}
+
+# Live 3D Character Stage
+var _preview_container: SubViewportContainer
+var _preview_viewport: SubViewport
+var _preview_cam: Camera3D
+var _preview_model_root: Node3D
+var _preview_rig_parts: Dictionary = {}
+var _preview_weapons: Dictionary = {}
+var _preview_yaw: float = 0.24
+var _preview_drag_active: bool = false
+var _preview_drag_idx: int = -1
+var _preview_drag_last_x: float = 0.0
+var _idle_time: float = 0.0
 
 func _ready() -> void:
 	layer = 40
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_logo()
+	_load_from_profile()
+	_init_embers()
 
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -46,38 +147,153 @@ func _ready() -> void:
 	_build_permission()
 	_build_login()
 	_build_lobby()
-	_build_map_panel()
-	_build_clothes_panel()
-	_build_loadout_panel()
+	_build_loading()
 
 	_show_only(_splash)
+
+func _init_embers() -> void:
+	_embers.clear()
+	for i in range(28):
+		_embers.append({
+			"x": randf(),
+			"y": randf(),
+			"spd": randf_range(0.06, 0.18),
+			"r": randf_range(1.4, 3.4),
+			"a": randf_range(0.20, 0.75)
+		})
+
+func _load_logo() -> void:
+	if ResourceLoader.exists(LOGO_PATH):
+		_logo_tex = load(LOGO_PATH) as Texture2D
+	if _logo_tex == null:
+		var abs_img := Image.new()
+		if abs_img.load(LOGO_PATH) == OK:
+			_logo_tex = ImageTexture.create_from_image(abs_img)
+
+func _load_from_profile() -> void:
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	if not profile:
+		return
+	var saved_name: String = str(profile.get("player_name")) if profile.get("player_name") != null else ""
+	if saved_name != "":
+		player_name = saved_name
+	var saved_char: String = str(profile.get("selected_character_id")) if profile.get("selected_character_id") != null else ""
+	if saved_char != "" and Characters.get_ids().has(saved_char):
+		selected_character_id = saved_char
+	var saved_map: String = str(profile.get("selected_map_id")) if profile.get("selected_map_id") != null else ""
+	if saved_map != "":
+		selected_map_id = saved_map
+	var saved_weap: String = str(profile.get("selected_weapon_id")) if profile.get("selected_weapon_id") != null else ""
+	if saved_weap == "" or Player.WEAPON_TABLE.has(saved_weap):
+		selected_weapon_id = saved_weap
+
+func _save_to_profile(mark_perms: bool = false) -> void:
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	if not profile:
+		return
+	if mark_perms:
+		profile.set("permissions_granted", true)
+	profile.set("player_name", player_name)
+	profile.set("selected_character_id", selected_character_id)
+	profile.set("selected_map_id", selected_map_id)
+	profile.set("selected_weapon_id", selected_weapon_id)
+	if profile.has_method("save_profile"):
+		profile.call("save_profile")
+
+func _has_saved_permissions() -> bool:
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	if not profile:
+		return false
+	return profile.get("permissions_granted") == true
+
+func _has_saved_player_name() -> bool:
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	if not profile:
+		return false
+	return str(profile.get("player_name")) != ""
 
 func _process(delta: float) -> void:
 	if _splash.visible:
 		_splash_elapsed += delta
-		var frac: float = clamp(_splash_elapsed / SPLASH_DURATION, 0.0, 1.0)
+		for e in _embers:
+			e["y"] = fmod(float(e["y"]) - float(e["spd"]) * delta + 1.0, 1.0)
+		if _splash_fx:
+			_splash_fx.queue_redraw()
+		var frac: float = clampf(_splash_elapsed / SPLASH_DURATION, 0.0, 1.0)
 		_splash_bar.value = frac * 100.0
-		_splash_label.text = "Loading Bhopal terrain & assets... %d%%" % int(frac * 100.0)
+		if _splash_pct_lbl:
+			_splash_pct_lbl.text = "%d%%" % int(frac * 100.0)
+		if _splash_logo_rect:
+			var sc: float = lerpf(0.86, 1.0, minf(1.0, frac * 1.9))
+			_splash_logo_rect.pivot_offset = _splash_logo_rect.size * 0.5
+			_splash_logo_rect.scale = Vector2(sc, sc)
+		var stage_txt := "INITIALIZING BHOPAL 3D TERRAIN..."
+		if frac > 0.78:
+			stage_txt = "PREPARING DROP ZONE..."
+		elif frac > 0.48:
+			stage_txt = "CALIBRATING BALLISTICS & GYRO SENSORS..."
+		elif frac > 0.22:
+			stage_txt = "LOADING LAKE CITY ARSENAL & FIGHTERS..."
+		_splash_label.text = stage_txt
 		if frac >= 1.0:
-			_show_only(_permission)
+			if _has_saved_permissions():
+				if _has_saved_player_name():
+					_enter_lobby()
+				else:
+					_show_only(_login)
+			else:
+				_show_only(_permission)
+
+	if _loading_active and _loading.visible:
+		_load_elapsed += delta
+		var lfrac: float = clampf(_load_elapsed / LOADING_DURATION, 0.0, 1.0)
+		_load_bar.value = lfrac * 100.0
+		_load_status.text = "BOARDING C-130 TACTICAL TRANSPORT...  %d%%" % int(lfrac * 100.0)
+		if _load_map_canvas:
+			_load_map_canvas.queue_redraw()
+		if lfrac >= 1.0:
+			_loading_active = false
+			_launch_match_now()
+
+	if _lobby.visible:
+		_idle_time += delta
+		if _preview_model_root and is_instance_valid(_preview_model_root):
+			_preview_model_root.rotation.y = PI + _preview_yaw
+			if _preview_rig_parts.size() > 0:
+				var is_armed := selected_weapon_id != ""
+				Characters.animate(_preview_rig_parts, 0.0, 0.0, false, false, is_armed, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _idle_time)
+		if _preview_cam and is_instance_valid(_preview_cam):
+			var target_cam_x: float = 0.55 if _drawer_tab != "" else 0.0
+			_preview_cam.position.x = lerpf(_preview_cam.position.x, target_cam_x, minf(1.0, delta * 8.0))
+		if _start_btn and is_instance_valid(_start_btn):
+			var glow: float = 0.94 + 0.06 * sin(_idle_time * 3.5)
+			_start_btn.modulate = Color(1.0, glow, 0.88 + 0.12 * glow, 1.0)
 
 func _show_only(target: Control) -> void:
-	for c in [_splash, _permission, _login, _lobby, _panel_map, _panel_clothes, _panel_loadout]:
+	for c in [_splash, _permission, _login, _lobby, _loading]:
 		c.visible = (c == target)
+
+func _enter_lobby() -> void:
+	_refresh_lobby_ui()
+	_rebuild_preview_character()
+	_show_only(_lobby)
 
 func _open_settings_ui() -> void:
 	var ui := SettingsUI.new()
 	add_child(ui)
 	ui.open_in_lobby()
+	ui.layer = 45
 
-func _panel_base(title_text: String) -> Dictionary:
+# ================= shared modal panel builder =================
+
+func _panel_base(title_text: String, badge_text: String = "") -> Dictionary:
 	var panel := Control.new()
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(panel)
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.03, 0.05, 0.09, 0.95)
+	var bg := Control.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.draw.connect(func(): _draw_tactical_backdrop(bg, false))
 	panel.add_child(bg)
 
 	var center := CenterContainer.new()
@@ -85,324 +301,1468 @@ func _panel_base(title_text: String) -> Dictionary:
 	panel.add_child(center)
 
 	var box := PanelContainer.new()
-	box.custom_minimum_size = Vector2(620, 460)
+	box.custom_minimum_size = Vector2(580, 440)
+	UITheme.apply_panel(box, UITheme.COL_GOLD, 16)
 	center.add_child(box)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.add_theme_constant_override("separation", 10)
 	box.add_child(vbox)
+
+	if _logo_tex:
+		var logo_wrap := CenterContainer.new()
+		vbox.add_child(logo_wrap)
+		var mini := TextureRect.new()
+		mini.texture = _logo_tex
+		mini.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mini.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		mini.custom_minimum_size = Vector2(82, 82)
+		logo_wrap.add_child(mini)
+
+	if badge_text != "":
+		var pill := Label.new()
+		pill.text = badge_text
+		pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pill.add_theme_font_size_override("font_size", 10)
+		pill.add_theme_color_override("font_color", UITheme.COL_UTILITY.lightened(0.35))
+		vbox.add_child(pill)
 
 	if title_text != "":
 		var title := Label.new()
 		title.text = title_text
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size", 26)
-		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
+		title.add_theme_font_size_override("font_size", 24)
+		UITheme.apply_gold_text(title)
 		vbox.add_child(title)
 
 	return {"panel": panel, "vbox": vbox}
 
-# ---------- splash ----------
+func _draw_tactical_backdrop(canvas: Control, draw_embers: bool) -> void:
+	var sz := canvas.size
+	if sz.x <= 2.0 or sz.y <= 2.0:
+		return
+	# Vertical dusk sky gradient
+	var bands := 14
+	for i in range(bands):
+		var t0 := float(i) / float(bands)
+		var c := Color(0.02, 0.03, 0.065).lerp(Color(0.06, 0.09, 0.16), t0)
+		if t0 > 0.65:
+			c = c.lerp(Color(0.14, 0.10, 0.07), (t0 - 0.65) * 1.4)
+		canvas.draw_rect(Rect2(0.0, t0 * sz.y, sz.x, sz.y / float(bands) + 2.0), c)
+
+	# Faint HUD tactical grid lines
+	var grid_col := Color(0.75, 0.85, 1.0, 0.04)
+	var step := 64.0
+	var gx := 0.0
+	while gx < sz.x:
+		canvas.draw_line(Vector2(gx, 0.0), Vector2(gx, sz.y), grid_col, 1.0)
+		gx += step
+	var gy := 0.0
+	while gy < sz.y:
+		canvas.draw_line(Vector2(0.0, gy), Vector2(sz.x, gy), grid_col, 1.0)
+		gy += step
+
+	# Diagonal accent slash
+	canvas.draw_line(Vector2(0.0, sz.y * 0.82), Vector2(sz.x, sz.y * 0.68), Color(UITheme.COL_GOLD.r, UITheme.COL_GOLD.g, UITheme.COL_GOLD.b, 0.12), 2.0)
+
+	# Corner targeting brackets
+	var m := 18.0
+	var arm := 26.0
+	var bcol := Color(UITheme.COL_GOLD.r, UITheme.COL_GOLD.g, UITheme.COL_GOLD.b, 0.48)
+	for pts in [
+		[Vector2(m, m + arm), Vector2(m, m), Vector2(m + arm, m)],
+		[Vector2(sz.x - m - arm, m), Vector2(sz.x - m, m), Vector2(sz.x - m, m + arm)],
+		[Vector2(m, sz.y - m - arm), Vector2(m, sz.y - m), Vector2(m + arm, sz.y - m)],
+		[Vector2(sz.x - m - arm, sz.y - m), Vector2(sz.x - m, sz.y - m), Vector2(sz.x - m, sz.y - m - arm)]
+	]:
+		canvas.draw_polyline(PackedVector2Array(pts), bcol, 2.0)
+
+	if draw_embers:
+		for e in _embers:
+			var ex := float(e["x"]) * sz.x
+			var ey := float(e["y"]) * sz.y
+			canvas.draw_circle(Vector2(ex, ey), float(e["r"]), Color(1.0, 0.72, 0.22, float(e["a"])))
+
+# ================= 1. splash screen =================
 
 func _build_splash() -> void:
 	_splash = Control.new()
 	_splash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(_splash)
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.02, 0.03, 0.07, 1.0)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_splash.add_child(bg)
+	_splash_fx = Control.new()
+	_splash_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_splash_fx.draw.connect(func(): _draw_tactical_backdrop(_splash_fx, true))
+	_splash.add_child(_splash_fx)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_splash.add_child(center)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 18)
+	vbox.add_theme_constant_override("separation", 12)
 	center.add_child(vbox)
 
-	var logo := Label.new()
-	logo.text = "BHOPAL ROYALE"
-	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	logo.add_theme_font_size_override("font_size", 52)
-	logo.add_theme_color_override("font_color", Color(1.0, 0.82, 0.2))
-	vbox.add_child(logo)
+	if _logo_tex:
+		var logo_center := CenterContainer.new()
+		vbox.add_child(logo_center)
+		_splash_logo_rect = TextureRect.new()
+		_splash_logo_rect.texture = _logo_tex
+		_splash_logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_splash_logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_splash_logo_rect.custom_minimum_size = Vector2(228, 228)
+		logo_center.add_child(_splash_logo_rect)
+
+	var edition := Label.new()
+	edition.text = "INDIA  •  LAKE CITY BATTLEGROUNDS  •  SEASON 1"
+	edition.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	edition.add_theme_font_size_override("font_size", 11)
+	edition.add_theme_color_override("font_color", UITheme.COL_UTILITY.lightened(0.35))
+	vbox.add_child(edition)
+
+	var logo_title := Label.new()
+	logo_title.text = "BHOPAL ROYALE"
+	logo_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	logo_title.add_theme_font_size_override("font_size", 42)
+	UITheme.apply_gold_text(logo_title)
+	vbox.add_child(logo_title)
 
 	var tagline := Label.new()
-	tagline.text = "Drop. Loot. Survive the Lake City."
+	tagline.text = "DROP. LOOT. SURVIVE THE LAKE CITY."
 	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tagline.add_theme_font_size_override("font_size", 16)
-	tagline.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	tagline.add_theme_font_size_override("font_size", 14)
+	tagline.add_theme_color_override("font_color", Color(0.80, 0.86, 0.94))
 	vbox.add_child(tagline)
 
+	var bar_row := HBoxContainer.new()
+	bar_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(bar_row)
+
 	_splash_bar = ProgressBar.new()
-	_splash_bar.custom_minimum_size = Vector2(420, 18)
+	_splash_bar.custom_minimum_size = Vector2(420, 14)
 	_splash_bar.max_value = 100.0
-	vbox.add_child(_splash_bar)
+	UITheme.style_progress_bar(_splash_bar, UITheme.COL_GOLD, 7)
+	bar_row.add_child(_splash_bar)
+
+	_splash_pct_lbl = Label.new()
+	_splash_pct_lbl.text = "0%"
+	_splash_pct_lbl.custom_minimum_size = Vector2(42, 0)
+	_splash_pct_lbl.add_theme_font_size_override("font_size", 13)
+	UITheme.apply_gold_text(_splash_pct_lbl)
+	bar_row.add_child(_splash_pct_lbl)
 
 	_splash_label = Label.new()
 	_splash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_splash_label.add_theme_font_size_override("font_size", 13)
+	_splash_label.add_theme_font_size_override("font_size", 12)
+	_splash_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
 	vbox.add_child(_splash_label)
 
-# ---------- permissions ----------
+# ================= 2. one-time permissions =================
 
 func _build_permission() -> void:
-	var built := _panel_base("PERMISSIONS REQUIRED")
+	var built := _panel_base("PERMISSIONS REQUIRED", "ONE-TIME INITIALIZATION")
 	_permission = built["panel"]
 	var vbox: VBoxContainer = built["vbox"]
 
-	var rows := [
-		"Storage — save match stats & settings",
-		"Microphone — squad voice chat (future update)",
-		"Location — regional matchmaking"
-	]
-	for r in rows:
-		var row := Label.new()
-		row.text = "✓  " + r
-		row.add_theme_font_size_override("font_size", 15)
-		vbox.add_child(row)
+	var note := Label.new()
+	note.text = "Granted once — you will not see this screen again when restarting the app."
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_font_size_override("font_size", 12)
+	note.add_theme_color_override("font_color", Color(0.75, 0.82, 0.90))
+	vbox.add_child(note)
 
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 8)
-	vbox.add_child(spacer)
+	var specs := [
+		{"icon": "storage", "title": "LOCAL STORAGE", "sub": "Save career XP, rank, HUD layout & control presets"},
+		{"icon": "gyro", "title": "GYROSCOPE & MOTION", "sub": "Enable hardware tilt-to-aim precision sensors"},
+		{"icon": "audio", "title": "SPATIAL AUDIO", "sub": "3D gunfire, footsteps, vehicles & tactical alerts"}
+	]
+	for sp in specs:
+		var card := PanelContainer.new()
+		UITheme.apply_panel(card, UITheme.COL_UTILITY, 10)
+		var csb: StyleBoxFlat = card.get_theme_stylebox("panel").duplicate()
+		csb.content_margin_left = 10
+		csb.content_margin_right = 10
+		csb.content_margin_top = 7
+		csb.content_margin_bottom = 7
+		card.add_theme_stylebox_override("panel", csb)
+		vbox.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		card.add_child(row)
+
+		var ic := Control.new()
+		ic.custom_minimum_size = Vector2(34, 34)
+		var itype: String = sp["icon"]
+		ic.draw.connect(func(): _draw_perm_icon(ic, itype))
+		row.add_child(ic)
+
+		var tvb := VBoxContainer.new()
+		tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tvb.add_theme_constant_override("separation", 1)
+		row.add_child(tvb)
+
+		var t1 := Label.new()
+		t1.text = sp["title"]
+		t1.add_theme_font_size_override("font_size", 13)
+		UITheme.apply_gold_text(t1)
+		tvb.add_child(t1)
+
+		var t2 := Label.new()
+		t2.text = sp["sub"]
+		t2.add_theme_font_size_override("font_size", 11)
+		t2.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+		tvb.add_child(t2)
 
 	var btn := Button.new()
-	btn.text = "ALLOW ALL & CONTINUE"
-	btn.custom_minimum_size = Vector2(0, 46)
+	btn.text = "ALLOW & CONTINUE  ▸"
+	btn.custom_minimum_size = Vector2(0, 48)
+	UITheme.apply_action_button(btn, UITheme.COL_GOLD, 12, 16)
 	btn.pressed.connect(func():
 		if OS.get_name() == "Android":
 			OS.request_permissions()
-		_show_only(_login)
+		_save_to_profile(true)
+		if _has_saved_player_name():
+			_enter_lobby()
+		else:
+			_show_only(_login)
 	)
 	vbox.add_child(btn)
 
-# ---------- login ----------
+func _draw_perm_icon(cn: Control, kind: String) -> void:
+	var c := cn.size * 0.5
+	var r := 12.0
+	var col := UITheme.COL_GOLD
+	cn.draw_circle(c, 15.5, Color(0.06, 0.10, 0.18, 0.9))
+	cn.draw_arc(c, 15.5, 0, TAU, 24, UITheme.COL_UTILITY, 1.5)
+	match kind:
+		"storage":
+			cn.draw_rect(Rect2(c - Vector2(8, 6), Vector2(16, 12)), col, false, 1.8)
+			cn.draw_line(c + Vector2(-8, -2), c + Vector2(8, -2), col, 1.6)
+		"gyro":
+			cn.draw_arc(c, r * 0.72, 0, TAU, 20, col, 1.8)
+			cn.draw_circle(c, 2.5, UITheme.COL_FIRE)
+			cn.draw_line(c + Vector2(-r, 0), c + Vector2(r, 0), Color(1, 1, 1, 0.55), 1.3)
+		"audio":
+			cn.draw_colored_polygon(PackedVector2Array([c + Vector2(-7, -3), c + Vector2(-2, -3), c + Vector2(3, -7), c + Vector2(3, 7), c + Vector2(-2, 3), c + Vector2(-7, 3)]), col)
+			cn.draw_arc(c + Vector2(3, 0), 6.0, -0.7, 0.7, 8, col, 1.8)
+
+# ================= 3. guest / callsign login =================
 
 func _build_login() -> void:
-	var built := _panel_base("WELCOME, SOLDIER")
+	var built := _panel_base("SOLDIER SIGN-IN", "BHOPAL ROYALE DEPLOYMENT")
 	_login = built["panel"]
 	var vbox: VBoxContainer = built["vbox"]
 
 	var sub := Label.new()
-	sub.text = "Sign in to drop into Bhopal"
+	sub.text = "Choose your battleground callsign (saved automatically for future launches)"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92))
 	vbox.add_child(sub)
 
 	_name_edit = LineEdit.new()
 	_name_edit.text = player_name
-	_name_edit.placeholder_text = "Player name"
-	_name_edit.custom_minimum_size = Vector2(0, 42)
+	_name_edit.placeholder_text = "Enter soldier callsign..."
+	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_edit.custom_minimum_size = Vector2(0, 46)
 	vbox.add_child(_name_edit)
 
 	var login_btn := Button.new()
-	login_btn.text = "LOGIN AS GUEST"
-	login_btn.custom_minimum_size = Vector2(0, 46)
+	login_btn.text = "ENTER BATTLEGROUNDS  ▸"
+	login_btn.custom_minimum_size = Vector2(0, 48)
+	UITheme.apply_action_button(login_btn, UITheme.COL_GOLD, 12, 16)
 	login_btn.pressed.connect(func():
 		if _name_edit.text.strip_edges() != "":
 			player_name = _name_edit.text.strip_edges()
-		_show_only(_lobby)
+		_save_to_profile(true)
+		_enter_lobby()
 	)
 	vbox.add_child(login_btn)
 
-	for provider in ["Login with Google (Coming Soon)", "Login with Facebook (Coming Soon)"]:
+	for provider in ["Google Play Games (Coming Soon)", "Facebook Connect (Coming Soon)"]:
 		var disabled_btn := Button.new()
 		disabled_btn.text = provider
 		disabled_btn.disabled = true
-		disabled_btn.custom_minimum_size = Vector2(0, 38)
+		disabled_btn.custom_minimum_size = Vector2(0, 36)
+		UITheme.apply_action_button(disabled_btn, UITheme.COL_NEUTRAL, 10, 12)
 		vbox.add_child(disabled_btn)
 
-# ---------- lobby ----------
+# ================= 4. pubg-style lobby =================
 
 func _build_lobby() -> void:
 	_lobby = Control.new()
 	_lobby.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(_lobby)
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.03, 0.06, 0.1, 0.92)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_lobby.add_child(bg)
+	_build_3d_lobby_stage()
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 30)
-	margin.add_theme_constant_override("margin_top", 24)
-	margin.add_theme_constant_override("margin_right", 30)
-	margin.add_theme_constant_override("margin_bottom", 24)
-	_lobby.add_child(margin)
+	# Full-screen stage swipe listener (sits beneath all HUD cards/buttons)
+	var drag_zone := Control.new()
+	drag_zone.set_anchors_preset(Control.PRESET_FULL_RECT)
+	drag_zone.mouse_filter = Control.MOUSE_FILTER_PASS
+	drag_zone.gui_input.connect(_on_preview_drag_input)
+	_lobby.add_child(drag_zone)
 
-	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 16)
-	margin.add_child(outer)
+	# ---- Top Header Bar ----
+	var top_bar := Control.new()
+	top_bar.anchor_left = 0.0
+	top_bar.anchor_top = 0.0
+	top_bar.anchor_right = 1.0
+	top_bar.anchor_bottom = 0.0
+	top_bar.offset_bottom = 90.0
+	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(top_bar)
 
-	var top_row := HBoxContainer.new()
-	outer.add_child(top_row)
+	# Top-left PUBG Profile Card
+	var prof_card := PanelContainer.new()
+	prof_card.position = Vector2(18, 12)
+	prof_card.custom_minimum_size = Vector2(364, 68)
+	UITheme.apply_panel(prof_card, UITheme.COL_GOLD, 12)
+	var prof_sb: StyleBoxFlat = prof_card.get_theme_stylebox("panel").duplicate()
+	prof_sb.content_margin_left = 10
+	prof_sb.content_margin_right = 10
+	prof_sb.content_margin_top = 8
+	prof_sb.content_margin_bottom = 8
+	prof_card.add_theme_stylebox_override("panel", prof_sb)
+	top_bar.add_child(prof_card)
 
-	var welcome := Label.new()
+	var prof_row := HBoxContainer.new()
+	prof_row.add_theme_constant_override("separation", 10)
+	prof_card.add_child(prof_row)
+
+	_lobby_avatar_bg = PanelContainer.new()
+	_lobby_avatar_bg.custom_minimum_size = Vector2(48, 48)
+	UITheme.apply_panel(_lobby_avatar_bg, UITheme.COL_GOLD, 10)
+	var av_sb: StyleBoxFlat = _lobby_avatar_bg.get_theme_stylebox("panel").duplicate()
+	av_sb.content_margin_left = 2
+	av_sb.content_margin_right = 2
+	av_sb.content_margin_top = 2
+	av_sb.content_margin_bottom = 2
+	_lobby_avatar_bg.add_theme_stylebox_override("panel", av_sb)
+	if _logo_tex:
+		var av := TextureRect.new()
+		av.texture = _logo_tex
+		av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_lobby_avatar_bg.add_child(av)
+	prof_row.add_child(_lobby_avatar_bg)
+
+	var prof_info := VBoxContainer.new()
+	prof_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prof_info.add_theme_constant_override("separation", 3)
+	prof_row.add_child(prof_info)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 6)
+	prof_info.add_child(name_row)
+
+	_lobby_name_lbl = Label.new()
+	_lobby_name_lbl.add_theme_font_size_override("font_size", 15)
+	_lobby_name_lbl.add_theme_color_override("font_color", Color.WHITE)
+	name_row.add_child(_lobby_name_lbl)
+
+	_lobby_lvl_lbl = Label.new()
+	_lobby_lvl_lbl.add_theme_font_size_override("font_size", 12)
+	UITheme.apply_gold_text(_lobby_lvl_lbl)
+	name_row.add_child(_lobby_lvl_lbl)
+
+	_lobby_xp_bar = ProgressBar.new()
+	_lobby_xp_bar.custom_minimum_size = Vector2(180, 7)
+	UITheme.style_progress_bar(_lobby_xp_bar, UITheme.COL_GOLD, 3)
+	prof_info.add_child(_lobby_xp_bar)
+
+	_lobby_stats_lbl = Label.new()
+	_lobby_stats_lbl.add_theme_font_size_override("font_size", 11)
+	_lobby_stats_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	prof_info.add_child(_lobby_stats_lbl)
+
+	var edit_name_btn := Button.new()
+	edit_name_btn.text = "EDIT"
+	edit_name_btn.custom_minimum_size = Vector2(46, 30)
+	UITheme.apply_action_button(edit_name_btn, UITheme.COL_UTILITY, 8, 11)
+	edit_name_btn.pressed.connect(_open_rename_dialog)
+	prof_row.add_child(edit_name_btn)
+
+	# Top-center Season & Fighter Perk Pill
+	var season_pill := PanelContainer.new()
+	season_pill.anchor_left = 0.5
+	season_pill.anchor_right = 0.5
+	season_pill.position = Vector2(-150, 12)
+	season_pill.custom_minimum_size = Vector2(300, 32)
+	UITheme.apply_panel(season_pill, UITheme.COL_UTILITY, 10)
+	var sp_sb: StyleBoxFlat = season_pill.get_theme_stylebox("panel").duplicate()
+	sp_sb.content_margin_left = 10
+	sp_sb.content_margin_right = 10
+	sp_sb.content_margin_top = 4
+	sp_sb.content_margin_bottom = 4
+	season_pill.add_theme_stylebox_override("panel", sp_sb)
+	top_bar.add_child(season_pill)
+
+	_lobby_season_lbl = Label.new()
+	_lobby_season_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_season_lbl.add_theme_font_size_override("font_size", 11)
+	_lobby_season_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0))
+	season_pill.add_child(_lobby_season_lbl)
+
+	# Top-right Rank + BP + Settings + Quit Cluster
+	var right_hdr := HBoxContainer.new()
+	right_hdr.anchor_left = 1.0
+	right_hdr.anchor_right = 1.0
+	right_hdr.position = Vector2(-430, 14)
+	right_hdr.size = Vector2(412, 46)
+	right_hdr.alignment = BoxContainer.ALIGNMENT_END
+	right_hdr.add_theme_constant_override("separation", 8)
+	top_bar.add_child(right_hdr)
+
+	_lobby_tier_icon = Control.new()
+	_lobby_tier_icon.custom_minimum_size = Vector2(26, 26)
+	_lobby_tier_icon.draw.connect(func():
+		var c := Vector2(13, 13)
+		_lobby_tier_icon.draw_colored_polygon(PackedVector2Array([
+			c + Vector2(0, -11), c + Vector2(9, -6), c + Vector2(8, 4), c + Vector2(0, 11), c + Vector2(-8, 4), c + Vector2(-9, -6)
+		]), UITheme.COL_GOLD)
+		_lobby_tier_icon.draw_circle(c, 3.5, Color(0.08, 0.12, 0.20))
+	)
+	right_hdr.add_child(_lobby_tier_icon)
+
+	_lobby_rank_lbl = Label.new()
+	_lobby_rank_lbl.add_theme_font_size_override("font_size", 12)
+	UITheme.apply_gold_text(_lobby_rank_lbl)
+	right_hdr.add_child(_lobby_rank_lbl)
+
+	_lobby_bp_lbl = Label.new()
+	_lobby_bp_lbl.add_theme_font_size_override("font_size", 12)
+	_lobby_bp_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0))
+	right_hdr.add_child(_lobby_bp_lbl)
+
+	var set_btn := Button.new()
+	set_btn.text = "SETTINGS"
+	set_btn.custom_minimum_size = Vector2(90, 38)
+	UITheme.apply_action_button(set_btn, UITheme.COL_UTILITY, 10, 12)
+	set_btn.pressed.connect(_open_settings_ui)
+	right_hdr.add_child(set_btn)
+
+	var quit_btn := Button.new()
+	quit_btn.text = "QUIT"
+	quit_btn.custom_minimum_size = Vector2(60, 38)
+	UITheme.apply_action_button(quit_btn, UITheme.COL_DANGER, 10, 12)
+	quit_btn.pressed.connect(func(): get_tree().quit())
+	right_hdr.add_child(quit_btn)
+
+	# ---- Bottom-Left PUBG Launch Cluster (Visual Map Card + START MATCH) ----
+	var launch_col := VBoxContainer.new()
+	launch_col.anchor_left = 0.0
+	launch_col.anchor_top = 1.0
+	launch_col.anchor_right = 0.0
+	launch_col.anchor_bottom = 1.0
+	launch_col.position = Vector2(18, -176)
+	launch_col.size = Vector2(284, 160)
+	launch_col.add_theme_constant_override("separation", 8)
+	_lobby.add_child(launch_col)
+
+	var map_btn := Button.new()
+	map_btn.text = ""
+	map_btn.custom_minimum_size = Vector2(284, 72)
+	UITheme.apply_action_button(map_btn, UITheme.COL_UTILITY, 12, 13)
+	map_btn.pressed.connect(func(): _toggle_drawer("map"))
+	launch_col.add_child(map_btn)
+
+	var map_row := HBoxContainer.new()
+	map_row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_row.offset_left = 8.0
+	map_row.offset_right = -10.0
+	map_row.offset_top = 7.0
+	map_row.offset_bottom = -7.0
+	map_row.add_theme_constant_override("separation", 10)
+	map_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_btn.add_child(map_row)
+
+	_lobby_map_thumb = Control.new()
+	_lobby_map_thumb.custom_minimum_size = Vector2(64, 54)
+	_lobby_map_thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby_map_thumb.draw.connect(func(): _draw_map_thumbnail(_lobby_map_thumb, selected_map_id))
+	map_row.add_child(_lobby_map_thumb)
+
+	var map_inner := VBoxContainer.new()
+	map_inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_inner.add_theme_constant_override("separation", 2)
+	map_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_row.add_child(map_inner)
+
+	_lobby_map_name_lbl = Label.new()
+	_lobby_map_name_lbl.add_theme_font_size_override("font_size", 15)
+	UITheme.apply_gold_text(_lobby_map_name_lbl)
+	_lobby_map_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_inner.add_child(_lobby_map_name_lbl)
+
+	_lobby_map_sub_lbl = Label.new()
+	_lobby_map_sub_lbl.add_theme_font_size_override("font_size", 10)
+	_lobby_map_sub_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	_lobby_map_sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_inner.add_child(_lobby_map_sub_lbl)
+
+	var mode_chip := Label.new()
+	mode_chip.text = "CHANGE BATTLEGROUND  ▾"
+	mode_chip.add_theme_font_size_override("font_size", 10)
+	mode_chip.add_theme_color_override("font_color", UITheme.COL_UTILITY.lightened(0.4))
+	mode_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_inner.add_child(mode_chip)
+
+	_start_btn = Button.new()
+	_start_btn.text = "START MATCH  ▸▸"
+	_start_btn.custom_minimum_size = Vector2(284, 74)
+	UITheme.apply_action_button(_start_btn, UITheme.COL_GOLD, 14, 22)
+	var start_sb: StyleBoxFlat = _start_btn.get_theme_stylebox("normal").duplicate()
+	start_sb.bg_color = Color(0.92, 0.64, 0.10, 0.95)
+	start_sb.border_color = Color(1.0, 0.92, 0.48)
+	_start_btn.add_theme_stylebox_override("normal", start_sb)
+	var start_hover: StyleBoxFlat = start_sb.duplicate()
+	start_hover.bg_color = Color(0.98, 0.74, 0.16, 1.0)
+	_start_btn.add_theme_stylebox_override("hover", start_hover)
+	_start_btn.pressed.connect(_on_start_match)
+	launch_col.add_child(_start_btn)
+
+	# ---- Bottom-Right Loadout Readout + PUBG Dock ----
+	var chip_row := HBoxContainer.new()
+	chip_row.anchor_left = 1.0
+	chip_row.anchor_top = 1.0
+	chip_row.anchor_right = 1.0
+	chip_row.anchor_bottom = 1.0
+	chip_row.offset_left = -560.0
+	chip_row.offset_right = -20.0
+	chip_row.offset_top = -98.0
+	chip_row.offset_bottom = -70.0
+	chip_row.alignment = BoxContainer.ALIGNMENT_END
+	chip_row.add_theme_constant_override("separation", 8)
+	_lobby.add_child(chip_row)
+
+	_lobby_gun_chip_icon = Control.new()
+	_lobby_gun_chip_icon.custom_minimum_size = Vector2(54, 24)
+	_lobby_gun_chip_icon.draw.connect(func(): _draw_weapon_silhouette(_lobby_gun_chip_icon, selected_weapon_id))
+	chip_row.add_child(_lobby_gun_chip_icon)
+
+	_lobby_loadout_chip = Label.new()
+	_lobby_loadout_chip.add_theme_font_size_override("font_size", 12)
+	_lobby_loadout_chip.add_theme_color_override("font_color", Color(0.90, 0.94, 1.0))
+	chip_row.add_child(_lobby_loadout_chip)
+
+	var nav_dock := PanelContainer.new()
+	nav_dock.anchor_left = 1.0
+	nav_dock.anchor_top = 1.0
+	nav_dock.anchor_right = 1.0
+	nav_dock.anchor_bottom = 1.0
+	nav_dock.offset_left = -560.0
+	nav_dock.offset_right = -18.0
+	nav_dock.offset_top = -66.0
+	nav_dock.offset_bottom = -14.0
+	UITheme.apply_panel(nav_dock, UITheme.COL_NEUTRAL, 12)
+	var dock_sb: StyleBoxFlat = nav_dock.get_theme_stylebox("panel").duplicate()
+	dock_sb.content_margin_left = 8
+	dock_sb.content_margin_right = 8
+	dock_sb.content_margin_top = 6
+	dock_sb.content_margin_bottom = 6
+	nav_dock.add_theme_stylebox_override("panel", dock_sb)
+	_lobby.add_child(nav_dock)
+
+	var dock_row := HBoxContainer.new()
+	dock_row.add_theme_constant_override("separation", 8)
+	nav_dock.add_child(dock_row)
+
+	for tab_spec in [
+		{"id": "clothes", "label": "CLOTHES"},
+		{"id": "guns", "label": "ARMORY"},
+		{"id": "map", "label": "MAPS"},
+		{"id": "career", "label": "CAREER"}
+	]:
+		var tid: String = tab_spec["id"]
+		var b := Button.new()
+		b.text = tab_spec["label"]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(96, 38)
+		UITheme.apply_action_button(b, UITheme.COL_NEUTRAL, 10, 13)
+		b.pressed.connect(func(): _toggle_drawer(tid))
+		dock_row.add_child(b)
+		_nav_buttons[tid] = b
+
+	var spin_hint := Label.new()
+	spin_hint.anchor_left = 0.5
+	spin_hint.anchor_top = 1.0
+	spin_hint.anchor_right = 0.5
+	spin_hint.anchor_bottom = 1.0
+	spin_hint.offset_left = -150.0
+	spin_hint.offset_right = 50.0
+	spin_hint.offset_top = -34.0
+	spin_hint.offset_bottom = -14.0
+	spin_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	spin_hint.text = "◀ DRAG FIGHTER 360° ▶"
+	spin_hint.add_theme_font_size_override("font_size", 11)
+	spin_hint.add_theme_color_override("font_color", Color(0.74, 0.82, 0.92, 0.7))
+	_lobby.add_child(spin_hint)
+
+	# ---- Right-Side PUBG Drawer ----
+	_drawer_panel = PanelContainer.new()
+	_drawer_panel.anchor_left = 0.50
+	_drawer_panel.anchor_top = 0.13
+	_drawer_panel.anchor_right = 0.985
+	_drawer_panel.anchor_bottom = 0.84
+	_drawer_panel.visible = false
+	UITheme.apply_panel(_drawer_panel, UITheme.COL_GOLD, 14)
+	_lobby.add_child(_drawer_panel)
+
+	var drawer_vb := VBoxContainer.new()
+	drawer_vb.add_theme_constant_override("separation", 10)
+	_drawer_panel.add_child(drawer_vb)
+
+	var drawer_hdr := HBoxContainer.new()
+	drawer_vb.add_child(drawer_hdr)
+
+	_drawer_title = Label.new()
+	_drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_title.add_theme_font_size_override("font_size", 20)
+	UITheme.apply_gold_text(_drawer_title)
+	drawer_hdr.add_child(_drawer_title)
+
+	var close_drw := Button.new()
+	close_drw.text = "✕"
+	close_drw.custom_minimum_size = Vector2(36, 32)
+	UITheme.apply_action_button(close_drw, UITheme.COL_DANGER, 8, 14)
+	close_drw.pressed.connect(func(): _toggle_drawer(""))
+	drawer_hdr.add_child(close_drw)
+
+	_drawer_scroll = ScrollContainer.new()
+	_drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drawer_vb.add_child(_drawer_scroll)
+
+	_drawer_content = VBoxContainer.new()
+	_drawer_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_content.add_theme_constant_override("separation", 8)
+	_drawer_scroll.add_child(_drawer_content)
+
+	_build_rename_modal()
+
+func _build_3d_lobby_stage() -> void:
+	_preview_container = SubViewportContainer.new()
+	_preview_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_preview_container.stretch = true
+	_preview_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(_preview_container)
+
+	_preview_viewport = SubViewport.new()
+	_preview_viewport.own_world_3d = true
+	_preview_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_preview_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_preview_viewport.positional_shadow_atlas_size = 0
+	_preview_container.add_child(_preview_viewport)
+
+	# Atmospheric sunset/dusk sky backdrop
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.04, 0.08, 0.18)
+	sky_mat.sky_horizon_color = Color(0.28, 0.22, 0.18)
+	sky_mat.ground_bottom_color = Color(0.03, 0.04, 0.07)
+	sky_mat.ground_horizon_color = Color(0.16, 0.14, 0.13)
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.56, 0.62, 0.74)
+	env.ambient_light_energy = 0.85
+	we.environment = env
+	_preview_viewport.add_child(we)
+
+	var key_light := DirectionalLight3D.new()
+	key_light.rotation_degrees = Vector3(-32.0, 32.0, 0.0)
+	key_light.light_energy = 1.4
+	key_light.light_color = Color(1.0, 0.92, 0.82)
+	key_light.shadow_enabled = false
+	_preview_viewport.add_child(key_light)
+
+	var rim_cool := OmniLight3D.new()
+	rim_cool.position = Vector3(-2.1, 2.3, -1.8)
+	rim_cool.light_color = Color(0.28, 0.65, 1.0)
+	rim_cool.light_energy = 1.6
+	rim_cool.omni_range = 9.0
+	_preview_viewport.add_child(rim_cool)
+
+	var rim_warm := OmniLight3D.new()
+	rim_warm.position = Vector3(2.2, 1.6, -1.4)
+	rim_warm.light_color = Color(1.0, 0.68, 0.24)
+	rim_warm.light_energy = 1.2
+	rim_warm.omni_range = 8.0
+	_preview_viewport.add_child(rim_warm)
+
+	# Stepped illuminated tactical dais + background pillars
+	var base_dais := MeshInstance3D.new()
+	var bd_m := CylinderMesh.new()
+	bd_m.top_radius = 1.38
+	bd_m.bottom_radius = 1.56
+	bd_m.height = 0.14
+	bd_m.radial_segments = 32
+	base_dais.mesh = bd_m
+	base_dais.position = Vector3(0.0, -0.14, 0.0)
+	base_dais.material_override = Characters._mat(Color(0.07, 0.09, 0.13), 0.5, 0.45)
+	_preview_viewport.add_child(base_dais)
+
+	var top_dais := MeshInstance3D.new()
+	var td_m := CylinderMesh.new()
+	td_m.top_radius = 1.02
+	td_m.bottom_radius = 1.12
+	td_m.height = 0.08
+	td_m.radial_segments = 32
+	top_dais.mesh = td_m
+	top_dais.position = Vector3(0.0, -0.04, 0.0)
+	top_dais.material_override = Characters._mat(Color(0.13, 0.16, 0.22), 0.45, 0.40)
+	_preview_viewport.add_child(top_dais)
+
+	var gold_ring := MeshInstance3D.new()
+	var gr_m := CylinderMesh.new()
+	gr_m.top_radius = 1.05
+	gr_m.bottom_radius = 1.05
+	gr_m.height = 0.02
+	gr_m.radial_segments = 32
+	gold_ring.mesh = gr_m
+	gold_ring.position = Vector3(0.0, -0.005, 0.0)
+	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD, 0.2, 0.25, 0.65)
+	_preview_viewport.add_child(gold_ring)
+
+	# Flanking hangar pylons & crate props for depth
+	var pylon_mat := Characters._mat(Color(0.08, 0.10, 0.14), 0.4, 0.55)
+	var strip_mat := Characters._mat(UITheme.COL_UTILITY, 0.1, 0.3, 0.9)
+	for sx in [-1.0, 1.0]:
+		var py := MeshInstance3D.new()
+		var py_m := BoxMesh.new()
+		py_m.size = Vector3(0.38, 4.2, 0.55)
+		py.mesh = py_m
+		py.position = Vector3(sx * 2.55, 1.8, -2.4)
+		py.rotation.y = deg_to_rad(-sx * 20.0)
+		py.material_override = pylon_mat
+		_preview_viewport.add_child(py)
+
+		var st := MeshInstance3D.new()
+		var st_m := BoxMesh.new()
+		st_m.size = Vector3(0.05, 2.8, 0.06)
+		st.mesh = st_m
+		st.position = Vector3(sx * 2.38, 1.8, -2.18)
+		st.material_override = strip_mat
+		_preview_viewport.add_child(st)
+
+	_preview_model_root = Node3D.new()
+	_preview_model_root.rotation.y = PI + _preview_yaw
+	_preview_viewport.add_child(_preview_model_root)
+
+	_preview_cam = Camera3D.new()
+	_preview_cam.position = Vector3(0.0, 1.24, 3.12)
+	_preview_cam.rotation_degrees = Vector3(-5.5, 0.0, 0.0)
+	_preview_cam.fov = 44.0
+	_preview_viewport.add_child(_preview_cam)
+
+func _rebuild_preview_character() -> void:
+	if not _preview_model_root or not is_instance_valid(_preview_model_root):
+		return
+	for ch in _preview_model_root.get_children():
+		_preview_model_root.remove_child(ch)
+		ch.queue_free()
+	_preview_rig_parts = Characters.build_character_rig(selected_character_id, _preview_model_root)
+	if _preview_rig_parts.has("weapon_mount"):
+		_preview_weapons = Characters.build_weapon_set(_preview_rig_parts["weapon_mount"])
+		for wkey in _preview_weapons:
+			var wn: Node3D = _preview_weapons[wkey] as Node3D
+			if wn:
+				wn.visible = (selected_weapon_id != "" and wkey == selected_weapon_id)
+
+func _on_preview_drag_input(event: InputEvent) -> void:
+	if not _lobby.visible:
+		return
+	var is_touch: bool = event is InputEventScreenTouch and event.device != InputEvent.DEVICE_ID_EMULATION
+	var is_mouse: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+	if is_touch or is_mouse:
+		var idx: int = (event as InputEventScreenTouch).index if is_touch else -99
+		if event.pressed and not _preview_drag_active:
+			_preview_drag_active = true
+			_preview_drag_idx = idx
+			_preview_drag_last_x = event.position.x
+		elif not event.pressed and idx == _preview_drag_idx:
+			_preview_drag_active = false
+			_preview_drag_idx = -1
+		return
+	var is_t_drag: bool = event is InputEventScreenDrag and event.device != InputEvent.DEVICE_ID_EMULATION and (event as InputEventScreenDrag).index == _preview_drag_idx
+	var is_m_drag: bool = event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _preview_drag_idx == -99
+	if _preview_drag_active and (is_t_drag or is_m_drag):
+		var dx: float = event.position.x - _preview_drag_last_x
+		_preview_drag_last_x = event.position.x
+		_preview_yaw = wrapf(_preview_yaw + dx * 0.012, -PI, PI)
+
+func _toggle_drawer(tab_id: String) -> void:
+	if tab_id == "" or _drawer_tab == tab_id:
+		_drawer_tab = ""
+		_drawer_panel.visible = false
+	else:
+		_drawer_tab = tab_id
+		_drawer_panel.visible = true
+		_populate_drawer(tab_id)
+	for tid in _nav_buttons:
+		var b: Button = _nav_buttons[tid]
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if tid == _drawer_tab else UITheme.COL_NEUTRAL, 10, 13)
+
+func _populate_drawer(tab_id: String) -> void:
+	for ch in _drawer_content.get_children():
+		_drawer_content.remove_child(ch)
+		ch.queue_free()
+
+	match tab_id:
+		"map":
+			_drawer_title.text = "SELECT BATTLEGROUND"
+			_build_drawer_maps()
+		"clothes":
+			_drawer_title.text = "CLOTHES & FIGHTERS"
+			_build_drawer_clothes()
+		"guns":
+			_drawer_title.text = "ARMORY — DROP WEAPON"
+			_build_drawer_guns()
+		"career":
+			_drawer_title.text = "CAREER & PARACHUTE"
+			_build_drawer_career()
+
+# ================= visual drawer art helpers =================
+
+func _draw_map_thumbnail(cn: Control, map_id: String) -> void:
+	var sz := cn.size
+	if sz.x <= 2.0 or sz.y <= 2.0:
+		return
+	var r := Rect2(Vector2.ZERO, sz)
+	if map_id == "van_vihar":
+		cn.draw_rect(r, Color(0.08, 0.18, 0.11))
+		cn.draw_circle(Vector2(sz.x * 0.35, sz.y * 0.52), sz.y * 0.36, Color(0.16, 0.40, 0.22, 0.8))
+		cn.draw_circle(Vector2(sz.x * 0.68, sz.y * 0.42), sz.y * 0.28, Color(0.24, 0.56, 0.30, 0.7))
+		cn.draw_rect(r, UITheme.COL_HEAL, false, 1.5)
+	elif map_id == "mp_nagar":
+		cn.draw_rect(r, Color(0.09, 0.10, 0.15))
+		for bx in [0.18, 0.42, 0.66]:
+			cn.draw_rect(Rect2(sz.x * bx, sz.y * 0.24, sz.x * 0.16, sz.y * 0.54), Color(0.26, 0.32, 0.42))
+		cn.draw_rect(r, UITheme.COL_NEUTRAL, false, 1.5)
+	else:
+		# Bhopal Royale: Upper Lake left + Old Bhopal blocks right + flight line
+		cn.draw_rect(r, Color(0.14, 0.16, 0.12))
+		cn.draw_colored_polygon(PackedVector2Array([
+			Vector2(0, 0), Vector2(sz.x * 0.45, 0), Vector2(sz.x * 0.32, sz.y), Vector2(0, sz.y)
+		]), Color(0.10, 0.36, 0.56))
+		for pt in [Vector2(0.55, 0.22), Vector2(0.74, 0.36), Vector2(0.60, 0.60), Vector2(0.78, 0.68)]:
+			cn.draw_rect(Rect2(sz.x * pt.x, sz.y * pt.y, sz.x * 0.14, sz.y * 0.16), Color(0.55, 0.48, 0.34))
+		cn.draw_dashed_line(Vector2(4, sz.y * 0.76), Vector2(sz.x - 4, sz.y * 0.22), UITheme.COL_GOLD, 1.5, 3.5)
+		cn.draw_rect(r, UITheme.COL_GOLD, false, 1.5)
+
+func _draw_weapon_silhouette(cn: Control, wname: String) -> void:
+	var sz := cn.size
+	if sz.x <= 2.0 or sz.y <= 2.0:
+		return
+	var col := UITheme.COL_GOLD if wname != "" else Color(0.75, 0.82, 0.90, 0.7)
+	if wname == "":
+		var c := sz * 0.5
+		cn.draw_arc(c + Vector2(0, 2), 9.0, PI, TAU, 14, col, 1.8)
+		cn.draw_rect(Rect2(c + Vector2(-5, 3), Vector2(10, 6)), col, false, 1.5)
+		return
+	var x := 4.0
+	var y := sz.y * 0.48
+	var w := sz.x - 8.0
+	var barrel_len := 0.52
+	var stock := true
+	var mag_h := 7.0
+	var scope := false
+	match wname:
+		"sniper", "dmr":
+			barrel_len = 0.68
+			scope = true
+			mag_h = 4.0 if wname == "sniper" else 6.0
+		"shotgun":
+			barrel_len = 0.62
+			mag_h = 0.0
+		"smg":
+			barrel_len = 0.38
+			w *= 0.82
+		"pistol":
+			barrel_len = 0.0
+			stock = false
+			x = sz.x * 0.28
+			w = sz.x * 0.44
+			mag_h = 8.0
+		"lmg":
+			barrel_len = 0.58
+			mag_h = 9.0
+	var b_start := x + (w * 0.22 if stock else 0.0)
+	var b_end := x + w * (1.0 - barrel_len * 0.45) if barrel_len > 0.0 else x + w
+	if stock:
+		cn.draw_colored_polygon(PackedVector2Array([Vector2(x, y + 1), Vector2(b_start, y - 1), Vector2(b_start, y + 5), Vector2(x, y + 7)]), col)
+	cn.draw_rect(Rect2(Vector2(b_start, y - 2), Vector2(b_end - b_start, 5.5)), col)
+	if barrel_len > 0.0:
+		cn.draw_line(Vector2(b_end, y), Vector2(x + w, y), col, 2.0)
+	if mag_h > 0.0:
+		cn.draw_rect(Rect2(Vector2(b_start + (b_end - b_start) * 0.46, y + 3.5), Vector2(4.0, mag_h)), col)
+	if scope:
+		cn.draw_rect(Rect2(Vector2(b_start + (b_end - b_start) * 0.28, y - 5.5), Vector2((b_end - b_start) * 0.48, 2.5)), Color.WHITE)
+
+func _add_stat_bar(parent: Control, label_txt: String, ratio: float, bar_col: Color) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+
+	var l := Label.new()
+	l.text = label_txt
+	l.custom_minimum_size = Vector2(54, 0)
+	l.add_theme_font_size_override("font_size", 10)
+	l.add_theme_color_override("font_color", Color(0.75, 0.82, 0.90))
+	row.add_child(l)
+
+	var pb := ProgressBar.new()
+	pb.custom_minimum_size = Vector2(96, 7)
+	pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pb.max_value = 100.0
+	pb.value = clampf(ratio * 100.0, 6.0, 100.0)
+	UITheme.style_progress_bar(pb, bar_col, 3)
+	row.add_child(pb)
+
+func _build_drawer_maps() -> void:
+	for m in MAPS:
+		var mid: String = m["id"]
+		var is_sel: bool = (mid == selected_map_id)
+		var locked: bool = bool(m["locked"])
+		var card := PanelContainer.new()
+		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else m["accent"], 12)
+		_drawer_content.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		var thumb := Control.new()
+		thumb.custom_minimum_size = Vector2(96, 68)
+		thumb.draw.connect(func(): _draw_map_thumbnail(thumb, mid))
+		row.add_child(thumb)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
+		row.add_child(vb)
+
+		var hdr := HBoxContainer.new()
+		vb.add_child(hdr)
+		var title := Label.new()
+		title.text = m["name"]
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.add_theme_font_size_override("font_size", 15)
+		UITheme.apply_gold_text(title)
+		hdr.add_child(title)
+
+		var pick := Button.new()
+		pick.text = "LOCKED" if locked else ("SELECTED" if is_sel else "SELECT")
+		pick.disabled = locked
+		pick.custom_minimum_size = Vector2(88, 28)
+		UITheme.apply_action_button(pick, UITheme.COL_GOLD if is_sel else UITheme.COL_UTILITY, 8, 11)
+		pick.pressed.connect(func():
+			selected_map_id = mid
+			_save_to_profile()
+			_refresh_lobby_ui()
+			_populate_drawer("map")
+		)
+		hdr.add_child(pick)
+
+		var desc := Label.new()
+		desc.text = "%s\n%s" % [m["mode"], m["desc"]]
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 11)
+		desc.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
+		vb.add_child(desc)
+
+func _build_drawer_clothes() -> void:
+	for cid in Characters.get_ids():
+		var data := Characters.get_data(cid)
+		var is_sel: bool = (cid == selected_character_id)
+		var card := PanelContainer.new()
+		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else data["color_secondary"], 12)
+		_drawer_content.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		var badge := Control.new()
+		badge.custom_minimum_size = Vector2(46, 66)
+		var c1: Color = data["color_primary"]
+		var c2: Color = data["color_secondary"]
+		badge.draw.connect(func():
+			badge.draw_rect(Rect2(0, 0, badge.size.x, badge.size.y * 0.65), c1)
+			badge.draw_rect(Rect2(0, badge.size.y * 0.65, badge.size.x, badge.size.y * 0.35), c2)
+			badge.draw_rect(Rect2(Vector2.ZERO, badge.size), UITheme.COL_GOLD if is_sel else Color(1, 1, 1, 0.35), false, 1.5)
+		)
+		row.add_child(badge)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
+		row.add_child(vb)
+
+		var hdr := HBoxContainer.new()
+		vb.add_child(hdr)
+		var name_l := Label.new()
+		name_l.text = "%s  [%s]" % [data["display_name"], data["perk_label"]]
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_l.add_theme_font_size_override("font_size", 14)
+		UITheme.apply_gold_text(name_l)
+		hdr.add_child(name_l)
+
+		var sel_btn := Button.new()
+		sel_btn.text = "EQUIPPED" if is_sel else "EQUIP"
+		sel_btn.custom_minimum_size = Vector2(86, 28)
+		UITheme.apply_action_button(sel_btn, UITheme.COL_GOLD if is_sel else UITheme.COL_UTILITY, 8, 11)
+		var char_id: String = cid
+		sel_btn.pressed.connect(func():
+			selected_character_id = char_id
+			_save_to_profile()
+			_rebuild_preview_character()
+			_refresh_lobby_ui()
+			_populate_drawer("clothes")
+		)
+		hdr.add_child(sel_btn)
+
+		var desc_l := Label.new()
+		desc_l.text = data["description"]
+		desc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_l.add_theme_font_size_override("font_size", 11)
+		desc_l.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
+		vb.add_child(desc_l)
+
+		var bars_row := HBoxContainer.new()
+		bars_row.add_theme_constant_override("separation", 10)
+		vb.add_child(bars_row)
+		var spd_r: float = float(data["base_speed"]) / 6.2
+		var acc_r: float = float(data["base_accuracy"]) / 1.25
+		var sta_r: float = float(data["base_stamina"]) / 130.0
+		_add_stat_bar(bars_row, "SPEED", spd_r, UITheme.COL_GOLD)
+		_add_stat_bar(bars_row, "STAM", sta_r, UITheme.COL_HEAL)
+
+func _build_drawer_guns() -> void:
+	for opt in WEAPON_CATALOG:
+		var wid: String = opt["id"]
+		var is_sel: bool = (wid == selected_weapon_id)
+		var card := PanelContainer.new()
+		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else UITheme.COL_NEUTRAL, 12)
+		_drawer_content.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		var sil := Control.new()
+		sil.custom_minimum_size = Vector2(74, 48)
+		sil.draw.connect(func(): _draw_weapon_silhouette(sil, wid))
+		row.add_child(sil)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
+		row.add_child(vb)
+
+		var hdr := HBoxContainer.new()
+		vb.add_child(hdr)
+		var title_l := Label.new()
+		title_l.text = "%s  •  %s" % [opt["title"], opt["tag"]]
+		title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_l.add_theme_font_size_override("font_size", 14)
+		UITheme.apply_gold_text(title_l)
+		hdr.add_child(title_l)
+
+		var eq_btn := Button.new()
+		eq_btn.text = "EQUIPPED" if is_sel else "EQUIP"
+		eq_btn.custom_minimum_size = Vector2(86, 28)
+		UITheme.apply_action_button(eq_btn, UITheme.COL_GOLD if is_sel else UITheme.COL_UTILITY, 8, 11)
+		eq_btn.pressed.connect(func():
+			selected_weapon_id = wid
+			_save_to_profile()
+			_rebuild_preview_character()
+			_refresh_lobby_ui()
+			_populate_drawer("guns")
+		)
+		hdr.add_child(eq_btn)
+
+		var desc := Label.new()
+		desc.text = opt["desc"]
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 11)
+		desc.add_theme_color_override("font_color", Color(0.78, 0.85, 0.92))
+		vb.add_child(desc)
+
+		if wid != "" and Player.WEAPON_TABLE.has(wid):
+			var ws: Dictionary = Player.WEAPON_TABLE[wid]
+			var dmg_total: float = float(ws["damage"]) * float(ws["pellets"])
+			var bars := HBoxContainer.new()
+			bars.add_theme_constant_override("separation", 10)
+			vb.add_child(bars)
+			_add_stat_bar(bars, "DMG", dmg_total / 85.0, UITheme.COL_FIRE)
+			_add_stat_bar(bars, "RNG", float(ws["range"]) / 250.0, UITheme.COL_UTILITY)
+
+func _build_drawer_career() -> void:
+	var profile: Node = get_node_or_null("/root/PlayerProfile")
+	var matches: int = int(profile.get("matches_played")) if profile != null else 0
+	var kills_tot: int = int(profile.get("total_kills")) if profile != null else 0
+	var best: int = int(profile.get("best_placement")) if profile != null else 999
+	var lvl: int = int(profile.get("level")) if profile != null else 1
+	var xp_v: int = int(profile.get("xp")) if profile != null else 0
+	var best_txt := "#%d" % best if best < 999 else "--"
+	var kd: float = float(kills_tot) / maxf(1.0, float(matches))
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	_drawer_content.add_child(grid)
+
+	for m_card in [
+		{"k": "MATCHES PLAYED", "v": str(matches), "c": UITheme.COL_UTILITY},
+		{"k": "TOTAL KILLS", "v": "%d (%.1f/M)" % [kills_tot, kd], "c": UITheme.COL_FIRE},
+		{"k": "BEST FINISH", "v": best_txt, "c": UITheme.COL_GOLD},
+		{"k": "RANK TIER", "v": "%s • LV.%d" % [_compute_rank_name(lvl, kills_tot), lvl], "c": UITheme.COL_HEAL}
+	]:
+		var mc := PanelContainer.new()
+		mc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.apply_panel(mc, m_card["c"], 10)
+		grid.add_child(mc)
+		var mvb := VBoxContainer.new()
+		mc.add_child(mvb)
+		var ml := Label.new()
+		ml.text = m_card["k"]
+		ml.add_theme_font_size_override("font_size", 10)
+		ml.add_theme_color_override("font_color", Color(0.75, 0.82, 0.90))
+		mvb.add_child(ml)
+		var mv := Label.new()
+		mv.text = m_card["v"]
+		mv.add_theme_font_size_override("font_size", 16)
+		UITheme.apply_gold_text(mv)
+		mvb.add_child(mv)
+
+	var cdata := Characters.get_data(selected_character_id)
+	var chute_card := PanelContainer.new()
+	UITheme.apply_panel(chute_card, cdata["color_primary"], 12)
+	_drawer_content.add_child(chute_card)
+
+	var ch_row := HBoxContainer.new()
+	ch_row.add_theme_constant_override("separation", 12)
+	chute_card.add_child(ch_row)
+
+	var wing_art := Control.new()
+	wing_art.custom_minimum_size = Vector2(90, 44)
+	var cp: Color = cdata["color_primary"]
+	var cs: Color = cdata["color_secondary"]
+	wing_art.draw.connect(func():
+		for ci in range(7):
+			var wx := 4.0 + ci * 12.0
+			var wy := 8.0 + pow(absf(float(ci) - 3.0), 1.6) * 2.0
+			var use_p: bool = (ci == 3 or ci == 0 or ci == 6)
+			wing_art.draw_rect(Rect2(wx, wy, 10.5, 22.0), cp if use_p else cs)
+			wing_art.draw_rect(Rect2(wx, wy, 10.5, 22.0), Color(0, 0, 0, 0.45), false, 1.0)
+	)
+	ch_row.add_child(wing_art)
+
+	var ch_vb := VBoxContainer.new()
+	ch_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_row.add_child(ch_vb)
+	var ch_t := Label.new()
+	ch_t.text = "7-CELL RAM-AIR WING: %s" % String(cdata["display_name"]).to_upper()
+	ch_t.add_theme_font_size_override("font_size", 13)
+	UITheme.apply_gold_text(ch_t)
+	ch_vb.add_child(ch_t)
+	var ch_d := Label.new()
+	ch_d.text = "Steerable airfoil deploys automatically or manually before touchdown (XP: %d)." % xp_v
+	ch_d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ch_d.add_theme_font_size_override("font_size", 11)
+	ch_d.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
+	ch_vb.add_child(ch_d)
+
+func _build_rename_modal() -> void:
+	_rename_modal = Control.new()
+	_rename_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rename_modal.visible = false
+	_lobby.add_child(_rename_modal)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.0, 0.72)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rename_modal.add_child(dim)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rename_modal.add_child(cc)
+
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(380, 175)
+	UITheme.apply_panel(p, UITheme.COL_GOLD, 14)
+	cc.add_child(p)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	p.add_child(vb)
+
+	var t := Label.new()
+	t.text = "UPDATE SOLDIER CALLSIGN"
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_gold_text(t)
+	vb.add_child(t)
+
+	_rename_edit = LineEdit.new()
+	_rename_edit.custom_minimum_size = Vector2(0, 38)
+	vb.add_child(_rename_edit)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	vb.add_child(row)
+
+	var cancel := Button.new()
+	cancel.text = "CANCEL"
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(cancel, UITheme.COL_NEUTRAL, 8, 12)
+	cancel.pressed.connect(func(): _rename_modal.visible = false)
+	row.add_child(cancel)
+
+	var ok := Button.new()
+	ok.text = "SAVE"
+	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(ok, UITheme.COL_GOLD, 8, 12)
+	ok.pressed.connect(func():
+		var txt := _rename_edit.text.strip_edges()
+		if txt != "":
+			player_name = txt
+			_save_to_profile()
+			_refresh_lobby_ui()
+		_rename_modal.visible = false
+	)
+	row.add_child(ok)
+
+func _open_rename_dialog() -> void:
+	if _rename_edit and _rename_modal:
+		_rename_edit.text = player_name
+		_rename_modal.visible = true
+
+func _compute_rank_name(lvl: int, kills_tot: int) -> String:
+	var score := lvl * 2 + int(kills_tot / 3)
+	if score >= 24:
+		return "CONQUEROR"
+	elif score >= 16:
+		return "ACE CROWN"
+	elif score >= 10:
+		return "DIAMOND"
+	elif score >= 5:
+		return "GOLD"
+	return "SILVER"
+
+func _refresh_lobby_ui() -> void:
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
 	var lvl: int = int(profile.get("level")) if profile != null else 1
 	var xp_val: int = int(profile.get("xp")) if profile != null else 0
-	welcome.text = "Welcome, %s  (Level %d, %d XP)" % [player_name, lvl, xp_val]
-	welcome.add_theme_font_size_override("font_size", 22)
-	welcome.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
-	welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(welcome)
+	var xp_need: int = int(profile.call("xp_for_next_level")) if profile != null and profile.has_method("xp_for_next_level") else 500
+	var kills_tot: int = int(profile.get("total_kills")) if profile != null else 0
+	var matches: int = int(profile.get("matches_played")) if profile != null else 0
+	var best: int = int(profile.get("best_placement")) if profile != null else 999
 
-	var quit_btn := Button.new()
-	quit_btn.text = "QUIT GAME"
-	quit_btn.custom_minimum_size = Vector2(140, 36)
-	quit_btn.pressed.connect(func(): get_tree().quit())
-	top_row.add_child(quit_btn)
+	if _lobby_name_lbl:
+		_lobby_name_lbl.text = player_name
+	if _lobby_lvl_lbl:
+		_lobby_lvl_lbl.text = "LV.%d" % lvl
+	if _lobby_xp_bar:
+		_lobby_xp_bar.max_value = float(max(1, xp_need))
+		_lobby_xp_bar.value = float(xp_val)
+	if _lobby_stats_lbl:
+		var best_str := "#%d" % best if best < 999 else "--"
+		_lobby_stats_lbl.text = "KILLS: %d  •  MATCHES: %d  •  BEST: %s" % [kills_tot, matches, best_str]
+	if _lobby_rank_lbl:
+		_lobby_rank_lbl.text = _compute_rank_name(lvl, kills_tot)
+	if _lobby_bp_lbl:
+		var bp: int = 1200 + xp_val + kills_tot * 150
+		_lobby_bp_lbl.text = "BP %d" % bp
 
-	var info_row := HBoxContainer.new()
-	info_row.add_theme_constant_override("separation", 24)
-	outer.add_child(info_row)
+	var cdata := Characters.get_data(selected_character_id)
+	if _lobby_avatar_bg:
+		UITheme.apply_panel(_lobby_avatar_bg, cdata["color_secondary"], 10)
+	if _lobby_season_lbl:
+		_lobby_season_lbl.text = "S1 LAKE CITY  •  PERK: %s" % String(cdata["perk_label"]).to_upper()
 
-	_lobby_map_label = Label.new()
-	info_row.add_child(_lobby_map_label)
-	_lobby_char_label = Label.new()
-	info_row.add_child(_lobby_char_label)
-	_lobby_weapon_label = Label.new()
-	info_row.add_child(_lobby_weapon_label)
-	_refresh_lobby_labels()
-
-	var nav_row := HBoxContainer.new()
-	nav_row.add_theme_constant_override("separation", 14)
-	nav_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	outer.add_child(nav_row)
-
-	_add_nav_button(nav_row, "MAP", func(): _show_only(_panel_map))
-	_add_nav_button(nav_row, "CLOTHES", func(): _show_only(_panel_clothes))
-	_add_nav_button(nav_row, "LOADOUT", func(): _show_only(_panel_loadout))
-	_add_nav_button(nav_row, "SETTINGS / CONTROLS", func(): _open_settings_ui())
-
-	var filler := Control.new()
-	filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	outer.add_child(filler)
-
-	var start_btn := Button.new()
-	start_btn.text = "START MATCH — DROP IN"
-	start_btn.custom_minimum_size = Vector2(0, 64)
-	start_btn.add_theme_font_size_override("font_size", 22)
-	start_btn.pressed.connect(_on_start_match)
-	outer.add_child(start_btn)
-
-func _add_nav_button(parent: Control, label: String, cb: Callable) -> void:
-	var btn := Button.new()
-	btn.text = label
-	btn.custom_minimum_size = Vector2(150, 46)
-	btn.pressed.connect(cb)
-	parent.add_child(btn)
-
-func _refresh_lobby_labels() -> void:
-	var map_name := "Bhopal Royale"
+	var map_name := "BHOPAL ROYALE"
+	var map_mode := "CLASSIC • SOLO • TPP"
 	for m in MAPS:
 		if m["id"] == selected_map_id:
 			map_name = m["name"]
-	_lobby_map_label.text = "Map: %s" % map_name
-	_lobby_char_label.text = "Fighter: %s" % Characters.get_data(selected_character_id)["display_name"]
-	_lobby_weapon_label.text = "Drop Weapon: %s" % (Player.WEAPON_TABLE[selected_weapon_id]["label"] if selected_weapon_id != "" else "None (loot on ground)")
+			map_mode = m["mode"]
+			break
+	if _lobby_map_name_lbl:
+		_lobby_map_name_lbl.text = map_name
+	if _lobby_map_sub_lbl:
+		_lobby_map_sub_lbl.text = map_mode
+	if _lobby_map_thumb:
+		_lobby_map_thumb.queue_redraw()
+
+	var w_label := "Unarmed Drop"
+	if selected_weapon_id != "" and Player.WEAPON_TABLE.has(selected_weapon_id):
+		w_label = Player.WEAPON_TABLE[selected_weapon_id]["label"]
+	if _lobby_loadout_chip:
+		_lobby_loadout_chip.text = "%s  |  DROP: %s" % [cdata["display_name"], w_label]
+	if _lobby_gun_chip_icon:
+		_lobby_gun_chip_icon.queue_redraw()
+
+# ================= 5. pre-match tactical loading screen =================
+
+func _build_loading() -> void:
+	_loading = Control.new()
+	_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_loading)
+
+	var bg := Control.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.draw.connect(func(): _draw_tactical_backdrop(bg, false))
+	_loading.add_child(bg)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 26)
+	margin.add_theme_constant_override("margin_bottom", 26)
+	_loading.add_child(margin)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	margin.add_child(outer)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 14)
+	outer.add_child(hdr)
+
+	if _logo_tex:
+		var logo := TextureRect.new()
+		logo.texture = _logo_tex
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo.custom_minimum_size = Vector2(68, 68)
+		hdr.add_child(logo)
+
+	var hvb := VBoxContainer.new()
+	hvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(hvb)
+
+	_load_map_title = Label.new()
+	_load_map_title.add_theme_font_size_override("font_size", 30)
+	UITheme.apply_gold_text(_load_map_title)
+	hvb.add_child(_load_map_title)
+
+	_load_brief_label = Label.new()
+	_load_brief_label.add_theme_font_size_override("font_size", 13)
+	_load_brief_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	hvb.add_child(_load_brief_label)
+
+	var mid_row := HBoxContainer.new()
+	mid_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid_row.add_theme_constant_override("separation", 14)
+	outer.add_child(mid_row)
+
+	# Left: Live Animated C-130 Drop Trajectory Map
+	var map_frame := PanelContainer.new()
+	map_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_panel(map_frame, UITheme.COL_UTILITY, 14)
+	mid_row.add_child(map_frame)
+
+	_load_map_canvas = Control.new()
+	_load_map_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_load_map_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_load_map_canvas.draw.connect(_draw_loading_flight_map)
+	map_frame.add_child(_load_map_canvas)
+
+	# Right: Deployment Briefing Card
+	var brief_card := PanelContainer.new()
+	brief_card.custom_minimum_size = Vector2(340, 0)
+	UITheme.apply_panel(brief_card, UITheme.COL_GOLD, 14)
+	mid_row.add_child(brief_card)
+
+	var bvb := VBoxContainer.new()
+	bvb.alignment = BoxContainer.ALIGNMENT_CENTER
+	bvb.add_theme_constant_override("separation", 10)
+	brief_card.add_child(bvb)
+
+	var bt := Label.new()
+	bt.text = "DROP BRIEFING"
+	bt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bt.add_theme_font_size_override("font_size", 18)
+	UITheme.apply_gold_text(bt)
+	bvb.add_child(bt)
+
+	_load_weapon_preview = Control.new()
+	_load_weapon_preview.custom_minimum_size = Vector2(220, 62)
+	_load_weapon_preview.draw.connect(func(): _draw_weapon_silhouette(_load_weapon_preview, selected_weapon_id))
+	bvb.add_child(_load_weapon_preview)
+
+	_load_tip_label = Label.new()
+	_load_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_load_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_load_tip_label.add_theme_font_size_override("font_size", 13)
+	_load_tip_label.add_theme_color_override("font_color", Color(0.88, 0.93, 1.0))
+	bvb.add_child(_load_tip_label)
+
+	_load_bar = ProgressBar.new()
+	_load_bar.custom_minimum_size = Vector2(0, 14)
+	_load_bar.max_value = 100.0
+	UITheme.style_progress_bar(_load_bar, UITheme.COL_GOLD, 7)
+	outer.add_child(_load_bar)
+
+	_load_status = Label.new()
+	_load_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_load_status.add_theme_font_size_override("font_size", 12)
+	_load_status.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+	outer.add_child(_load_status)
+
+func _draw_loading_flight_map() -> void:
+	if not _load_map_canvas:
+		return
+	var sz := _load_map_canvas.size
+	if sz.x <= 4.0 or sz.y <= 4.0:
+		return
+	_draw_map_thumbnail(_load_map_canvas, selected_map_id)
+	# Animated C-130 aircraft gliding along the flight corridor
+	var t := clampf(_load_elapsed / LOADING_DURATION, 0.0, 1.0)
+	var p0 := Vector2(8.0, sz.y * 0.76)
+	var p1 := Vector2(sz.x - 8.0, sz.y * 0.22)
+	var pos := p0.lerp(p1, t)
+	var fwd := (p1 - p0).normalized()
+	var right := Vector2(-fwd.y, fwd.x)
+	_load_map_canvas.draw_circle(pos, 14.0, Color(UITheme.COL_GOLD.r, UITheme.COL_GOLD.g, UITheme.COL_GOLD.b, 0.22))
+	_load_map_canvas.draw_colored_polygon(PackedVector2Array([
+		pos + fwd * 11.0,
+		pos - fwd * 5.0 + right * 9.0,
+		pos - fwd * 9.0,
+		pos - fwd * 5.0 - right * 9.0
+	]), Color.WHITE)
 
 func _on_start_match() -> void:
+	_save_to_profile()
+	var map_name := "BHOPAL ROYALE"
+	for m in MAPS:
+		if m["id"] == selected_map_id:
+			map_name = m["name"]
+			break
+	var cdata := Characters.get_data(selected_character_id)
+	var w_label := "Loot on Drop"
+	if selected_weapon_id != "" and Player.WEAPON_TABLE.has(selected_weapon_id):
+		w_label = Player.WEAPON_TABLE[selected_weapon_id]["label"]
+	_load_map_title.text = "DEPLOYING TO %s" % map_name
+	_load_brief_label.text = "%s  •  OUTFIT: %s  •  LOADOUT: %s  •  GYRO ACTIVE" % [player_name, cdata["display_name"], w_label]
+	_load_tip_label.text = LOADING_TIPS[randi() % LOADING_TIPS.size()]
+	_load_elapsed = 0.0
+	_loading_active = true
+	if _load_weapon_preview:
+		_load_weapon_preview.queue_redraw()
+	_show_only(_loading)
+
+func _launch_match_now() -> void:
 	_root.visible = false
 	if game_manager and game_manager.has_method("begin_match"):
 		game_manager.begin_match(selected_character_id, selected_weapon_id, selected_map_id)
 	queue_free()
-
-# ---------- map panel ----------
-
-func _build_map_panel() -> void:
-	var built := _panel_base("SELECT MAP")
-	_panel_map = built["panel"]
-	var vbox: VBoxContainer = built["vbox"]
-
-	for m in MAPS:
-		var btn := Button.new()
-		btn.text = "%s  —  %s%s" % [m["name"], m["desc"], "  [LOCKED]" if m["locked"] else ""]
-		btn.custom_minimum_size = Vector2(0, 50)
-		btn.disabled = m["locked"]
-		var mid: String = m["id"]
-		btn.pressed.connect(func():
-			selected_map_id = mid
-			_refresh_lobby_labels()
-			_show_only(_lobby)
-		)
-		vbox.add_child(btn)
-
-	_add_back_button(vbox, _lobby)
-
-# ---------- clothes (character) panel ----------
-
-func _build_clothes_panel() -> void:
-	var built := _panel_base("SELECT YOUR FIGHTER")
-	_panel_clothes = built["panel"]
-	var vbox: VBoxContainer = built["vbox"]
-
-	for id in Characters.get_ids():
-		var data := Characters.get_data(id)
-		var btn := Button.new()
-		btn.text = "%s  —  %s  [%s]" % [data["display_name"], data["description"], data["perk_label"]]
-		btn.custom_minimum_size = Vector2(0, 50)
-		btn.toggle_mode = true
-		btn.button_pressed = (id == selected_character_id)
-		var cid: String = id
-		btn.pressed.connect(func():
-			selected_character_id = cid
-			for b in _clothes_buttons:
-				b.button_pressed = (b == btn)
-			_refresh_lobby_labels()
-		)
-		_clothes_buttons.append(btn)
-		vbox.add_child(btn)
-
-	_add_back_button(vbox, _lobby)
-
-# ---------- loadout (gun) panel ----------
-
-func _build_loadout_panel() -> void:
-	var built := _panel_base("SELECT STARTING LOADOUT")
-	_panel_loadout = built["panel"]
-	var vbox: VBoxContainer = built["vbox"]
-
-	var sub := Label.new()
-	sub.text = "Optional — drop armed, or find weapons on the ground"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
-	vbox.add_child(sub)
-
-	var options := [
-		{"id": "", "label": "No Preference — Find Weapons On Ground"},
-		{"id": "assault_rifle", "label": "Assault Rifle — balanced full-auto"},
-		{"id": "sniper", "label": "Sniper Rifle — high damage, precision"},
-		{"id": "shotgun", "label": "Shotgun — devastating up close"}
-	]
-	for opt in options:
-		var btn := Button.new()
-		btn.text = opt["label"]
-		btn.custom_minimum_size = Vector2(0, 50)
-		btn.toggle_mode = true
-		btn.button_pressed = (opt["id"] == selected_weapon_id)
-		var wid: String = opt["id"]
-		btn.pressed.connect(func():
-			selected_weapon_id = wid
-			for b in _weapon_buttons:
-				b.button_pressed = (b == btn)
-			_refresh_lobby_labels()
-		)
-		_weapon_buttons.append(btn)
-		vbox.add_child(btn)
-
-	_add_back_button(vbox, _lobby)
-
-func _add_back_button(vbox: VBoxContainer, target: Control) -> void:
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(spacer)
-	var back := Button.new()
-	back.text = "BACK TO LOBBY"
-	back.custom_minimum_size = Vector2(0, 44)
-	back.pressed.connect(func(): _show_only(target))
-	vbox.add_child(back)

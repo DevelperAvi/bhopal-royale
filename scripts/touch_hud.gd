@@ -2,7 +2,7 @@ extends CanvasLayer
 class_name TouchHUD
 
 const LAYOUT_SAVE_PATH := "user://hud_layout.save"
-const LAYOUT_VERSION := 3
+const LAYOUT_VERSION := 4
 
 # Default screen positions for every draggable element, keyed by name.
 # PUBG-Mobile-style default arrangement.
@@ -13,9 +13,9 @@ const LAYOUT_VERSION := 3
 #  - "slots" is relative to bottom-center; "map" is relative to top-right.
 const DEFAULT_LAYOUT := {
 	"stick": Vector2(36, -196),
-	"fire_left": Vector2(60, -292),
-	"lean_l": Vector2(36, -356),
-	"lean_r": Vector2(102, -356),
+	"fire_left": Vector2(60, -318), # clear of the enlarged joystick ring (r~97 drawn)
+	"lean_l": Vector2(36, -380),
+	"lean_r": Vector2(102, -380),
 	"bag": Vector2(196, -64),
 	"walk": Vector2(196, -116),
 	"fire_right": Vector2(196, 64),
