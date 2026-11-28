@@ -36,6 +36,10 @@ func _init() -> void:
 	print("CHUNKDBG count=", current_scene.find_children("chunk_*", "MeshInstance3D", true, false).size())
 	for n in root.find_children("*", "CanvasLayer", true, false):
 		(n as CanvasLayer).visible = false
+	var we: WorldEnvironment = current_scene.get_node_or_null("WorldEnvironment")
+	if we:
+		var e: Environment = we.environment
+		print("FOGDBG mode=", e.fog_mode, " begin=", e.fog_depth_begin, " end=", e.fog_depth_end, " curve=", e.fog_depth_curve, " dens=", e.fog_density, " aerial=", e.fog_aerial_perspective)
 	var cam := Camera3D.new()
 	cam.far = 2500.0
 	cam.fov = 70.0

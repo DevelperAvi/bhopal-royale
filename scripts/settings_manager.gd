@@ -87,6 +87,8 @@ static func load_settings() -> void:
 	render_scale = float(cfg.get_value("graphics", "render_scale", render_scale))
 	dynamic_shadows = bool(cfg.get_value("graphics", "dynamic_shadows", dynamic_shadows))
 	draw_distance = float(cfg.get_value("graphics", "draw_distance", draw_distance))
+	if quality_preset == "low" and draw_distance < 240.0:
+		draw_distance = 240.0 # older saves used 180 m
 	msaa_enabled = bool(cfg.get_value("graphics", "msaa_enabled", msaa_enabled))
 	show_fps = bool(cfg.get_value("graphics", "show_fps", show_fps))
 
@@ -168,7 +170,10 @@ static func apply_graphics(scene_root: Node) -> void:
 	if we and we.get("environment"):
 		var env: Environment = we.get("environment")
 		env.fog_depth_end = draw_distance * 0.95
-		env.fog_depth_begin = draw_distance * 0.35
+		# Clear up to half the draw distance, then ease in (curve > 1) so
+		# landmarks at 150-250 m stay readable instead of milky.
+		env.fog_depth_begin = draw_distance * 0.5
+		env.fog_depth_curve = 1.8
 	set_show_fps(show_fps, scene_root)
 
 static func set_quality_preset(preset: String) -> void:
@@ -177,7 +182,7 @@ static func set_quality_preset(preset: String) -> void:
 		"low":
 			render_scale = 0.65
 			dynamic_shadows = false
-			draw_distance = 180.0
+			draw_distance = 240.0 # was 180: landmarks across Old Bhopal vanished in haze
 			msaa_enabled = false
 		"high":
 			render_scale = 1.0
