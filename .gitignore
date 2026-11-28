@@ -95,3 +95,11 @@
 /android/build/src/instrumented/res/values/*.xml
 /android/build/src/main/*.xml
 /android/build/src/main/java/com/godot/game/*.java
+/.godot/shader_cache/CanvasShaderGLES3/3360b1cea41b6c49172b1ad1cef82469bbe8ee1aa8c5b3091e8fadafae3aad32/*.cache
+/.godot/shader_cache/CopyShaderGLES3/1e231cee45f55f90a6272954c3f6070e6c4e96a9a305ff1c000e31e809c314aa/*.cache
+/.godot/shader_cache/CubemapFilterShaderGLES3/f4a06da2a0198c5d10f225e568f38e9723c109b6721e67a5364e3c800c205b40/*.cache
+/.godot/shader_cache/FeedShaderGLES3/dff7858fe2e4c7677bc6dbee21f7e295c4c1290ab6ad5aca166a6089957273ea/*.cache
+/.godot/shader_cache/PostShaderGLES3/61849598631d637a20400bc805f0086e5191b484922b60cdc0ad71a273219dac/*.cache
+/.godot/shader_cache/SceneShaderGLES3/3ef6fded18e7982f07cbe7eeec0227bd318fdfbf12d22226be9313067cdd99ec/*.cache
+# Godot 4 editor/import cache (regenerated automatically)
+.godot/

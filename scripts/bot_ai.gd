@@ -50,6 +50,8 @@ var _parachute_stalled_time: float = 0.0
 var _glide_target: Vector3 = Vector3.ZERO
 var _roam_goal: Vector3 = Vector3.ZERO
 var _grenade_cooldown: float = 0.0
+var _motion: CharacterMotion = CharacterMotion.new()
+var _idle_time: float = randf_range(0.0, 10.0)
 
 const LOOT_CHECK_RANGE := 28.0
 const MAX_TRACER_POOL := 16
@@ -166,6 +168,7 @@ func _physics_process(delta: float) -> void:
 func _physics_process_impl(delta: float) -> void:
 	_fire_timer = max(0.0, _fire_timer - delta)
 	_repath_timer -= delta
+	_idle_time += delta
 
 	match move_state:
 		MoveState.PLANE:
@@ -220,6 +223,29 @@ func _physics_process_impl(delta: float) -> void:
 	if moving:
 		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
 	var taking_cover: bool = (tac_state == TacState.TAKE_COVER)
+
+	# Shared PUBG locomotion & head tracking for all AI players
+	var look_yaw: float = rotation.y
+	var look_pitch: float = 0.0
+	var combat_locked: bool = (tac_state == TacState.ATTACK and is_instance_valid(target_enemy))
+	if is_instance_valid(target_enemy) and (tac_state == TacState.ATTACK or tac_state == TacState.TAKE_COVER):
+		var to_t := (target_enemy.global_position + Vector3(0, 1.2, 0)) - (global_position + Vector3(0, 1.4, 0))
+		var h_dist := maxf(Vector2(to_t.x, to_t.z).length(), 0.01)
+		look_yaw = atan2(-to_t.x, -to_t.z)
+		look_pitch = atan2(to_t.y, h_dist)
+	elif not moving:
+		look_yaw = rotation.y + sin(_idle_time * 0.9 + float(_bot_lod_offset)) * 0.45
+	var flat_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var move_dir := flat_vel.normalized() if moving else Vector3.ZERO
+	var local_vel := global_transform.basis.inverse() * flat_vel
+	var strafe_x := clampf(local_vel.x / maxf(move_speed, 0.1), -1.0, 1.0)
+	var strafe_y := clampf(local_vel.z / maxf(move_speed, 0.1), -1.0, 1.0)
+	var m_res: Dictionary = _motion.update_ground(
+		delta, rotation.y, look_yaw, look_pitch,
+		move_dir, Vector2(strafe_x, strafe_y),
+		moving, combat_locked, false, false, false
+	)
+
 	# Animation LOD: full rate up close, every 2nd tick mid-range, every 4th far,
 	# none past 220m (bot is a few pixels tall) or when off-screen.
 	var cam := get_viewport().get_camera_3d()
@@ -234,7 +260,13 @@ func _physics_process_impl(delta: float) -> void:
 			step = 2
 	_anim_skip += 1
 	if step > 0 and (_anim_skip + _bot_lod_offset) % step == 0:
-		Characters.animate(rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover)
+		Characters.animate(
+			rig_parts, _anim_phase, flat_speed / 4.2, moving, false, true, taking_cover,
+			false, combat_locked, 0.0, false, false, 0.0,
+			m_res["aim_yaw_rel"], look_pitch, strafe_x, m_res["body_turn_rate"], 0.0, _idle_time,
+			false, false, m_res["head_yaw_rel"], m_res["head_pitch"], m_res["head_impulse_x"], 0.0,
+			m_res["body_turn_vel"], not is_on_floor(), velocity.y
+		)
 
 # ---------- plane / skydive ----------
 
@@ -277,7 +309,7 @@ func _process_freefall(delta: float) -> void:
 	velocity.x = move_toward(velocity.x, dir.x * 16.0, 20.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * 16.0, 20.0 * delta)
 	move_and_slide()
-	Characters.animate(rig_parts, 0.0, 0.0, false, true)
+	Characters.animate(rig_parts, 0.0, 0.55, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Time.get_ticks_msec() * 0.001, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, false)
 	if is_on_floor():
 		_land()
 		return
@@ -285,13 +317,16 @@ func _process_freefall(delta: float) -> void:
 		move_state = MoveState.PARACHUTE
 		_parachute_time = 0.0
 		_parachute_stalled_time = 0.0
-		velocity.y = -8.5
 		_build_parachute_mesh()
 
 func _build_parachute_mesh() -> void:
 	if _parachute_mesh and is_instance_valid(_parachute_mesh):
 		_parachute_mesh.queue_free()
 	_parachute_mesh = Characters.build_parachute_rig(character_id)
+	if _parachute_mesh and _parachute_mesh.has_meta("canopy"):
+		var c: Node3D = _parachute_mesh.get_meta("canopy") as Node3D
+		if c:
+			c.scale = Vector3(0.24, 0.40, 0.20)
 	add_child(_parachute_mesh)
 
 func _process_parachute(delta: float) -> void:
@@ -302,9 +337,16 @@ func _process_parachute(delta: float) -> void:
 	var dir := to_zone.normalized() if to_zone.length() > 5.0 else Vector3.ZERO
 	velocity.x = dir.x * 9.0
 	velocity.z = dir.z * 9.0
-	velocity.y = -8.5
+	velocity.y = move_toward(velocity.y, -8.5, (56.0 if _parachute_time < 0.6 else 18.0) * delta)
 	move_and_slide()
-	Characters.animate(rig_parts, 0.0, 0.0, false, true)
+	if _parachute_mesh and is_instance_valid(_parachute_mesh):
+		var canopy: Node3D = _parachute_mesh.get_meta("canopy", _parachute_mesh) as Node3D
+		if canopy and is_instance_valid(canopy):
+			var unfurl_t := clampf(_parachute_time / 0.55, 0.0, 1.0)
+			var bloom := 1.0 - pow(1.0 - unfurl_t, 3.0) + sin(unfurl_t * PI) * 0.06
+			canopy.scale = Vector3(lerpf(0.24, 1.0, bloom), lerpf(0.40, 1.0, bloom), lerpf(0.20, 1.0, bloom))
+			canopy.rotation.z = sin(_parachute_time * 2.8) * deg_to_rad(3.2)
+	Characters.animate(rig_parts, 0.0, 0.0, false, true, false, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _parachute_time, false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, true)
 
 	var landed := is_on_floor() or _has_ground_under_feet(0.35)
 	if not landed and get_slide_collision_count() > 0 and abs(global_position.y - prev_y) < 0.03:
@@ -336,6 +378,7 @@ func _has_ground_under_feet(dist: float) -> bool:
 func _land() -> void:
 	move_state = MoveState.GROUND
 	velocity = Vector3.ZERO
+	_motion.reset(rotation.y)
 	if _parachute_mesh and is_instance_valid(_parachute_mesh):
 		_parachute_mesh.queue_free()
 		_parachute_mesh = null
@@ -537,6 +580,7 @@ func _face_direction(dir: Vector3) -> void:
 		rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, 9.0 * get_physics_process_delta_time()))
 
 func _fire_at(target: Node3D) -> void:
+	_motion.on_fire(0.05)
 	var space_state := get_world_3d().direct_space_state
 	var origin := global_position + Vector3(0, 1.4, 0)
 	var dest := target.global_position + Vector3(0, 1.0, 0)
@@ -544,6 +588,7 @@ func _fire_at(target: Node3D) -> void:
 	dir = (dir + Vector3(randf_range(-0.045, 0.045), randf_range(-0.03, 0.03), randf_range(-0.045, 0.045))).normalized()
 	var to := origin + dir * fire_range
 	var query := PhysicsRayQueryParameters3D.create(origin, to)
+	query.collision_mask = 1
 	query.exclude = [self]
 	var result := space_state.intersect_ray(query)
 	_gun_audio.play_gun(160.0, 0.34)
@@ -559,6 +604,9 @@ func _fire_at(target: Node3D) -> void:
 				dmg *= 1.8
 			var target_hp_before: float = float(result.collider.get("hp")) if result.collider.get("hp") != null else 999.0
 			result.collider.take_damage(dmg, self, is_hs)
+			if result.collider.is_in_group("player") or result.collider.is_in_group("bot"):
+				var sr: Node = get_tree().current_scene if get_tree().current_scene else (game_manager.get_parent() if game_manager and game_manager.get_parent() else get_parent())
+				Characters.spawn_blood(sr, result.position, result.normal, is_hs)
 			if dmg >= target_hp_before and game_manager and game_manager.has_method("report_kill_stats"):
 				var kill_dist: float = global_position.distance_to(result.collider.global_position)
 				game_manager.report_kill_stats(is_hs, kill_dist)
@@ -625,6 +673,7 @@ func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false
 		armor -= absorbed
 		dmg -= absorbed
 	hp = max(0.0, hp - dmg)
+	_motion.on_hit(clampf(dmg * 0.008, 0.08, 0.25))
 	if hp <= 0.0:
 		_die()
 

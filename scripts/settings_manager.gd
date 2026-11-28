@@ -17,8 +17,10 @@ const REBINDABLE_ACTIONS: Array = [
 static var look_sensitivity: float = 0.003
 static var ads_sensitivity_mult: float = 0.7
 static var scoped_sensitivity_mult: float = 0.5
-static var gyro_enabled: bool = false
+static var gyro_enabled: bool = true
+static var gyro_ads_only: bool = false
 static var gyro_sensitivity: float = 2.0
+static var aim_assist: bool = true
 static var invert_y: bool = false
 static var camera_fov: float = 75.0
 static var ads_hold_mode: bool = true
@@ -39,6 +41,7 @@ static var show_fps: bool = false
 # ---------- keybinds ----------
 static var custom_keybinds: Dictionary = {}
 static var _default_binds: Dictionary = {}
+static var _settings_version: int = 2
 static var _defaults_captured: bool = false
 static var _settings_loaded: bool = false
 
@@ -59,11 +62,18 @@ static func load_settings() -> void:
 	if err != OK:
 		return
 
+	var saved_ver: int = int(cfg.get_value("controls", "settings_version", 1))
 	look_sensitivity = float(cfg.get_value("controls", "look_sensitivity", look_sensitivity))
 	ads_sensitivity_mult = float(cfg.get_value("controls", "ads_sensitivity_mult", ads_sensitivity_mult))
 	scoped_sensitivity_mult = float(cfg.get_value("controls", "scoped_sensitivity_mult", scoped_sensitivity_mult))
-	gyro_enabled = bool(cfg.get_value("controls", "gyro_enabled", gyro_enabled))
+	if saved_ver >= _settings_version:
+		gyro_enabled = bool(cfg.get_value("controls", "gyro_enabled", gyro_enabled))
+	else:
+		# Upgrade older configs that defaulted gyro_enabled to false
+		gyro_enabled = true
+	gyro_ads_only = bool(cfg.get_value("controls", "gyro_ads_only", gyro_ads_only))
 	gyro_sensitivity = float(cfg.get_value("controls", "gyro_sensitivity", gyro_sensitivity))
+	aim_assist = bool(cfg.get_value("controls", "aim_assist", aim_assist))
 	invert_y = bool(cfg.get_value("controls", "invert_y", invert_y))
 	camera_fov = float(cfg.get_value("controls", "camera_fov", camera_fov))
 	ads_hold_mode = bool(cfg.get_value("controls", "ads_hold_mode", ads_hold_mode))
@@ -84,14 +94,19 @@ static func load_settings() -> void:
 	if kb is Dictionary:
 		custom_keybinds = kb
 	_apply_keybinds_to_inputmap()
+	if saved_ver < _settings_version:
+		save_settings()
 
 static func save_settings() -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("controls", "settings_version", _settings_version)
 	cfg.set_value("controls", "look_sensitivity", look_sensitivity)
 	cfg.set_value("controls", "ads_sensitivity_mult", ads_sensitivity_mult)
 	cfg.set_value("controls", "scoped_sensitivity_mult", scoped_sensitivity_mult)
 	cfg.set_value("controls", "gyro_enabled", gyro_enabled)
+	cfg.set_value("controls", "gyro_ads_only", gyro_ads_only)
 	cfg.set_value("controls", "gyro_sensitivity", gyro_sensitivity)
+	cfg.set_value("controls", "aim_assist", aim_assist)
 	cfg.set_value("controls", "invert_y", invert_y)
 	cfg.set_value("controls", "camera_fov", camera_fov)
 	cfg.set_value("controls", "ads_hold_mode", ads_hold_mode)
@@ -118,7 +133,9 @@ static func apply_to_player(player: Node) -> void:
 		return
 	player.set("mouse_sensitivity", look_sensitivity)
 	player.set("gyro_enabled", gyro_enabled)
+	player.set("gyro_ads_only", gyro_ads_only)
 	player.set("gyro_sensitivity", gyro_sensitivity)
+	player.set("aim_assist", aim_assist)
 	player.set("auto_run", auto_run)
 	player.set("auto_pickup", auto_pickup)
 	var cur_fov: Variant = player.get("camera_default_fov")
@@ -129,9 +146,8 @@ static func apply_to_player(player: Node) -> void:
 		if cam != null and not (is_scoped_val == true):
 			cam.set("fov", camera_fov)
 	var hud: Variant = player.get("_touch_hud")
-	if hud != null:
-		hud.set("scale", Vector2(touch_hud_scale, touch_hud_scale))
-		hud.set("modulate", Color(1.0, 1.0, 1.0, touch_hud_opacity))
+	if hud != null and hud.has_method("apply_global_hud_style"):
+		hud.call("apply_global_hud_style", touch_hud_scale, touch_hud_opacity)
 
 static func apply_graphics(scene_root: Node) -> void:
 	if not scene_root:

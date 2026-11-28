@@ -135,6 +135,14 @@ func _build_controls_tab(parent: Control) -> void:
 		SettingsManager.gyro_enabled = v
 		_apply_live()
 	)
+	_toggle(vbox, "Gyro Scope-Only (off = Always)", SettingsManager.gyro_ads_only, func(v: bool) -> void:
+		SettingsManager.gyro_ads_only = v
+		_apply_live()
+	)
+	_toggle(vbox, "Aim Assist", SettingsManager.aim_assist, func(v: bool) -> void:
+		SettingsManager.aim_assist = v
+		_apply_live()
+	)
 	_toggle(vbox, "Invert Y-Axis", SettingsManager.invert_y, func(v: bool) -> void:
 		SettingsManager.invert_y = v
 		_apply_live()
@@ -164,6 +172,25 @@ func _build_controls_tab(parent: Control) -> void:
 		SettingsManager.touch_hud_opacity = v
 		_apply_live()
 	)
+	if _in_match and _player and _player.get("_touch_hud") != null:
+		var custom_btn := Button.new()
+		custom_btn.text = "CUSTOMIZE ON-SCREEN CONTROLS (DRAG & RESIZE)"
+		custom_btn.custom_minimum_size = Vector2(0, 42)
+		UITheme.apply_action_button(custom_btn, UITheme.COL_GOLD, 12, 13)
+		custom_btn.pressed.connect(func():
+			var p: Node = _player
+			var hud: Node = p.get("_touch_hud")
+			var pause_node: Variant = p.get("_pause_layer")
+			_close()
+			if pause_node != null and is_instance_valid(pause_node) and p.has_method("_toggle_pause_menu"):
+				p.call("_toggle_pause_menu")
+			get_tree().paused = false
+			if hud and is_instance_valid(hud):
+				hud.visible = true
+				if hud.has_method("enter_edit_mode"):
+					hud.call("enter_edit_mode")
+		)
+		vbox.add_child(custom_btn)
 
 func _apply_live() -> void:
 	SettingsManager.save_settings()

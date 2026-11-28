@@ -501,39 +501,369 @@ func _spawn_plane() -> void:
 	plane_spawned.emit(plane)
 
 func _build_plane_mesh(p: Node3D) -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.25, 0.27, 0.34)
-	var accent := StandardMaterial3D.new()
-	accent.albedo_color = Color(0.9, 0.55, 0.15)
+	var vis := Node3D.new()
+	vis.name = "PlaneVisual"
+	p.add_child(vis)
 
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.24, 0.27, 0.26)
+	body_mat.metallic = 0.28
+	body_mat.roughness = 0.52
+
+	var belly_mat := StandardMaterial3D.new()
+	belly_mat.albedo_color = Color(0.15, 0.17, 0.19)
+	belly_mat.metallic = 0.30
+	belly_mat.roughness = 0.58
+
+	var accent_mat := StandardMaterial3D.new()
+	accent_mat.albedo_color = Color(0.92, 0.52, 0.12)
+	accent_mat.metallic = 0.15
+	accent_mat.roughness = 0.42
+
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(0.06, 0.11, 0.16)
+	glass_mat.metallic = 0.72
+	glass_mat.roughness = 0.12
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(0.12, 0.32, 0.42)
+	glass_mat.emission_energy_multiplier = 0.28
+
+	var win_mat := StandardMaterial3D.new()
+	win_mat.albedo_color = Color(1.0, 0.80, 0.45)
+	win_mat.emission_enabled = true
+	win_mat.emission = Color(1.0, 0.72, 0.35)
+	win_mat.emission_energy_multiplier = 1.1
+
+	var dark_metal := StandardMaterial3D.new()
+	dark_metal.albedo_color = Color(0.11, 0.12, 0.14)
+	dark_metal.metallic = 0.65
+	dark_metal.roughness = 0.35
+
+	var prop_disc_mat := StandardMaterial3D.new()
+	prop_disc_mat.albedo_color = Color(0.75, 0.80, 0.85, 0.22)
+	prop_disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	prop_disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var trail_mat := StandardMaterial3D.new()
+	trail_mat.albedo_color = Color(0.95, 0.97, 1.0, 0.24)
+	trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# Main cylindrical cargo fuselage (oriented along -Z forward)
 	var fuselage := MeshInstance3D.new()
-	var fuselage_mesh := BoxMesh.new()
-	fuselage_mesh.size = Vector3(2.4, 2.2, 12.0)
-	fuselage.mesh = fuselage_mesh
-	fuselage.material_override = mat
-	p.add_child(fuselage)
+	var fus_m := CylinderMesh.new()
+	fus_m.top_radius = 1.58
+	fus_m.bottom_radius = 1.64
+	fus_m.height = 13.5
+	fus_m.radial_segments = 16
+	fuselage.mesh = fus_m
+	fuselage.rotation.x = PI * 0.5
+	fuselage.material_override = body_mat
+	vis.add_child(fuselage)
 
-	var stripe := MeshInstance3D.new()
-	var stripe_mesh := BoxMesh.new()
-	stripe_mesh.size = Vector3(2.5, 0.4, 11.5)
-	stripe.mesh = stripe_mesh
-	stripe.material_override = accent
-	p.add_child(stripe)
+	# Upper dorsal fairing & antenna blades
+	var dorsal := MeshInstance3D.new()
+	var dor_m := BoxMesh.new()
+	dor_m.size = Vector3(0.88, 0.42, 11.4)
+	dorsal.mesh = dor_m
+	dorsal.position = Vector3(0.0, 1.56, 0.3)
+	dorsal.material_override = belly_mat
+	vis.add_child(dorsal)
 
-	var wing := MeshInstance3D.new()
-	var wing_mesh := BoxMesh.new()
-	wing_mesh.size = Vector3(16.0, 0.35, 2.6)
-	wing.mesh = wing_mesh
-	wing.material_override = mat
-	p.add_child(wing)
+	for ant_z in [-3.4, 2.8]:
+		var ant := MeshInstance3D.new()
+		var ant_m := BoxMesh.new()
+		ant_m.size = Vector3(0.06, 0.42, 0.35)
+		ant.mesh = ant_m
+		ant.position = Vector3(0.0, 1.92, ant_z)
+		ant.rotation.x = deg_to_rad(18.0)
+		ant.material_override = accent_mat
+		vis.add_child(ant)
 
-	var tail := MeshInstance3D.new()
-	var tail_mesh := BoxMesh.new()
-	tail_mesh.size = Vector3(0.3, 2.4, 2.0)
-	tail.mesh = tail_mesh
-	tail.position = Vector3(0, 1.4, 5.2)
-	tail.material_override = accent
-	p.add_child(tail)
+	# Lower landing-gear sponson pods along fuselage flanks
+	for sx in [-1.0, 1.0]:
+		var sponson := MeshInstance3D.new()
+		var sp_m := BoxMesh.new()
+		sp_m.size = Vector3(0.75, 0.82, 5.4)
+		sponson.mesh = sp_m
+		sponson.position = Vector3(sx * 1.48, -0.92, 0.85)
+		sponson.material_override = belly_mat
+		vis.add_child(sponson)
+
+		var stripe := MeshInstance3D.new()
+		var st_m := BoxMesh.new()
+		st_m.size = Vector3(0.10, 0.28, 12.8)
+		stripe.mesh = st_m
+		stripe.position = Vector3(sx * 1.60, 0.12, -0.1)
+		stripe.material_override = accent_mat
+		vis.add_child(stripe)
+
+		# 6 glowing cabin porthole windows per flank
+		for wi in range(6):
+			var win := MeshInstance3D.new()
+			var w_m := BoxMesh.new()
+			w_m.size = Vector3(0.08, 0.24, 0.36)
+			win.mesh = w_m
+			win.position = Vector3(sx * 1.61, 0.56, -4.4 + wi * 1.75)
+			win.material_override = win_mat
+			vis.add_child(win)
+
+	# Tapered aerodynamic nose + radome tip + sloped cockpit canopy
+	var nose := MeshInstance3D.new()
+	var nose_m := CylinderMesh.new()
+	nose_m.top_radius = 0.52
+	nose_m.bottom_radius = 1.58
+	nose_m.height = 4.2
+	nose_m.radial_segments = 16
+	nose.mesh = nose_m
+	nose.position = Vector3(0.0, -0.10, -8.85)
+	nose.rotation.x = -PI * 0.5
+	nose.material_override = body_mat
+	vis.add_child(nose)
+
+	var nose_cap := MeshInstance3D.new()
+	var ncap_m := SphereMesh.new()
+	ncap_m.radius = 0.54
+	ncap_m.height = 1.08
+	nose_cap.mesh = ncap_m
+	nose_cap.position = Vector3(0.0, -0.10, -10.95)
+	nose_cap.scale = Vector3(1.0, 0.95, 1.35)
+	nose_cap.material_override = dark_metal
+	vis.add_child(nose_cap)
+
+	var windshield := MeshInstance3D.new()
+	var ws_m := BoxMesh.new()
+	ws_m.size = Vector3(1.92, 0.62, 1.45)
+	windshield.mesh = ws_m
+	windshield.position = Vector3(0.0, 0.82, -7.85)
+	windshield.rotation.x = deg_to_rad(28.0)
+	windshield.material_override = glass_mat
+	vis.add_child(windshield)
+
+	# Tapered tailcone + open rear cargo drop bay & lowered ramp
+	var tailcone := MeshInstance3D.new()
+	var tc_m := CylinderMesh.new()
+	tc_m.top_radius = 0.68
+	tc_m.bottom_radius = 1.62
+	tc_m.height = 5.4
+	tc_m.radial_segments = 16
+	tailcone.mesh = tc_m
+	tailcone.position = Vector3(0.0, 0.35, 9.4)
+	tailcone.rotation.x = PI * 0.5
+	tailcone.rotation.x += deg_to_rad(6.0)
+	tailcone.material_override = body_mat
+	vis.add_child(tailcone)
+
+	var ramp := MeshInstance3D.new()
+	var ramp_m := BoxMesh.new()
+	ramp_m.size = Vector3(2.15, 0.22, 3.3)
+	ramp.mesh = ramp_m
+	ramp.position = Vector3(0.0, -1.05, 8.9)
+	ramp.rotation.x = deg_to_rad(-22.0)
+	ramp.material_override = belly_mat
+	vis.add_child(ramp)
+
+	var bay_glow := MeshInstance3D.new()
+	var bg_m := BoxMesh.new()
+	bg_m.size = Vector3(1.85, 0.95, 2.2)
+	bay_glow.mesh = bg_m
+	bay_glow.position = Vector3(0.0, -0.35, 7.6)
+	var bay_mat := StandardMaterial3D.new()
+	bay_mat.albedo_color = Color(1.0, 0.38, 0.14)
+	bay_mat.emission_enabled = true
+	bay_mat.emission = Color(1.0, 0.34, 0.10)
+	bay_mat.emission_energy_multiplier = 1.6
+	bay_glow.material_override = bay_mat
+	vis.add_child(bay_glow)
+
+	# High-mounted swept wings (24.8m span) + flap fairings + orange wingtips
+	var wing_center := MeshInstance3D.new()
+	var wc_m := BoxMesh.new()
+	wc_m.size = Vector3(4.8, 0.48, 3.5)
+	wing_center.mesh = wc_m
+	wing_center.position = Vector3(0.0, 1.44, -0.35)
+	wing_center.material_override = body_mat
+	vis.add_child(wing_center)
+
+	for sx in [-1.0, 1.0]:
+		var wing := MeshInstance3D.new()
+		var w_mesh := BoxMesh.new()
+		w_mesh.size = Vector3(10.6, 0.34, 2.9)
+		wing.mesh = w_mesh
+		wing.position = Vector3(sx * 7.4, 1.32, 0.35)
+		wing.rotation.y = deg_to_rad(-sx * 8.5)
+		wing.rotation.z = deg_to_rad(-sx * 2.2)
+		wing.material_override = body_mat
+		vis.add_child(wing)
+
+		var tip := MeshInstance3D.new()
+		var tip_m := BoxMesh.new()
+		tip_m.size = Vector3(0.95, 0.28, 1.9)
+		tip.mesh = tip_m
+		tip.position = Vector3(sx * 12.6, 1.12, 1.05)
+		tip.rotation.y = deg_to_rad(-sx * 10.0)
+		tip.material_override = accent_mat
+		vis.add_child(tip)
+
+		# Flap track fairings underneath wing
+		for fx in [3.2, 6.0, 9.2]:
+			var flap := MeshInstance3D.new()
+			var fl_m := BoxMesh.new()
+			fl_m.size = Vector3(0.24, 0.28, 1.55)
+			flap.mesh = fl_m
+			flap.position = Vector3(sx * fx, 1.02, 1.15 + fx * 0.12)
+			flap.material_override = belly_mat
+			vis.add_child(flap)
+
+		# Wingtip contrail ribbon
+		var trail := MeshInstance3D.new()
+		var tr_m := CylinderMesh.new()
+		tr_m.top_radius = 0.02
+		tr_m.bottom_radius = 0.22
+		tr_m.height = 14.0
+		trail.mesh = tr_m
+		trail.position = Vector3(sx * 12.7, 1.10, 8.8)
+		trail.rotation.x = PI * 0.5
+		trail.material_override = trail_mat
+		vis.add_child(trail)
+
+	# 4 Wing-mounted turboprop engines + spinning 4-blade propellers + blur discs
+	var props: Array = []
+	for eng_x in [-7.6, -4.0, 4.0, 7.6]:
+		var eng_z: float = -1.15 if absf(eng_x) < 5.0 else -0.52
+		var eng_y: float = 0.94 if absf(eng_x) < 5.0 else 0.86
+		var nac := MeshInstance3D.new()
+		var nac_m := CylinderMesh.new()
+		nac_m.top_radius = 0.42
+		nac_m.bottom_radius = 0.48
+		nac_m.height = 3.2
+		nac_m.radial_segments = 12
+		nac.mesh = nac_m
+		nac.position = Vector3(eng_x, eng_y, eng_z)
+		nac.rotation.x = PI * 0.5
+		nac.material_override = belly_mat
+		vis.add_child(nac)
+
+		var intake := MeshInstance3D.new()
+		var in_m := BoxMesh.new()
+		in_m.size = Vector3(0.46, 0.34, 0.85)
+		intake.mesh = in_m
+		intake.position = Vector3(eng_x, eng_y - 0.38, eng_z - 0.9)
+		intake.material_override = dark_metal
+		vis.add_child(intake)
+
+		var prop_hub := Node3D.new()
+		prop_hub.position = Vector3(eng_x, eng_y, eng_z - 1.72)
+		vis.add_child(prop_hub)
+
+		var spinner := MeshInstance3D.new()
+		var spn_m := CylinderMesh.new()
+		spn_m.top_radius = 0.04
+		spn_m.bottom_radius = 0.25
+		spn_m.height = 0.56
+		spn_m.radial_segments = 10
+		spinner.mesh = spn_m
+		spinner.rotation.x = -PI * 0.5
+		spinner.position = Vector3(0.0, 0.0, -0.22)
+		spinner.material_override = dark_metal
+		prop_hub.add_child(spinner)
+
+		var blade_m := BoxMesh.new()
+		blade_m.size = Vector3(0.16, 1.38, 0.04)
+		for bi in range(4):
+			var b_piv := Node3D.new()
+			b_piv.rotation.z = bi * (PI * 0.5)
+			prop_hub.add_child(b_piv)
+			var blade := MeshInstance3D.new()
+			blade.mesh = blade_m
+			blade.position = Vector3(0.0, 0.72, 0.0)
+			blade.rotation.y = deg_to_rad(18.0)
+			blade.material_override = dark_metal
+			b_piv.add_child(blade)
+
+		var disc := MeshInstance3D.new()
+		var disc_m := CylinderMesh.new()
+		disc_m.top_radius = 1.42
+		disc_m.bottom_radius = 1.42
+		disc_m.height = 0.02
+		disc_m.radial_segments = 20
+		disc.mesh = disc_m
+		disc.rotation.x = PI * 0.5
+		disc.material_override = prop_disc_mat
+		prop_hub.add_child(disc)
+
+		props.append(prop_hub)
+	p.set_meta("props", props)
+
+	# Swept vertical stabilizer tail fin + horizontal tailplanes
+	var v_tail := MeshInstance3D.new()
+	var vt_m := BoxMesh.new()
+	vt_m.size = Vector3(0.32, 4.6, 3.2)
+	v_tail.mesh = vt_m
+	v_tail.position = Vector3(0.0, 3.2, 10.4)
+	v_tail.rotation.x = deg_to_rad(20.0)
+	v_tail.material_override = body_mat
+	vis.add_child(v_tail)
+
+	var v_tip := MeshInstance3D.new()
+	var vtip_m := BoxMesh.new()
+	vtip_m.size = Vector3(0.34, 0.9, 2.3)
+	v_tip.mesh = vtip_m
+	v_tip.position = Vector3(0.0, 5.2, 11.15)
+	v_tip.rotation.x = deg_to_rad(18.0)
+	v_tip.material_override = accent_mat
+	vis.add_child(v_tip)
+
+	for sx in [-1.0, 1.0]:
+		var h_tail := MeshInstance3D.new()
+		var ht_m := BoxMesh.new()
+		ht_m.size = Vector3(4.8, 0.24, 1.9)
+		h_tail.mesh = ht_m
+		h_tail.position = Vector3(sx * 2.4, 1.18, 11.1)
+		h_tail.rotation.y = deg_to_rad(-sx * 16.0)
+		h_tail.material_override = body_mat
+		vis.add_child(h_tail)
+
+	# Wingtip navigation lights (Red left, Green right) + pulsing tail strobe
+	var nav_l_mat := StandardMaterial3D.new()
+	nav_l_mat.albedo_color = Color(1.0, 0.15, 0.15)
+	nav_l_mat.emission_enabled = true
+	nav_l_mat.emission = Color(1.0, 0.12, 0.12)
+	nav_l_mat.emission_energy_multiplier = 3.2
+	var nav_l := MeshInstance3D.new()
+	nav_l.mesh = ncap_m
+	nav_l.scale = Vector3(0.32, 0.32, 0.32)
+	nav_l.position = Vector3(-13.05, 1.12, 1.25)
+	nav_l.material_override = nav_l_mat
+	vis.add_child(nav_l)
+
+	var nav_r_mat := StandardMaterial3D.new()
+	nav_r_mat.albedo_color = Color(0.15, 1.0, 0.35)
+	nav_r_mat.emission_enabled = true
+	nav_r_mat.emission = Color(0.15, 1.0, 0.35)
+	nav_r_mat.emission_energy_multiplier = 3.2
+	var nav_r := MeshInstance3D.new()
+	nav_r.mesh = ncap_m
+	nav_r.scale = Vector3(0.32, 0.32, 0.32)
+	nav_r.position = Vector3(13.05, 1.12, 1.25)
+	nav_r.material_override = nav_r_mat
+	vis.add_child(nav_r)
+
+	var strobe_mat := StandardMaterial3D.new()
+	strobe_mat.albedo_color = Color(1.0, 0.95, 0.90)
+	strobe_mat.emission_enabled = true
+	strobe_mat.emission = Color(1.0, 0.35, 0.25)
+	strobe_mat.emission_energy_multiplier = 0.0
+	var strobe := MeshInstance3D.new()
+	strobe.mesh = ncap_m
+	strobe.scale = Vector3(0.38, 0.38, 0.38)
+	strobe.position = Vector3(0.0, 5.75, 11.45)
+	strobe.material_override = strobe_mat
+	vis.add_child(strobe)
+
+	p.set_meta("visual", vis)
+	p.set_meta("strobe_mat", strobe_mat)
+	p.set_meta("flight_t", 0.0)
 
 func get_plane_progress() -> float:
 	if not plane:
@@ -544,6 +874,24 @@ func _update_plane(delta: float) -> void:
 	if not plane:
 		return
 	plane.global_position += plane_velocity * delta
+	var ft: float = float(plane.get_meta("flight_t", 0.0)) + delta
+	plane.set_meta("flight_t", ft)
+
+	var props: Array = plane.get_meta("props", [])
+	for pr in props:
+		if pr and is_instance_valid(pr):
+			(pr as Node3D).rotation.z += 28.0 * delta
+
+	var vis: Node3D = plane.get_meta("visual", null) as Node3D
+	if vis and is_instance_valid(vis):
+		vis.rotation.z = deg_to_rad(sin(ft * 0.85) * 1.8)
+		vis.rotation.x = deg_to_rad(cos(ft * 0.60) * 0.7)
+
+	var strobe_mat: StandardMaterial3D = plane.get_meta("strobe_mat", null) as StandardMaterial3D
+	if strobe_mat:
+		var pulse := fmod(ft, 1.15)
+		strobe_mat.emission_energy_multiplier = 5.5 if pulse < 0.14 else 0.15
+
 	var progress := get_plane_progress()
 	if progress >= 0.88:
 		for c in combatants:
@@ -781,12 +1129,16 @@ func _spawn_supply_airdrop() -> void:
 
 	# Visual parachute canopy gliding down with the supply crate
 	var chute := Characters.build_parachute_rig("bpl_scout")
-	chute.position = Vector3(0, 2.2, 0)
+	chute.position = Vector3(0, -0.45, 0)
+	chute.scale = Vector3(1.18, 1.18, 1.18)
 	crate.add_child(chute)
 	kill_feed.emit("SUPPLY DROP INBOUND — Follow the Red Flare!")
 
 	var tw := create_tween()
 	tw.tween_property(crate, "position", land_pos, 7.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(chute, "rotation:z", deg_to_rad(7.0), 1.8).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(chute, "rotation:z", deg_to_rad(-6.0), 2.1).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(chute, "rotation:z", 0.0, 1.6).set_trans(Tween.TRANS_SINE)
 	tw.finished.connect(func():
 		if is_instance_valid(chute):
 			chute.queue_free()

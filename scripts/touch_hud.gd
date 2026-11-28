@@ -2,17 +2,15 @@ extends CanvasLayer
 class_name TouchHUD
 
 const LAYOUT_SAVE_PATH := "user://hud_layout.save"
+const LAYOUT_VERSION := 3
 
 # Default screen positions for every draggable element, keyed by name.
-# Editing the layout just overrides these per-key in `_layout`.
 # PUBG-Mobile-style default arrangement.
 #  - left-anchored keys (stick, fire_left, lean_*, bag, walk) are relative to the
 #    screen's bottom-left corner;
 #  - right-cluster keys are relative to the 377x237 "buttons" box whose
-#    bottom-right sits 18px from the screen's bottom-right corner.
-# Big fire button with jump/crouch/prone hugging its lower-right, ADS above it,
-# reload to its left; consumables in one row above the cluster.
-const LAYOUT_VERSION := 2
+#    bottom-right sits 18px from the screen's bottom-right corner;
+#  - "slots" is relative to bottom-center; "map" is relative to top-right.
 const DEFAULT_LAYOUT := {
 	"stick": Vector2(36, -196),
 	"fire_left": Vector2(60, -292),
@@ -33,21 +31,64 @@ const DEFAULT_LAYOUT := {
 	"med": Vector2(178, -54),
 	"bandage": Vector2(244, -54),
 	"boost": Vector2(310, -54),
-	"slots": Vector2(-150, -66)
+	"slots": Vector2(-156, -66),
+	"map": Vector2(-202, 14)
+}
+
+const DISPLAY_NAMES := {
+	"stick": "Move Joystick",
+	"fire_left": "Fire (Left)",
+	"fire_right": "Fire (Right)",
+	"lean_l": "Peek Left",
+	"lean_r": "Peek Right",
+	"bag": "Backpack",
+	"walk": "Slow Walk",
+	"scope": "Scope / ADS",
+	"jump": "Jump / Parachute",
+	"crouch": "Crouch / Dive",
+	"prone": "Prone",
+	"reload": "Reload / Horn",
+	"mode": "Fire Mode",
+	"sit": "Sit / Lights",
+	"loot": "Enter / Exit / Use",
+	"grenade": "Throwable",
+	"med": "Medkit",
+	"bandage": "Bandage",
+	"boost": "Boost",
+	"slots": "Weapon Slots",
+	"map": "Map"
 }
 
 var player: Node = null
 var _layout: Dictionary = {}
+var _scales: Dictionary = {}
+var _alphas: Dictionary = {}
 var _draggables: Dictionary = {} # key -> Control
-var _original_filters: Dictionary = {} # key -> Control.MouseFilter
+var _draggable_order: Array[String] = []
+var _saved_mouse_filters: Array = [] # [{node: Control, filter: int}]
 
 var _edit_mode: bool = false
+var _selected_key: String = ""
 var _drag_key: String = ""
 var _drag_touch_index: int = -1
 var _drag_start_touch: Vector2 = Vector2.ZERO
 var _drag_start_pos: Vector2 = Vector2.ZERO
+var _snap_enabled: bool = true
+var _snap_guide_x: float = -1.0
+var _snap_guide_y: float = -1.0
 
+var _edit_overlay: Control = null
 var _edit_banner: Control = null
+var _edit_sel_label: Label = null
+var _edit_size_slider: HSlider = null
+var _edit_size_val: Label = null
+var _edit_alpha_slider: HSlider = null
+var _edit_alpha_val: Label = null
+var _edit_snap_btn: Button = null
+var _edit_reset_one_btn: Button = null
+var _syncing_edit_sliders: bool = false
+
+var _layout_btn: Button = null
 var _menu_btn: Button = null
 
 var _stick_bg: Control
@@ -62,6 +103,7 @@ var _look_last_pos: Vector2 = Vector2.ZERO
 
 var _left_fire_btn: Control
 var _right_fire_btn: Control
+var _left_fire_index: int = -1
 var _fire_drag_index: int = -1
 var _fire_drag_last: Vector2 = Vector2.ZERO
 
@@ -80,13 +122,14 @@ var _boost_btn: Button
 var _map_btn: Button
 var _lean_l_btn: Button
 var _lean_r_btn: Button
+var _bag_btn: Button
 var _slot_btns: Array = []
 var _slot_cards: Array = []  # Array of weapon card Control nodes (slots 0 and 1)
 var _slots_row: Control
 var _left_box: Control
 var _med_btn: Button
 var _sprint_lock_armed: bool = false
-var _sprint_lock_lbl: Label
+var _sprint_lock_badge: Control
 var _loot_list: VBoxContainer
 var _loot_list_key: String = ""
 
@@ -94,6 +137,7 @@ func bind_player(p: Node) -> void:
 	player = p
 	_load_layout()
 	_build()
+	apply_global_hud_style(SettingsManager.touch_hud_scale, SettingsManager.touch_hud_opacity)
 	visible = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 
 func _pos(key: String) -> Vector2:
@@ -107,19 +151,66 @@ func _load_layout() -> void:
 		return
 	var data = f.get_var()
 	f.close()
-	if typeof(data) == TYPE_DICTIONARY and int(data.get("_v", 0)) == LAYOUT_VERSION:
-		_layout = data
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	var ver: int = int(data.get("_v", 0))
+	if ver == LAYOUT_VERSION:
+		var pos_dict = data.get("pos", {})
+		if pos_dict is Dictionary:
+			_layout = pos_dict
+		var sc_dict = data.get("scales", {})
+		if sc_dict is Dictionary:
+			_scales = sc_dict
+		var al_dict = data.get("alphas", {})
+		if al_dict is Dictionary:
+			_alphas = al_dict
+	elif ver == 2:
+		for key in DEFAULT_LAYOUT:
+			if data.has(key) and data[key] is Vector2:
+				_layout[key] = data[key]
 
 func _save_layout() -> void:
 	var f := FileAccess.open(LAYOUT_SAVE_PATH, FileAccess.WRITE)
 	if not f:
 		return
-	_layout["_v"] = LAYOUT_VERSION
-	f.store_var(_layout)
+	f.store_var({
+		"_v": LAYOUT_VERSION,
+		"pos": _layout,
+		"scales": _scales,
+		"alphas": _alphas
+	})
 	f.close()
 
 func _register(key: String, control: Control) -> void:
 	_draggables[key] = control
+	if not _draggable_order.has(key):
+		_draggable_order.append(key)
+
+func apply_global_hud_style(hud_scale: float, hud_opacity: float) -> void:
+	for key in _draggables:
+		_apply_control_transform(key, hud_scale, hud_opacity)
+
+func _apply_control_transform(key: String, global_scale: float = -1.0, global_alpha: float = -1.0) -> void:
+	if not _draggables.has(key):
+		return
+	var ctrl: Control = _draggables[key]
+	if not is_instance_valid(ctrl):
+		return
+	var gs: float = SettingsManager.touch_hud_scale if global_scale < 0.0 else global_scale
+	var ga: float = SettingsManager.touch_hud_opacity if global_alpha < 0.0 else global_alpha
+	var local_s: float = float(_scales.get(key, 1.0))
+	var local_a: float = float(_alphas.get(key, 1.0))
+	var s: float = clampf(local_s * gs, 0.55, 1.85)
+	var a: float = clampf(local_a * ga, 0.20, 1.0)
+	ctrl.pivot_offset = ctrl.size * 0.5
+	ctrl.scale = Vector2(s, s)
+	ctrl.modulate = Color(1.0, 1.0, 1.0, a)
+	if key == "stick":
+		_sync_sprint_badge_pos()
+
+func _sync_sprint_badge_pos() -> void:
+	if _sprint_lock_badge and _stick_bg:
+		_sprint_lock_badge.position = _stick_bg.position + Vector2(STICK_CENTER.x - 15.0, -34.0)
 
 func _build() -> void:
 	layer = 5
@@ -156,16 +247,29 @@ func _build() -> void:
 	_left_box.add_child(_stick_bg)
 	_register("stick", _stick_bg)
 
-	_sprint_lock_lbl = Label.new()
-	_sprint_lock_lbl.position = _pos("stick") + Vector2(10, -22)
-	_sprint_lock_lbl.size = Vector2(120, 18)
-	_sprint_lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_sprint_lock_lbl.add_theme_font_size_override("font_size", 12)
-	_sprint_lock_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	_sprint_lock_lbl.add_theme_constant_override("outline_size", 3)
-	_sprint_lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_sprint_lock_lbl.visible = false
-	_left_box.add_child(_sprint_lock_lbl)
+	# Icon-only sprint lock indicator above joystick (replaces text label)
+	_sprint_lock_badge = Control.new()
+	_sprint_lock_badge.size = Vector2(30, 30)
+	_sync_sprint_badge_pos()
+	_sprint_lock_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sprint_lock_badge.visible = false
+	_sprint_lock_badge.draw.connect(func():
+		var c := Vector2(15, 15)
+		var locked: bool = player != null and player.get("auto_run") == true
+		var hot: bool = _sprint_lock_armed or locked
+		var col: Color = UITheme.COL_GOLD if hot else Color(0.85, 0.90, 0.96, 0.78)
+		_sprint_lock_badge.draw_circle(c, 13.0, Color(0.06, 0.09, 0.14, 0.80))
+		_sprint_lock_badge.draw_arc(c, 13.0, 0, TAU, 24, col, 2.0)
+		if locked:
+			# Padlock silhouette
+			_sprint_lock_badge.draw_arc(c + Vector2(0, -2.5), 4.2, PI, TAU, 14, col, 2.0)
+			_sprint_lock_badge.draw_rect(Rect2(c + Vector2(-5.5, -1.0), Vector2(11.0, 8.5)), col)
+		else:
+			# Double upward chevron sprint arrow
+			_sprint_lock_badge.draw_polyline(PackedVector2Array([c + Vector2(-5, 1), c + Vector2(0, -5), c + Vector2(5, 1)]), col, 2.2)
+			_sprint_lock_badge.draw_polyline(PackedVector2Array([c + Vector2(-5, 6), c + Vector2(0, 0), c + Vector2(5, 6)]), col, 2.2)
+	)
+	_left_box.add_child(_sprint_lock_badge)
 
 	_stick_knob = Control.new()
 	_stick_knob.position = Vector2(50, 50)
@@ -194,18 +298,19 @@ func _build() -> void:
 	buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(buttons)
 
-	_right_fire_btn = _make_fire_pad("fire_right", Vector2(98, 98), false, buttons)
+	_right_fire_btn = _make_fire_pad("fire_right", Vector2(98, 98), false)
 	buttons.add_child(_right_fire_btn)
 	_register("fire_right", _right_fire_btn)
 
-	_scope_btn = _add_tap_button(buttons, "scope", "ADS", Vector2(62, 62), UITheme.COL_UTILITY, func(): player.request_scope_toggle())
+	_scope_btn = _add_tap_button(buttons, "scope", "scope", Vector2(62, 62), UITheme.COL_UTILITY, func(): player.request_scope_toggle())
 
 	_jump_btn = Button.new()
-	_jump_btn.text = "JUMP"
+	_jump_btn.text = ""
 	_jump_btn.position = _pos("jump")
 	_jump_btn.size = Vector2(62, 62)
 	_jump_btn.set_meta("corner", 31)
 	UITheme.apply_action_button(_jump_btn, UITheme.COL_NEUTRAL, 31)
+	_attach_icon_overlay(_jump_btn, "jump")
 	_jump_btn.button_down.connect(func():
 		if _edit_mode:
 			return
@@ -221,25 +326,26 @@ func _build() -> void:
 	buttons.add_child(_jump_btn)
 	_register("jump", _jump_btn)
 
-	_crouch_btn = _add_tap_button(buttons, "crouch", "CROUCH", Vector2(62, 58), UITheme.COL_NEUTRAL, func(): player.request_crouch_toggle())
-	_prone_btn = _add_tap_button(buttons, "prone", "PRONE", Vector2(62, 58), UITheme.COL_NEUTRAL, func(): player.request_prone_toggle())
-	_sit_btn = _add_tap_button(buttons, "sit", "SIT", Vector2(56, 44), UITheme.COL_NEUTRAL, func():
+	_crouch_btn = _add_tap_button(buttons, "crouch", "crouch", Vector2(62, 58), UITheme.COL_NEUTRAL, func(): player.request_crouch_toggle())
+	_prone_btn = _add_tap_button(buttons, "prone", "prone", Vector2(62, 58), UITheme.COL_NEUTRAL, func(): player.request_prone_toggle())
+	_sit_btn = _add_tap_button(buttons, "sit", "sit", Vector2(56, 46), UITheme.COL_NEUTRAL, func():
 		if player.move_state == 4:
 			if player.current_vehicle and is_instance_valid(player.current_vehicle) and player.current_vehicle.has_method("toggle_headlights"):
 				player.current_vehicle.toggle_headlights()
 		else:
 			player.request_sit_toggle()
 	)
-	_walk_btn = _add_tap_button(_left_box, "walk", "WALK", Vector2(64, 42), UITheme.COL_NEUTRAL, func(): player.request_walk_toggle())
-	_lean_l_btn = _add_tap_button(_left_box, "lean_l", "◀ PEEK", Vector2(60, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(-1.0))
-	_lean_r_btn = _add_tap_button(_left_box, "lean_r", "PEEK ▶", Vector2(60, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(1.0))
+	_walk_btn = _add_tap_button(_left_box, "walk", "walk", Vector2(54, 46), UITheme.COL_NEUTRAL, func(): player.request_walk_toggle())
+	_lean_l_btn = _add_tap_button(_left_box, "lean_l", "lean_l", Vector2(56, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(-1.0))
+	_lean_r_btn = _add_tap_button(_left_box, "lean_r", "lean_r", Vector2(56, 46), UITheme.COL_UTILITY, func(): player.request_lean_toggle(1.0))
 
 	_reload_btn = Button.new()
-	_reload_btn.text = "RLD"
+	_reload_btn.text = ""
 	_reload_btn.position = _pos("reload")
-	_reload_btn.size = Vector2(62, 54)
+	_reload_btn.size = Vector2(60, 54)
 	_reload_btn.set_meta("corner", 27)
 	UITheme.apply_action_button(_reload_btn, UITheme.COL_UTILITY, 27)
+	_attach_icon_overlay(_reload_btn, "reload")
 	_reload_btn.button_down.connect(func():
 		if _edit_mode:
 			return
@@ -252,15 +358,18 @@ func _build() -> void:
 	buttons.add_child(_reload_btn)
 	_register("reload", _reload_btn)
 
-	_use_btn = _add_tap_button(buttons, "loot", "LOOT", Vector2(100, 50), UITheme.COL_GOLD, func(): player.request_interact())
-	_med_btn = _add_tap_button(buttons, "med", "MED", Vector2(58, 46), UITheme.COL_HEAL, func(): player.request_medkit())
-	_mode_btn = _add_tap_button(buttons, "mode", "AUTO", Vector2(62, 40), UITheme.COL_NEUTRAL, func(): player.request_fire_mode_toggle())
-	_bandage_btn = _add_tap_button(buttons, "bandage", "BND", Vector2(58, 46), UITheme.COL_HEAL, func(): player.request_bandage())
+	_use_btn = _add_tap_button(buttons, "loot", "loot_use", Vector2(78, 52), UITheme.COL_GOLD, func(): player.request_interact())
+	_med_btn = _add_tap_button(buttons, "med", "med", Vector2(56, 48), UITheme.COL_HEAL, func(): player.request_medkit())
+	_mode_btn = _add_tap_button(buttons, "mode", "mode_auto", Vector2(56, 44), UITheme.COL_NEUTRAL, func(): player.request_fire_mode_toggle())
+	_bandage_btn = _add_tap_button(buttons, "bandage", "bandage", Vector2(56, 48), UITheme.COL_HEAL, func(): player.request_bandage())
+
 	_grenade_btn = Button.new()
-	_grenade_btn.text = "NADE"
+	_grenade_btn.text = ""
 	_grenade_btn.position = _pos("grenade")
-	_grenade_btn.size = Vector2(58, 46)
-	UITheme.apply_action_button(_grenade_btn, UITheme.COL_THROW, 23, 12)
+	_grenade_btn.size = Vector2(56, 48)
+	_grenade_btn.set_meta("corner", 24)
+	UITheme.apply_action_button(_grenade_btn, UITheme.COL_THROW, 24, 12)
+	_attach_icon_overlay(_grenade_btn, "frag")
 	_grenade_btn.button_down.connect(func():
 		if _edit_mode:
 			return
@@ -277,24 +386,28 @@ func _build() -> void:
 	)
 	buttons.add_child(_grenade_btn)
 	_register("grenade", _grenade_btn)
-	_add_tap_button(_left_box, "bag", "BAG", Vector2(64, 42), UITheme.COL_NEUTRAL, func(): player.request_inventory_toggle())
-	_boost_btn = _add_tap_button(buttons, "boost", "BOOST", Vector2(58, 46), UITheme.COL_HEAL, func():
+
+	_bag_btn = _add_tap_button(_left_box, "bag", "bag", Vector2(54, 46), UITheme.COL_NEUTRAL, func(): player.request_inventory_toggle())
+	_boost_btn = _add_tap_button(buttons, "boost", "boost", Vector2(56, 48), UITheme.COL_HEAL, func():
 		if player.has_method("request_use_boost"):
 			player.request_use_boost()
 	)
 
 	_map_btn = Button.new()
-	_map_btn.text = "MAP"
+	_map_btn.text = ""
 	_map_btn.anchor_left = 1.0
 	_map_btn.anchor_right = 1.0
-	_map_btn.position = Vector2(-224, 18)
-	_map_btn.size = Vector2(54, 40)
+	_map_btn.position = _pos("map")
+	_map_btn.size = Vector2(46, 40)
+	_map_btn.set_meta("corner", 14)
 	UITheme.apply_action_button(_map_btn, UITheme.COL_UTILITY, 14, 13)
+	_attach_icon_overlay(_map_btn, "map")
 	_map_btn.pressed.connect(func():
 		if not _edit_mode and player and player.has_method("toggle_map"):
 			player.toggle_map()
 	)
 	add_child(_map_btn)
+	_register("map", _map_btn)
 
 	# PUBG-style nearby loot list (right-centre). Rows are rebuilt only when
 	# the set of crates in reach changes.
@@ -323,7 +436,7 @@ func _build() -> void:
 	add_child(_slots_row)
 	_register("slots", _slots_row)
 
-	# Primary weapon slots 0 and 1 → custom drawn weapon cards
+	# Primary weapon slots 0 and 1 -> custom drawn weapon cards
 	for i in range(2):
 		var idx := i
 		var card := _make_weapon_card(idx)
@@ -331,11 +444,12 @@ func _build() -> void:
 		_slot_cards.append(card)
 		_slot_btns.append(card)
 
-	# Fists / melee slot (slot index 2) → compact button
+	# Fists / melee slot (slot index 2) -> icon-drawn compact button
 	var fists_btn := Button.new()
-	fists_btn.text = "✊"
+	fists_btn.text = ""
 	fists_btn.custom_minimum_size = Vector2(52, 52)
-	UITheme.apply_action_button(fists_btn, UITheme.COL_NEUTRAL, 20, 20)
+	UITheme.apply_action_button(fists_btn, UITheme.COL_NEUTRAL, 20, 14)
+	_attach_icon_overlay(fists_btn, "fists")
 	fists_btn.pressed.connect(func():
 		if not _edit_mode:
 			player.select_slot(2)
@@ -344,41 +458,72 @@ func _build() -> void:
 	_slot_btns.append(fists_btn)
 
 	_build_menu_button()
+	_build_edit_overlay()
 	_build_edit_banner()
 
 func _build_menu_button() -> void:
+	_layout_btn = Button.new()
+	_layout_btn.text = ""
+	_layout_btn.anchor_left = 1.0
+	_layout_btn.anchor_right = 1.0
+	_layout_btn.position = Vector2(-146, 14)
+	_layout_btn.size = Vector2(40, 40)
+	_layout_btn.tooltip_text = "Customize HUD Controls"
+	UITheme.apply_action_button(_layout_btn, UITheme.COL_GOLD, 16, 14)
+	_attach_icon_overlay(_layout_btn, "layout")
+	_layout_btn.pressed.connect(func():
+		if _edit_mode:
+			exit_edit_mode()
+		else:
+			enter_edit_mode()
+	)
+	add_child(_layout_btn)
+
 	var settings_btn := Button.new()
-	settings_btn.text = "⚙"
+	settings_btn.text = ""
 	settings_btn.anchor_left = 1.0
 	settings_btn.anchor_right = 1.0
 	settings_btn.position = Vector2(-100, 14)
 	settings_btn.size = Vector2(40, 40)
 	UITheme.apply_action_button(settings_btn, UITheme.COL_UTILITY, 20, 16)
+	_attach_icon_overlay(settings_btn, "settings")
 	settings_btn.pressed.connect(func():
-		if player and player.has_method("open_settings_menu"):
+		if not _edit_mode and player and player.has_method("open_settings_menu"):
 			player.open_settings_menu()
 	)
 	add_child(settings_btn)
 
 	_menu_btn = Button.new()
-	_menu_btn.text = "☰"
+	_menu_btn.text = ""
 	_menu_btn.anchor_left = 1.0
 	_menu_btn.anchor_right = 1.0
 	_menu_btn.position = Vector2(-54, 14)
 	_menu_btn.size = Vector2(40, 40)
 	UITheme.apply_action_button(_menu_btn, UITheme.COL_NEUTRAL, 20, 16)
+	_attach_icon_overlay(_menu_btn, "menu")
 	_menu_btn.pressed.connect(func():
-		if player and player.has_method("_toggle_pause_menu"):
+		if not _edit_mode and player and player.has_method("_toggle_pause_menu"):
 			player._toggle_pause_menu()
 	)
 	add_child(_menu_btn)
+
+# ================= edit mode overlay & toolbar =================
+
+func _build_edit_overlay() -> void:
+	_edit_overlay = Control.new()
+	_edit_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_edit_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_edit_overlay.visible = false
+	_edit_overlay.draw.connect(_draw_edit_overlay)
+	_edit_overlay.gui_input.connect(_on_edit_overlay_input)
+	add_child(_edit_overlay)
 
 func _build_edit_banner() -> void:
 	_edit_banner = Control.new()
 	_edit_banner.anchor_left = 0.5
 	_edit_banner.anchor_right = 0.5
-	_edit_banner.position = Vector2(-190, 14)
-	_edit_banner.size = Vector2(380, 56)
+	_edit_banner.position = Vector2(-245, 10)
+	_edit_banner.size = Vector2(490, 96)
 	_edit_banner.visible = false
 	add_child(_edit_banner)
 
@@ -387,40 +532,169 @@ func _build_edit_banner() -> void:
 	UITheme.apply_panel(bg, UITheme.COL_GOLD, 14)
 	_edit_banner.add_child(bg)
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	bg.add_child(row)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	bg.add_child(vbox)
 
-	var lbl := Label.new()
-	lbl.text = "Drag any button to reposition"
-	lbl.add_theme_font_size_override("font_size", 13)
-	UITheme.apply_gold_text(lbl)
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(lbl)
+	# Row 1: selected control label + Snap + Reset One + Reset All + Done
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 6)
+	vbox.add_child(row1)
+
+	_edit_sel_label = Label.new()
+	_edit_sel_label.text = "Tap & drag any control"
+	_edit_sel_label.add_theme_font_size_override("font_size", 13)
+	UITheme.apply_gold_text(_edit_sel_label)
+	_edit_sel_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row1.add_child(_edit_sel_label)
+
+	_edit_snap_btn = Button.new()
+	_edit_snap_btn.text = "SNAP: ON"
+	_edit_snap_btn.custom_minimum_size = Vector2(68, 28)
+	UITheme.apply_action_button(_edit_snap_btn, UITheme.COL_UTILITY, 8, 11)
+	_edit_snap_btn.pressed.connect(func():
+		_snap_enabled = not _snap_enabled
+		_edit_snap_btn.text = "SNAP: ON" if _snap_enabled else "SNAP: OFF"
+		UITheme.apply_action_button(_edit_snap_btn, UITheme.COL_UTILITY if _snap_enabled else UITheme.COL_NEUTRAL, 8, 11)
+	)
+	row1.add_child(_edit_snap_btn)
+
+	_edit_reset_one_btn = Button.new()
+	_edit_reset_one_btn.text = "RESET BTN"
+	_edit_reset_one_btn.custom_minimum_size = Vector2(74, 28)
+	_edit_reset_one_btn.disabled = true
+	UITheme.apply_action_button(_edit_reset_one_btn, UITheme.COL_THROW, 8, 11)
+	_edit_reset_one_btn.pressed.connect(_reset_selected_control)
+	row1.add_child(_edit_reset_one_btn)
 
 	var reset_btn := Button.new()
-	reset_btn.text = "RESET"
-	reset_btn.custom_minimum_size = Vector2(70, 34)
-	UITheme.apply_action_button(reset_btn, UITheme.COL_DANGER, 10, 12)
+	reset_btn.text = "RESET ALL"
+	reset_btn.custom_minimum_size = Vector2(76, 28)
+	UITheme.apply_action_button(reset_btn, UITheme.COL_DANGER, 8, 11)
 	reset_btn.pressed.connect(_reset_layout)
-	row.add_child(reset_btn)
+	row1.add_child(reset_btn)
 
 	var done_btn := Button.new()
 	done_btn.text = "DONE"
-	done_btn.custom_minimum_size = Vector2(70, 34)
-	UITheme.apply_action_button(done_btn, UITheme.COL_HEAL, 10, 12)
+	done_btn.custom_minimum_size = Vector2(62, 28)
+	UITheme.apply_action_button(done_btn, UITheme.COL_HEAL, 8, 11)
 	done_btn.pressed.connect(exit_edit_mode)
-	row.add_child(done_btn)
+	row1.add_child(done_btn)
+
+	# Row 2: Size + Opacity sliders (apply to selected control, or All if none selected)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
+	vbox.add_child(row2)
+
+	var sz_lbl := Label.new()
+	sz_lbl.text = "SIZE"
+	sz_lbl.add_theme_font_size_override("font_size", 11)
+	sz_lbl.add_theme_color_override("font_color", UITheme.COL_NEUTRAL)
+	row2.add_child(sz_lbl)
+
+	_edit_size_slider = HSlider.new()
+	_edit_size_slider.min_value = 0.60
+	_edit_size_slider.max_value = 1.60
+	_edit_size_slider.step = 0.05
+	_edit_size_slider.value = 1.0
+	_edit_size_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edit_size_slider.value_changed.connect(_on_edit_size_changed)
+	row2.add_child(_edit_size_slider)
+
+	_edit_size_val = Label.new()
+	_edit_size_val.text = "100%"
+	_edit_size_val.custom_minimum_size = Vector2(36, 0)
+	_edit_size_val.add_theme_font_size_override("font_size", 11)
+	row2.add_child(_edit_size_val)
+
+	var op_lbl := Label.new()
+	op_lbl.text = "OPACITY"
+	op_lbl.add_theme_font_size_override("font_size", 11)
+	op_lbl.add_theme_color_override("font_color", UITheme.COL_NEUTRAL)
+	row2.add_child(op_lbl)
+
+	_edit_alpha_slider = HSlider.new()
+	_edit_alpha_slider.min_value = 0.25
+	_edit_alpha_slider.max_value = 1.00
+	_edit_alpha_slider.step = 0.05
+	_edit_alpha_slider.value = 1.0
+	_edit_alpha_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edit_alpha_slider.value_changed.connect(_on_edit_alpha_changed)
+	row2.add_child(_edit_alpha_slider)
+
+	_edit_alpha_val = Label.new()
+	_edit_alpha_val.text = "100%"
+	_edit_alpha_val.custom_minimum_size = Vector2(36, 0)
+	_edit_alpha_val.add_theme_font_size_override("font_size", 11)
+	row2.add_child(_edit_alpha_val)
+
+func _on_edit_size_changed(val: float) -> void:
+	if _syncing_edit_sliders:
+		return
+	_edit_size_val.text = "%d%%" % int(round(val * 100.0))
+	if _selected_key != "":
+		_scales[_selected_key] = val
+		_apply_control_transform(_selected_key)
+		_save_layout()
+	else:
+		SettingsManager.touch_hud_scale = val
+		SettingsManager.save_settings()
+		apply_global_hud_style(SettingsManager.touch_hud_scale, SettingsManager.touch_hud_opacity)
+	if _edit_overlay:
+		_edit_overlay.queue_redraw()
+
+func _on_edit_alpha_changed(val: float) -> void:
+	if _syncing_edit_sliders:
+		return
+	_edit_alpha_val.text = "%d%%" % int(round(val * 100.0))
+	if _selected_key != "":
+		_alphas[_selected_key] = val
+		_apply_control_transform(_selected_key)
+		_save_layout()
+	else:
+		SettingsManager.touch_hud_opacity = val
+		SettingsManager.save_settings()
+		apply_global_hud_style(SettingsManager.touch_hud_scale, SettingsManager.touch_hud_opacity)
+
+func _select_edit_control(key: String) -> void:
+	_selected_key = key
+	_syncing_edit_sliders = true
+	if key == "":
+		_edit_sel_label.text = "Tap & drag any control (All)"
+		_edit_reset_one_btn.disabled = true
+		_edit_size_slider.value = SettingsManager.touch_hud_scale
+		_edit_size_val.text = "%d%%" % int(round(SettingsManager.touch_hud_scale * 100.0))
+		_edit_alpha_slider.value = SettingsManager.touch_hud_opacity
+		_edit_alpha_val.text = "%d%%" % int(round(SettingsManager.touch_hud_opacity * 100.0))
+	else:
+		_edit_sel_label.text = DISPLAY_NAMES.get(key, key.capitalize())
+		_edit_reset_one_btn.disabled = false
+		var s: float = float(_scales.get(key, 1.0))
+		var a: float = float(_alphas.get(key, 1.0))
+		_edit_size_slider.value = s
+		_edit_size_val.text = "%d%%" % int(round(s * 100.0))
+		_edit_alpha_slider.value = a
+		_edit_alpha_val.text = "%d%%" % int(round(a * 100.0))
+	_syncing_edit_sliders = false
+	if _edit_overlay:
+		_edit_overlay.queue_redraw()
+
+func _set_subtree_mouse_ignore(node: Node) -> void:
+	if node is Control:
+		var c: Control = node
+		_saved_mouse_filters.append({"node": c, "filter": c.mouse_filter})
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for ch in node.get_children():
+		_set_subtree_mouse_ignore(ch)
 
 func enter_edit_mode() -> void:
 	_edit_mode = true
-	_edit_banner.visible = true
+	_saved_mouse_filters.clear()
 	for key in _draggables:
 		var ctrl: Control = _draggables[key]
 		if not is_instance_valid(ctrl):
 			continue
-		_original_filters[key] = ctrl.mouse_filter
-		ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_set_subtree_mouse_ignore(ctrl)
 		ctrl.visible = true
 	_left_fire_btn.visible = true
 	_right_fire_btn.visible = true
@@ -429,65 +703,218 @@ func enter_edit_mode() -> void:
 	_mode_btn.visible = true
 	_bandage_btn.visible = true
 	_grenade_btn.visible = true
+	_use_btn.visible = true
+	_med_btn.visible = true
+	_boost_btn.visible = true
+	_crouch_btn.visible = true
+	_prone_btn.visible = true
+	_sit_btn.visible = true
+	_walk_btn.visible = true
+	_lean_l_btn.visible = true
+	_lean_r_btn.visible = true
+	_map_btn.visible = true
+
+	if _edit_overlay:
+		_edit_overlay.visible = true
+		_edit_overlay.queue_redraw()
+	if _edit_banner:
+		_edit_banner.visible = true
+	_select_edit_control("")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func exit_edit_mode() -> void:
 	_edit_mode = false
-	_edit_banner.visible = false
-	for key in _draggables:
-		var ctrl: Control = _draggables[key]
-		if not is_instance_valid(ctrl):
-			continue
-		ctrl.mouse_filter = _original_filters.get(key, Control.MOUSE_FILTER_STOP)
-		ctrl.modulate = Color(1, 1, 1, 1)
 	_drag_key = ""
 	_drag_touch_index = -1
+	_snap_guide_x = -1.0
+	_snap_guide_y = -1.0
+	if _edit_overlay:
+		_edit_overlay.visible = false
+	if _edit_banner:
+		_edit_banner.visible = false
+	for entry in _saved_mouse_filters:
+		var c: Control = entry.get("node")
+		if c and is_instance_valid(c):
+			c.mouse_filter = int(entry.get("filter", Control.MOUSE_FILTER_STOP))
+	_saved_mouse_filters.clear()
+	_save_layout()
+	if player:
+		sync_hud(player)
+		if player.has_method("refresh_input_mode"):
+			player.refresh_input_mode()
+
+func _reset_selected_control() -> void:
+	if _selected_key == "" or not _draggables.has(_selected_key):
+		return
+	var ctrl: Control = _draggables[_selected_key]
+	if is_instance_valid(ctrl):
+		_layout.erase(_selected_key)
+		_scales.erase(_selected_key)
+		_alphas.erase(_selected_key)
+		ctrl.position = DEFAULT_LAYOUT[_selected_key]
+		_apply_control_transform(_selected_key)
+	_select_edit_control(_selected_key)
+	_save_layout()
+	if _edit_overlay:
+		_edit_overlay.queue_redraw()
 
 func _reset_layout() -> void:
 	_layout.clear()
+	_scales.clear()
+	_alphas.clear()
+	SettingsManager.touch_hud_scale = 1.0
+	SettingsManager.touch_hud_opacity = 1.0
+	SettingsManager.save_settings()
 	for key in _draggables:
 		var ctrl: Control = _draggables[key]
 		if is_instance_valid(ctrl):
 			ctrl.position = DEFAULT_LAYOUT[key]
+			_apply_control_transform(key, 1.0, 1.0)
+	_select_edit_control("")
 	_save_layout()
+	if _edit_overlay:
+		_edit_overlay.queue_redraw()
 
 func _find_draggable_at(screen_pos: Vector2) -> String:
+	for i in range(_draggable_order.size() - 1, -1, -1):
+		var key: String = _draggable_order[i]
+		var ctrl: Control = _draggables.get(key)
+		if not is_instance_valid(ctrl) or not ctrl.visible:
+			continue
+		if ctrl.get_global_rect().grow(6.0).has_point(screen_pos):
+			return key
+	return ""
+
+func _draw_edit_overlay() -> void:
+	if not _edit_mode or not _edit_overlay:
+		return
+	var vp_sz := _edit_overlay.get_viewport_rect().size
+	_edit_overlay.draw_rect(Rect2(Vector2.ZERO, vp_sz), Color(0.01, 0.02, 0.05, 0.36))
+
+	# Alignment guidelines while dragging
+	if _drag_key != "":
+		if _snap_guide_x >= 0.0:
+			_edit_overlay.draw_line(Vector2(_snap_guide_x, 0), Vector2(_snap_guide_x, vp_sz.y), Color(0.25, 0.88, 1.0, 0.7), 1.5)
+		if _snap_guide_y >= 0.0:
+			_edit_overlay.draw_line(Vector2(0, _snap_guide_y), Vector2(vp_sz.x, _snap_guide_y), Color(0.25, 0.88, 1.0, 0.7), 1.5)
+
 	for key in _draggables:
 		var ctrl: Control = _draggables[key]
 		if not is_instance_valid(ctrl) or not ctrl.visible:
 			continue
-		if Rect2(ctrl.global_position, ctrl.size).has_point(screen_pos):
-			return key
-	return ""
+		var r: Rect2 = ctrl.get_global_rect().grow(2.0)
+		var is_sel: bool = (key == _selected_key)
+		var border_col: Color = UITheme.COL_GOLD if is_sel else Color(1.0, 1.0, 1.0, 0.28)
+		var width: float = 2.5 if is_sel else 1.0
+		_edit_overlay.draw_rect(r, border_col, false, width)
+		if is_sel:
+			# Corner brackets for crisp selection feedback
+			var arm := 7.0
+			var tl := r.position
+			var tr := Vector2(r.end.x, r.position.y)
+			var bl := Vector2(r.position.x, r.end.y)
+			var br := r.end
+			for pts in [
+				[tl + Vector2(0, arm), tl, tl + Vector2(arm, 0)],
+				[tr - Vector2(arm, 0), tr, tr + Vector2(0, arm)],
+				[bl - Vector2(0, arm), bl, bl + Vector2(arm, 0)],
+				[br - Vector2(arm, 0), br, br - Vector2(0, arm)]
+			]:
+				_edit_overlay.draw_polyline(PackedVector2Array(pts), UITheme.COL_GOLD.lightened(0.2), 2.5)
 
-func _unhandled_input(event: InputEvent) -> void:
+func _on_edit_overlay_input(event: InputEvent) -> void:
 	if not _edit_mode or not visible:
 		return
 
-	if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+	var is_touch: bool = event is InputEventScreenTouch and event.device != InputEvent.DEVICE_ID_EMULATION
+	var is_mouse_btn: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+	if is_touch or is_mouse_btn:
 		var pressed: bool = event.pressed
 		var pos: Vector2 = event.position
+		var idx: int = (event as InputEventScreenTouch).index if is_touch else -99
 		if pressed and _drag_key == "":
 			var hit := _find_draggable_at(pos)
 			if hit != "":
 				_drag_key = hit
-				_drag_touch_index = event.index if event is InputEventScreenTouch else 0
+				_drag_touch_index = idx
 				_drag_start_touch = pos
 				_drag_start_pos = _draggables[hit].position
-				_draggables[hit].modulate = Color(1.0, 0.95, 0.4, 1.0)
-				get_viewport().set_input_as_handled()
-		elif not pressed and _drag_key != "":
-			_draggables[_drag_key].modulate = Color(1, 1, 1, 1)
+				_select_edit_control(hit)
+			else:
+				_select_edit_control("")
+			_edit_overlay.accept_event()
+		elif not pressed and _drag_key != "" and idx == _drag_touch_index:
 			_layout[_drag_key] = _draggables[_drag_key].position
 			_save_layout()
 			_drag_key = ""
 			_drag_touch_index = -1
-			get_viewport().set_input_as_handled()
-	elif _drag_key != "" and (event is InputEventScreenDrag or event is InputEventMouseMotion):
-		var pos2: Vector2 = event.position
-		_draggables[_drag_key].position = _drag_start_pos + (pos2 - _drag_start_touch)
-		get_viewport().set_input_as_handled()
+			_snap_guide_x = -1.0
+			_snap_guide_y = -1.0
+			_edit_overlay.queue_redraw()
+			_edit_overlay.accept_event()
+		return
 
-func _make_fire_pad(key: String, sz: Vector2, is_left: bool, parent_hint: Control = null) -> Control:
+	var is_touch_drag: bool = event is InputEventScreenDrag and event.device != InputEvent.DEVICE_ID_EMULATION and (event as InputEventScreenDrag).index == _drag_touch_index
+	var is_mouse_drag: bool = event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _drag_touch_index == -99
+	if _drag_key != "" and (is_touch_drag or is_mouse_drag):
+		_move_dragged_control(event.position)
+		_edit_overlay.accept_event()
+
+func _move_dragged_control(screen_pos: Vector2) -> void:
+	var ctrl: Control = _draggables.get(_drag_key)
+	if not is_instance_valid(ctrl):
+		return
+	ctrl.position = _drag_start_pos + (screen_pos - _drag_start_touch)
+	_snap_guide_x = -1.0
+	_snap_guide_y = -1.0
+
+	if _snap_enabled:
+		var my_rect := ctrl.get_global_rect()
+		var my_center := my_rect.get_center()
+		var best_dx := 7.0
+		var best_dy := 7.0
+		var snap_dx := 0.0
+		var snap_dy := 0.0
+		for key in _draggables:
+			if key == _drag_key:
+				continue
+			var other: Control = _draggables[key]
+			if not is_instance_valid(other) or not other.visible:
+				continue
+			var oc := other.get_global_rect().get_center()
+			var dx := oc.x - my_center.x
+			if absf(dx) < best_dx:
+				best_dx = absf(dx)
+				snap_dx = dx
+				_snap_guide_x = oc.x
+			var dy := oc.y - my_center.y
+			if absf(dy) < best_dy:
+				best_dy = absf(dy)
+				snap_dy = dy
+				_snap_guide_y = oc.y
+		ctrl.position += Vector2(snap_dx, snap_dy)
+
+	# Clamp inside viewport so buttons never get lost off-screen
+	var vp_size := _edit_overlay.get_viewport_rect().size
+	var gr := ctrl.get_global_rect()
+	var margin := 6.0
+	var fix := Vector2.ZERO
+	if gr.position.x < margin:
+		fix.x = margin - gr.position.x
+	elif gr.end.x > vp_size.x - margin:
+		fix.x = (vp_size.x - margin) - gr.end.x
+	if gr.position.y < margin:
+		fix.y = margin - gr.position.y
+	elif gr.end.y > vp_size.y - margin:
+		fix.y = (vp_size.y - margin) - gr.end.y
+	ctrl.position += fix
+	if _drag_key == "stick":
+		_sync_sprint_badge_pos()
+	_edit_overlay.queue_redraw()
+
+# ================= fire pads & buttons =================
+
+func _make_fire_pad(key: String, sz: Vector2, is_left: bool) -> Control:
 	var pad := Control.new()
 	pad.position = _pos(key)
 	pad.size = sz
@@ -496,16 +923,17 @@ func _make_fire_pad(key: String, sz: Vector2, is_left: bool, parent_hint: Contro
 		var c := sz * 0.5
 		var rad: float = min(sz.x, sz.y) * 0.46
 		pad.draw_circle(c, rad, UITheme.COL_FIRE.darkened(0.3))
-		pad.draw_circle(c, rad, Color(UITheme.COL_FIRE.r, UITheme.COL_FIRE.g, UITheme.COL_FIRE.b, 0.4))
+		pad.draw_circle(c, rad, Color(UITheme.COL_FIRE.r, UITheme.COL_FIRE.g, UITheme.COL_FIRE.b, 0.42))
 		pad.draw_arc(c, rad, 0, TAU, 40, UITheme.COL_FIRE.lightened(0.25), 2.5)
 		pad.draw_arc(c, rad - 8.0, 0, TAU, 32, Color(1, 1, 1, 0.25), 1.0)
-		# Simple crosshair glyph instead of text, closer to PUBG's icon buttons
-		var gap := rad * 0.22
+		# Precision crosshair reticle + bullet silhouette inside
+		var gap := rad * 0.24
 		var arm := rad * 0.34
-		pad.draw_line(c + Vector2(-gap - arm, 0), c + Vector2(-gap, 0), Color(1, 1, 1, 0.9), 2.5)
-		pad.draw_line(c + Vector2(gap, 0), c + Vector2(gap + arm, 0), Color(1, 1, 1, 0.9), 2.5)
-		pad.draw_line(c + Vector2(0, -gap - arm), c + Vector2(0, -gap), Color(1, 1, 1, 0.9), 2.5)
-		pad.draw_line(c + Vector2(0, gap), c + Vector2(0, gap + arm), Color(1, 1, 1, 0.9), 2.5)
+		pad.draw_line(c + Vector2(-gap - arm, 0), c + Vector2(-gap, 0), Color(1, 1, 1, 0.92), 2.5)
+		pad.draw_line(c + Vector2(gap, 0), c + Vector2(gap + arm, 0), Color(1, 1, 1, 0.92), 2.5)
+		pad.draw_line(c + Vector2(0, -gap - arm), c + Vector2(0, -gap), Color(1, 1, 1, 0.92), 2.5)
+		pad.draw_line(c + Vector2(0, gap), c + Vector2(0, gap + arm), Color(1, 1, 1, 0.92), 2.5)
+		pad.draw_circle(c, rad * 0.09, Color(1, 0.92, 0.4, 0.95))
 	)
 	pad.gui_input.connect(func(event: InputEvent): _on_fire_pad_input(event, is_left))
 	return pad
@@ -515,33 +943,42 @@ func _on_fire_pad_input(event: InputEvent, is_left: bool) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			player.set_fire_held(true)
-			if not is_left and _fire_drag_index == -1:
+			if is_left:
+				if _left_fire_index == -1:
+					_left_fire_index = event.index
+			elif _fire_drag_index == -1:
 				_fire_drag_index = event.index
 				_fire_drag_last = event.position
+			player.set_fire_held(true)
 		else:
-			player.set_fire_held(false)
-			if not is_left and event.index == _fire_drag_index:
+			if is_left and event.index == _left_fire_index:
+				_left_fire_index = -1
+			elif not is_left and event.index == _fire_drag_index:
 				_fire_drag_index = -1
+			if _left_fire_index == -1 and _fire_drag_index == -1:
+				player.set_fire_held(false)
 	elif event is InputEventScreenDrag and not is_left and event.index == _fire_drag_index:
 		player.apply_look_delta((event.position - _fire_drag_last) * 1.4)
 		_fire_drag_last = event.position
 	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		player.set_fire_held(event.pressed)
-		if not is_left:
+		if is_left:
+			_left_fire_index = 0 if event.pressed else -1
+		else:
 			_fire_drag_index = 0 if event.pressed else -1
 			_fire_drag_last = event.position
+		player.set_fire_held(_left_fire_index != -1 or _fire_drag_index != -1)
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and not is_left and _fire_drag_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		player.apply_look_delta((event.position - _fire_drag_last) * 1.4)
 		_fire_drag_last = event.position
 
-func _add_tap_button(parent: Control, key: String, label: String, size: Vector2, accent: Color, on_press: Callable) -> Button:
+func _add_tap_button(parent: Control, key: String, icon_id: String, size: Vector2, accent: Color, on_press: Callable) -> Button:
 	var btn := Button.new()
-	btn.text = label
+	btn.text = ""
 	btn.position = _pos(key)
 	btn.size = size
 	btn.set_meta("corner", int(minf(size.x, size.y) * 0.5))
 	UITheme.apply_action_button(btn, accent, _corner(btn), 12)
+	_attach_icon_overlay(btn, icon_id)
 	btn.button_down.connect(func():
 		if not _edit_mode:
 			on_press.call()
@@ -550,11 +987,301 @@ func _add_tap_button(parent: Control, key: String, label: String, size: Vector2,
 	_register(key, btn)
 	return btn
 
+func _attach_icon_overlay(btn: Button, icon_id: String) -> Control:
+	var overlay := Control.new()
+	overlay.name = "IconOverlay"
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.set_meta("icon_id", icon_id)
+	btn.set_meta("icon_count", -1)
+	btn.set_meta("icon_active", false)
+	btn.set_meta("icon_prog", 0.0)
+	btn.set_meta("icon_prog_txt", "")
+	btn.set_meta("icon_overlay", overlay)
+	overlay.draw.connect(func(): _draw_button_icon(overlay, btn))
+	btn.add_child(overlay)
+	return overlay
+
+func _set_button_icon(btn: Button, icon_id: String, count: int = -1, active: bool = false, prog: float = 0.0, prog_txt: String = "") -> void:
+	if not btn or not is_instance_valid(btn):
+		return
+	var changed := false
+	if btn.get_meta("icon_id", "") != icon_id:
+		btn.set_meta("icon_id", icon_id)
+		changed = true
+	if int(btn.get_meta("icon_count", -1)) != count:
+		btn.set_meta("icon_count", count)
+		changed = true
+	if bool(btn.get_meta("icon_active", false)) != active:
+		btn.set_meta("icon_active", active)
+		changed = true
+	if absf(float(btn.get_meta("icon_prog", 0.0)) - prog) > 0.01:
+		btn.set_meta("icon_prog", prog)
+		changed = true
+	if btn.get_meta("icon_prog_txt", "") != prog_txt:
+		btn.set_meta("icon_prog_txt", prog_txt)
+		changed = true
+	if changed:
+		var ov: Control = btn.get_meta("icon_overlay", null)
+		if ov and is_instance_valid(ov):
+			ov.queue_redraw()
+
+# ================= vector icon renderer =================
+
+func _draw_button_icon(cnode: Control, btn: Button) -> void:
+	var sz: Vector2 = cnode.size
+	if sz.x <= 2.0 or sz.y <= 2.0:
+		return
+	var icon_id: String = str(btn.get_meta("icon_id", ""))
+	var count: int = int(btn.get_meta("icon_count", -1))
+	var active: bool = bool(btn.get_meta("icon_active", false))
+	var prog: float = float(btn.get_meta("icon_prog", 0.0))
+	var prog_txt: String = str(btn.get_meta("icon_prog_txt", ""))
+
+	var c: Vector2 = sz * 0.5
+	var r: float = minf(sz.x, sz.y) * 0.29
+	var col: Color = Color(1.0, 0.92, 0.45, 0.98) if active else Color(0.96, 0.97, 1.0, 0.94)
+	if count == 0:
+		col = Color(0.85, 0.88, 0.92, 0.42)
+	var dim := Color(col.r, col.g, col.b, col.a * 0.55)
+	var stroke := clampf(r * 0.16, 1.8, 2.8)
+
+	match icon_id:
+		"scope":
+			cnode.draw_arc(c, r * 0.78, 0, TAU, 28, col, stroke)
+			cnode.draw_circle(c, r * 0.15, UITheme.COL_GOLD if active else UITheme.COL_FIRE)
+			cnode.draw_line(c + Vector2(-r * 1.08, 0), c + Vector2(-r * 0.42, 0), col, stroke)
+			cnode.draw_line(c + Vector2(r * 0.42, 0), c + Vector2(r * 1.08, 0), col, stroke)
+			cnode.draw_line(c + Vector2(0, -r * 1.08), c + Vector2(0, -r * 0.42), col, stroke)
+			cnode.draw_line(c + Vector2(0, r * 0.42), c + Vector2(0, r * 1.08), col, stroke)
+		"jump":
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.68, -r * 0.05), c + Vector2(0, -r * 0.82), c + Vector2(r * 0.68, -r * 0.05)]), col, stroke + 0.4)
+			cnode.draw_line(c + Vector2(0, -r * 0.75), c + Vector2(0, r * 0.48), col, stroke + 0.2)
+			cnode.draw_line(c + Vector2(-r * 0.58, r * 0.78), c + Vector2(r * 0.58, r * 0.78), dim, stroke)
+		"stand":
+			cnode.draw_circle(c + Vector2(0, -r * 0.62), r * 0.24, col)
+			cnode.draw_line(c + Vector2(0, -r * 0.34), c + Vector2(0, r * 0.26), col, stroke + 0.5)
+			cnode.draw_line(c + Vector2(0, r * 0.26), c + Vector2(-r * 0.34, r * 0.86), col, stroke)
+			cnode.draw_line(c + Vector2(0, r * 0.26), c + Vector2(r * 0.34, r * 0.86), col, stroke)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.78, -r * 0.25), c + Vector2(-r * 0.55, -r * 0.62), c + Vector2(-r * 0.32, -r * 0.25)]), UITheme.COL_GOLD, 1.8)
+		"plane_jump":
+			cnode.draw_line(c + Vector2(-r * 0.8, -r * 0.55), c + Vector2(r * 0.8, -r * 0.55), dim, stroke + 0.5)
+			cnode.draw_line(c + Vector2(0, -r * 0.45), c + Vector2(0, r * 0.72), col, stroke)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.52, r * 0.25), c + Vector2(0, r * 0.82), c + Vector2(r * 0.52, r * 0.25)]), col, stroke)
+		"parachute":
+			cnode.draw_arc(c + Vector2(0, r * 0.05), r * 0.92, PI, TAU, 20, col, stroke + 0.4)
+			cnode.draw_line(c + Vector2(-r * 0.92, r * 0.05), c + Vector2(r * 0.92, r * 0.05), dim, 1.5)
+			var harness := c + Vector2(0, r * 0.78)
+			cnode.draw_line(c + Vector2(-r * 0.85, r * 0.05), harness, dim, 1.5)
+			cnode.draw_line(c + Vector2(0, r * 0.05), harness, dim, 1.5)
+			cnode.draw_line(c + Vector2(r * 0.85, r * 0.05), harness, dim, 1.5)
+			cnode.draw_circle(harness, r * 0.2, col)
+		"brake":
+			cnode.draw_arc(c, r * 0.62, 0, TAU, 24, col, stroke)
+			cnode.draw_arc(c, r * 0.92, -0.7, 0.7, 10, col, stroke)
+			cnode.draw_arc(c, r * 0.92, PI - 0.7, PI + 0.7, 10, col, stroke)
+			cnode.draw_line(c + Vector2(0, -r * 0.34), c + Vector2(0, r * 0.08), UITheme.COL_FIRE, stroke + 0.5)
+			cnode.draw_circle(c + Vector2(0, r * 0.34), r * 0.11, UITheme.COL_FIRE)
+		"swim_up":
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.6, -r * 0.05), c + Vector2(0, -r * 0.68), c + Vector2(r * 0.6, -r * 0.05)]), col, stroke)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.6, r * 0.42), c + Vector2(0, -r * 0.20), c + Vector2(r * 0.6, r * 0.42)]), col, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.85, r * 0.78), c + Vector2(r * 0.85, r * 0.78), UITheme.COL_UTILITY, 2.0)
+		"dive":
+			cnode.draw_line(c + Vector2(-r * 0.85, -r * 0.78), c + Vector2(r * 0.85, -r * 0.78), UITheme.COL_UTILITY, 2.0)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.6, -r * 0.42), c + Vector2(0, r * 0.20), c + Vector2(r * 0.6, -r * 0.42)]), col, stroke)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.6, r * 0.05), c + Vector2(0, r * 0.68), c + Vector2(r * 0.6, r * 0.05)]), col, stroke)
+		"crouch":
+			cnode.draw_circle(c + Vector2(r * 0.14, -r * 0.62), r * 0.23, col)
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(r * 0.06, -r * 0.34),
+				c + Vector2(-r * 0.26, r * 0.18),
+				c + Vector2(r * 0.26, r * 0.30),
+				c + Vector2(r * 0.22, r * 0.80)
+			]), col, stroke + 0.5)
+			cnode.draw_line(c + Vector2(-r * 0.26, r * 0.18), c + Vector2(-r * 0.52, r * 0.76), col, stroke)
+			cnode.draw_line(c + Vector2(r * 0.04, -r * 0.14), c + Vector2(r * 0.72, -r * 0.14), dim, stroke)
+		"prone":
+			cnode.draw_circle(c + Vector2(r * 0.46, -r * 0.12), r * 0.21, col)
+			cnode.draw_line(c + Vector2(-r * 0.88, r * 0.28), c + Vector2(r * 0.26, r * 0.24), col, stroke + 0.8)
+			cnode.draw_line(c + Vector2(r * 0.22, r * 0.14), c + Vector2(r * 0.88, r * 0.02), dim, 2.0)
+			cnode.draw_line(c + Vector2(r * 0.58, r * 0.10), c + Vector2(r * 0.58, r * 0.38), dim, 1.8)
+		"sit":
+			cnode.draw_circle(c + Vector2(-r * 0.12, -r * 0.65), r * 0.22, col)
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(-r * 0.15, -r * 0.38),
+				c + Vector2(-r * 0.18, r * 0.24),
+				c + Vector2(r * 0.40, r * 0.24),
+				c + Vector2(r * 0.40, r * 0.82)
+			]), col, stroke + 0.4)
+			cnode.draw_line(c + Vector2(-r * 0.48, r * 0.46), c + Vector2(r * 0.20, r * 0.46), dim, 1.8)
+		"headlight":
+			cnode.draw_arc(c + Vector2(-r * 0.2, 0), r * 0.56, PI * 0.5, PI * 1.5, 14, col, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.2, -r * 0.56), c + Vector2(-r * 0.2, r * 0.56), col, stroke)
+			for dy in [-0.42, 0.0, 0.42]:
+				cnode.draw_line(c + Vector2(r * 0.05, r * dy), c + Vector2(r * 0.92, r * (dy * 1.25)), UITheme.COL_GOLD if active else col, 2.0)
+		"walk":
+			# Staggered footprint soles
+			cnode.draw_circle(c + Vector2(-r * 0.34, r * 0.14), r * 0.22, col)
+			cnode.draw_circle(c + Vector2(-r * 0.34, r * 0.56), r * 0.16, col)
+			cnode.draw_circle(c + Vector2(r * 0.34, -r * 0.48), r * 0.22, col)
+			cnode.draw_circle(c + Vector2(r * 0.34, -r * 0.06), r * 0.16, col)
+		"lean_l", "lean_r":
+			var dir := -1.0 if icon_id == "lean_l" else 1.0
+			cnode.draw_circle(c + Vector2(dir * r * 0.32, -r * 0.48), r * 0.24, col)
+			cnode.draw_line(c + Vector2(0, r * 0.72), c + Vector2(dir * r * 0.28, -r * 0.18), col, stroke + 0.8)
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(dir * r * 0.45, -r * 0.78),
+				c + Vector2(dir * r * 0.88, -r * 0.44),
+				c + Vector2(dir * r * 0.45, -r * 0.10)
+			]), UITheme.COL_GOLD if active else UITheme.COL_UTILITY.lightened(0.3), 2.0)
+		"reload":
+			cnode.draw_arc(c, r * 0.72, -PI * 0.65, PI * 0.95, 22, col, stroke)
+			var tip := c + Vector2(cos(-PI * 0.65), sin(-PI * 0.65)) * (r * 0.72)
+			cnode.draw_colored_polygon(PackedVector2Array([
+				tip + Vector2(-3, -5), tip + Vector2(6, -1), tip + Vector2(0, 6)
+			]), col)
+			if prog > 0.0:
+				var rad_p: float = minf(sz.x, sz.y) * 0.44
+				cnode.draw_arc(c, rad_p, -PI * 0.5, -PI * 0.5 + TAU * clampf(prog, 0.0, 1.0), 32, UITheme.COL_GOLD, 3.0)
+				if prog_txt != "":
+					var f: Font = ThemeDB.fallback_font
+					cnode.draw_string(f, c + Vector2(-12, 5), prog_txt, HORIZONTAL_ALIGNMENT_CENTER, 24, 11, UITheme.COL_GOLD)
+			else:
+				cnode.draw_rect(Rect2(c + Vector2(-r * 0.12, -r * 0.24), Vector2(r * 0.24, r * 0.48)), dim)
+		"horn":
+			cnode.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-r * 0.72, -r * 0.22),
+				c + Vector2(-r * 0.30, -r * 0.22),
+				c + Vector2(r * 0.22, -r * 0.66),
+				c + Vector2(r * 0.22, r * 0.66),
+				c + Vector2(-r * 0.30, r * 0.22),
+				c + Vector2(-r * 0.72, r * 0.22)
+			]), col)
+			cnode.draw_arc(c + Vector2(r * 0.22, 0), r * 0.42, -0.75, 0.75, 10, col, 2.0)
+			cnode.draw_arc(c + Vector2(r * 0.22, 0), r * 0.72, -0.75, 0.75, 10, dim, 1.8)
+		"mode_auto":
+			for ox in [-r * 0.48, 0.0, r * 0.48]:
+				cnode.draw_rect(Rect2(c + Vector2(ox - r * 0.14, -r * 0.22), Vector2(r * 0.28, r * 0.84)), col)
+				cnode.draw_colored_polygon(PackedVector2Array([
+					c + Vector2(ox - r * 0.14, -r * 0.22),
+					c + Vector2(ox, -r * 0.72),
+					c + Vector2(ox + r * 0.14, -r * 0.22)
+				]), UITheme.COL_GOLD)
+		"mode_single":
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.18, -r * 0.22), Vector2(r * 0.36, r * 0.88)), col)
+			cnode.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-r * 0.18, -r * 0.22),
+				c + Vector2(0, -r * 0.78),
+				c + Vector2(r * 0.18, -r * 0.22)
+			]), UITheme.COL_GOLD)
+		"loot_drive":
+			cnode.draw_arc(c, r * 0.80, 0, TAU, 24, col, stroke + 0.4)
+			cnode.draw_circle(c, r * 0.20, col)
+			cnode.draw_line(c + Vector2(-r * 0.76, -r * 0.10), c + Vector2(r * 0.76, -r * 0.10), col, stroke)
+			cnode.draw_line(c, c + Vector2(0, r * 0.78), col, stroke)
+		"loot_exit":
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(r * 0.1, -r * 0.76),
+				c + Vector2(-r * 0.70, -r * 0.76),
+				c + Vector2(-r * 0.70, r * 0.76),
+				c + Vector2(r * 0.1, r * 0.76)
+			]), col, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.15, 0), c + Vector2(r * 0.78, 0), UITheme.COL_GOLD, stroke)
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(r * 0.42, -r * 0.38),
+				c + Vector2(r * 0.82, 0),
+				c + Vector2(r * 0.42, r * 0.38)
+			]), UITheme.COL_GOLD, stroke)
+		"loot_use":
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.68, r * 0.50), Vector2(r * 1.36, r * 1.12)), col, false, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.68, -r * 0.08), c + Vector2(r * 0.68, -r * 0.08), dim, 1.8)
+			cnode.draw_line(c + Vector2(0, -r * 0.50), c + Vector2(0, -r * 0.90), UITheme.COL_GOLD, stroke)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.32, -r * 0.66), c + Vector2(0, -r * 0.94), c + Vector2(r * 0.32, -r * 0.66)]), UITheme.COL_GOLD, stroke)
+		"med":
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.76, r * 0.52), Vector2(r * 1.52, r * 1.12)), col, false, stroke)
+			cnode.draw_arc(c + Vector2(0, -r * 0.52), r * 0.34, PI, TAU, 10, col, 2.0)
+			cnode.draw_line(c + Vector2(-r * 0.38, r * 0.04), c + Vector2(r * 0.38, r * 0.04), UITheme.COL_HEAL if count != 0 else col, stroke + 0.8)
+			cnode.draw_line(c + Vector2(0, -r * 0.32), c + Vector2(0, r * 0.40), UITheme.COL_HEAL if count != 0 else col, stroke + 0.8)
+		"bandage":
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.72, r * 0.34), Vector2(r * 1.44, r * 0.68)), col, false, stroke)
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.24, r * 0.24), Vector2(r * 0.48, r * 0.48)), dim)
+			cnode.draw_line(c + Vector2(-r * 0.16, 0), c + Vector2(r * 0.16, 0), UITheme.COL_HEAL if count != 0 else col, 2.0)
+			cnode.draw_line(c + Vector2(0, -r * 0.16), c + Vector2(0, r * 0.16), UITheme.COL_HEAL if count != 0 else col, 2.0)
+		"boost":
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.44, r * 0.68), Vector2(r * 0.88, r * 1.38)), col, false, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.26, -r * 0.84), c + Vector2(r * 0.26, -r * 0.84), col, stroke)
+			cnode.draw_polyline(PackedVector2Array([
+				c + Vector2(r * 0.10, -r * 0.46),
+				c + Vector2(-r * 0.22, r * 0.04),
+				c + Vector2(r * 0.18, r * 0.04),
+				c + Vector2(-r * 0.12, r * 0.50)
+			]), UITheme.COL_GOLD if count != 0 else col, 2.2)
+		"frag":
+			cnode.draw_circle(c + Vector2(0, r * 0.14), r * 0.54, col)
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.22, -r * 0.68), Vector2(r * 0.44, r * 0.34)), col)
+			cnode.draw_arc(c + Vector2(r * 0.34, -r * 0.52), r * 0.22, 0, TAU, 12, UITheme.COL_THROW, 1.8)
+		"smoke":
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.36, -r * 0.22), Vector2(r * 0.72, r * 0.96)), col, false, stroke)
+			cnode.draw_arc(c + Vector2(-r * 0.12, -r * 0.58), r * 0.24, PI * 0.4, PI * 1.8, 12, dim, 2.0)
+			cnode.draw_arc(c + Vector2(r * 0.18, -r * 0.78), r * 0.22, PI * 0.1, PI * 1.5, 12, col, 2.0)
+		"molotov":
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.36, -r * 0.05), Vector2(r * 0.72, r * 0.82)), col, false, stroke)
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.16, -r * 0.48), Vector2(r * 0.32, r * 0.44)), col)
+			cnode.draw_circle(c + Vector2(0, -r * 0.74), r * 0.22, UITheme.COL_FIRE)
+		"bag":
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.64, r * 0.48), Vector2(r * 1.28, r * 1.16)), col, false, stroke)
+			cnode.draw_arc(c + Vector2(0, -r * 0.48), r * 0.30, PI, TAU, 10, col, stroke)
+			cnode.draw_line(c + Vector2(-r * 0.64, -r * 0.05), c + Vector2(r * 0.64, -r * 0.05), dim, 1.8)
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.34, -r * 0.12), Vector2(r * 0.68, r * 0.40)), dim, false, 1.5)
+		"map":
+			var p1 := PackedVector2Array([c + Vector2(-r * 0.82, -r * 0.48), c + Vector2(-r * 0.26, -r * 0.66), c + Vector2(-r * 0.26, r * 0.52), c + Vector2(-r * 0.82, r * 0.68)])
+			var p2 := PackedVector2Array([c + Vector2(-r * 0.26, -r * 0.66), c + Vector2(r * 0.28, -r * 0.46), c + Vector2(r * 0.28, r * 0.70), c + Vector2(-r * 0.26, r * 0.52)])
+			var p3 := PackedVector2Array([c + Vector2(r * 0.28, -r * 0.46), c + Vector2(r * 0.82, -r * 0.66), c + Vector2(r * 0.82, r * 0.52), c + Vector2(r * 0.28, r * 0.70)])
+			cnode.draw_polyline(p1, col, 1.8)
+			cnode.draw_polyline(p2, col, 1.8)
+			cnode.draw_polyline(p3, col, 1.8)
+			cnode.draw_circle(c + Vector2(0, -r * 0.10), r * 0.22, UITheme.COL_GOLD)
+		"fists":
+			# Closed fist silhouette
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.58, r * 0.42), Vector2(r * 1.16, r * 0.84)), col, false, stroke)
+			for kx in [-r * 0.28, 0.0, r * 0.28]:
+				cnode.draw_line(c + Vector2(kx, -r * 0.42), c + Vector2(kx, -r * 0.05), col, 1.8)
+			cnode.draw_line(c + Vector2(-r * 0.44, r * 0.06), c + Vector2(r * 0.34, r * 0.06), dim, 2.0)
+			cnode.draw_rect(Rect2(c - Vector2(r * 0.34, -r * 0.42), Vector2(r * 0.68, r * 0.30)), col)
+		"settings":
+			cnode.draw_arc(c, r * 0.58, 0, TAU, 20, col, stroke + 0.5)
+			cnode.draw_circle(c, r * 0.24, col)
+			for i in range(8):
+				var ang := i * TAU / 8.0
+				cnode.draw_line(c + Vector2(cos(ang), sin(ang)) * (r * 0.62), c + Vector2(cos(ang), sin(ang)) * (r * 0.94), col, stroke + 0.4)
+		"menu":
+			for dy in [-r * 0.50, 0.0, r * 0.50]:
+				cnode.draw_line(c + Vector2(-r * 0.72, dy), c + Vector2(r * 0.72, dy), col, stroke + 0.4)
+		"layout":
+			# 4-way move arrows inside corner box (HUD customize icon)
+			cnode.draw_line(c + Vector2(-r * 0.72, 0), c + Vector2(r * 0.72, 0), col, 2.0)
+			cnode.draw_line(c + Vector2(0, -r * 0.72), c + Vector2(0, r * 0.72), col, 2.0)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.25, -r * 0.48), c + Vector2(0, -r * 0.78), c + Vector2(r * 0.25, -r * 0.48)]), col, 1.8)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.25, r * 0.48), c + Vector2(0, r * 0.78), c + Vector2(r * 0.25, r * 0.48)]), col, 1.8)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.48, -r * 0.25), c + Vector2(-r * 0.78, 0), c + Vector2(-r * 0.48, r * 0.25)]), col, 1.8)
+			cnode.draw_polyline(PackedVector2Array([c + Vector2(r * 0.48, -r * 0.25), c + Vector2(r * 0.78, 0), c + Vector2(r * 0.48, r * 0.25)]), col, 1.8)
+
+	# Compact corner count badge (numbers only, no text labels)
+	if count >= 0:
+		var badge_pos := Vector2(sz.x - 12.0, sz.y - 11.0)
+		var bg_col := Color(0.05, 0.07, 0.12, 0.88)
+		var fg_col := Color.WHITE if count > 0 else Color(1, 1, 1, 0.45)
+		cnode.draw_circle(badge_pos, 8.5, bg_col)
+		cnode.draw_arc(badge_pos, 8.5, 0, TAU, 16, col if count > 0 else dim, 1.2)
+		var f: Font = ThemeDB.fallback_font
+		var txt := str(count)
+		var tw := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		cnode.draw_string(f, badge_pos + Vector2(-tw * 0.5, 3.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, fg_col)
+
+# ================= weapon cards =================
+
 const WEAPON_CARD_SIZE := Vector2(124, 52)
 
-# Custom-drawn weapon card for primary slots: slot number, weapon label,
-# a simple silhouette glyph, mag/reserve ammo and fire-mode tag.
-# State is pushed in by sync_hud() via the "slot_state" meta.
 func _make_weapon_card(idx: int) -> Control:
 	var card := Control.new()
 	card.custom_minimum_size = WEAPON_CARD_SIZE
@@ -591,20 +1318,17 @@ func _draw_weapon_card(card: Control, idx: int) -> void:
 	var white := Color(1, 1, 1, 0.95)
 	var dim := Color(1, 1, 1, 0.45)
 
-	# Slot number badge (top-left)
 	card.draw_circle(Vector2(13, 13), 8.5, Color(accent.r, accent.g, accent.b, 0.85 if active else 0.4))
 	card.draw_string(font, Vector2(9, 18), str(idx + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0, 0, 0, 0.9))
 
 	if empty:
-		card.draw_string(font, Vector2(0, sz.y * 0.5 + 6), "EMPTY", HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, dim)
+		card.draw_string(font, Vector2(0, sz.y * 0.5 + 6), "---", HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, dim)
 		return
 
-	# Weapon label (top, next to badge)
 	var label: String = state.get("label", "?")
 	card.draw_string_outline(font, Vector2(26, 19), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color(0, 0, 0, 0.7))
 	card.draw_string(font, Vector2(26, 19), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent if active else white)
 
-	# Fire-mode tag (top-right) for weapons that support auto
 	var supports_auto := false
 	if player and wname in player.WEAPON_TABLE:
 		supports_auto = bool(player.WEAPON_TABLE[wname].get("auto", false))
@@ -612,15 +1336,11 @@ func _draw_weapon_card(card: Control, idx: int) -> void:
 		var tag := "AUTO" if state.get("auto", false) else "SGL"
 		card.draw_string(font, Vector2(0, 17), tag, HORIZONTAL_ALIGNMENT_RIGHT, sz.x - 8, 10, Color(UITheme.COL_THROW.r, UITheme.COL_THROW.g, UITheme.COL_THROW.b, 0.95))
 
-	# Weapon silhouette glyph (left half, bottom)
 	_draw_weapon_glyph(card, wname, Rect2(Vector2(8, 26), Vector2(sz.x * 0.45, 20)), white if active else Color(1, 1, 1, 0.7))
 
-	# Ammo: mag big, reserve small (bottom-right)
 	var mag: int = int(state.get("ammo", 0))
 	var res: int = int(state.get("reserve", 0))
-	var mag_col := white
-	if mag == 0:
-		mag_col = UITheme.COL_DANGER
+	var mag_col := UITheme.COL_DANGER if mag == 0 else white
 	var right_edge := sz.x - 8
 	var res_str := "/%d" % res
 	var res_w := font.get_string_size(res_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
@@ -631,7 +1351,6 @@ func _draw_weapon_card(card: Control, idx: int) -> void:
 	card.draw_string_outline(font, mag_pos, mag_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 3, Color(0, 0, 0, 0.7))
 	card.draw_string(font, mag_pos, mag_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, mag_col)
 
-# Very simple line-art silhouettes so cards are recognisable at a glance.
 func _draw_weapon_glyph(card: Control, wname: String, r: Rect2, col: Color) -> void:
 	var x := r.position.x
 	var y := r.position.y + r.size.y * 0.35
@@ -661,122 +1380,155 @@ func _draw_weapon_glyph(card: Control, wname: String, r: Rect2, col: Color) -> v
 			mag_h = 9.0
 	var body_start := x + (w * 0.22 if stock else 0.0)
 	var body_end := x + w * (1.0 - barrel_len * 0.5) if barrel_len > 0.0 else x + w
-	# stock
 	if stock:
 		card.draw_colored_polygon(PackedVector2Array([
 			Vector2(x, y + 1), Vector2(body_start, y - 1), Vector2(body_start, y + 5), Vector2(x, y + 7)
 		]), col)
-	# receiver
 	card.draw_rect(Rect2(Vector2(body_start, y - 2), Vector2(body_end - body_start, 6)), col)
-	# barrel
 	if barrel_len > 0.0:
 		card.draw_line(Vector2(body_end, y), Vector2(x + w, y), col, 2.0)
-	# magazine
 	if mag_h > 0.0:
 		var mx := body_start + (body_end - body_start) * 0.45
 		card.draw_rect(Rect2(Vector2(mx, y + 4), Vector2(4, mag_h)), col)
-	# grip
 	var gx := body_start + (body_end - body_start) * (0.15 if stock else 0.1)
 	card.draw_colored_polygon(PackedVector2Array([
 		Vector2(gx, y + 4), Vector2(gx + 4, y + 4), Vector2(gx + 2, y + 10), Vector2(gx - 2, y + 10)
 	]), col)
-	# scope
 	if scope:
 		var sx := body_start + (body_end - body_start) * 0.3
 		card.draw_rect(Rect2(Vector2(sx, y - 6), Vector2((body_end - body_start) * 0.5, 3)), col)
+
+# ================= per-frame HUD sync =================
 
 func sync_hud(p: Node) -> void:
 	if not visible or not p or _edit_mode:
 		return
 	var ms: int = p.move_state
 	var armed: bool = (p.current_weapon != "unarmed")
-	_left_fire_btn.visible = (ms == 3 and armed) # GROUND & armed
+	_left_fire_btn.visible = (ms == 3 and armed)
 	_right_fire_btn.visible = (ms == 3)
+
 	_scope_btn.visible = (ms == 3 and armed)
+	if _scope_btn.visible:
+		var scoped_on: bool = p.get("is_scoped") == true
+		UITheme.apply_action_button(_scope_btn, UITheme.COL_GOLD if scoped_on else UITheme.COL_UTILITY, _corner(_scope_btn), 12)
+		_set_button_icon(_scope_btn, "scope", -1, scoped_on)
+
 	_reload_btn.visible = (ms == 3 and armed) or ms == 4
-	_reload_btn.text = "HORN" if ms == 4 else "RLD"
-	_mode_btn.visible = (ms == 3 and p.current_weapon == "assault_rifle")
+	if ms == 4:
+		_set_button_icon(_reload_btn, "horn")
+	else:
+		var rtimer: float = float(p.get("_reload_timer")) if p.get("_reload_timer") != null else 0.0
+		var rmax: float = maxf(0.1, float(p.WEAPON_TABLE.get(p.current_weapon, {}).get("reload_time", 2.0)))
+		var rprog: float = clampf(1.0 - (rtimer / rmax), 0.02, 1.0) if rtimer > 0.0 else 0.0
+		var rtxt: String = "%.1f" % rtimer if rtimer > 0.0 else ""
+		_set_button_icon(_reload_btn, "reload", -1, rtimer > 0.0, rprog, rtxt)
+
+	var supports_auto: bool = bool(p.WEAPON_TABLE.get(p.current_weapon, {}).get("auto", false))
+	_mode_btn.visible = (ms == 3 and supports_auto)
 	if _mode_btn.visible:
-		_mode_btn.text = "AUTO" if p.fire_mode_auto.get("assault_rifle", true) else "SINGLE"
+		var is_auto: bool = p.fire_mode_auto.get(p.current_weapon, true)
+		_set_button_icon(_mode_btn, "mode_auto" if is_auto else "mode_single", -1, is_auto)
+
 	_bandage_btn.visible = (ms == 3)
-	if _sprint_lock_lbl:
+	_set_button_icon(_bandage_btn, "bandage", int(p.bandages))
+
+	if _sprint_lock_badge:
 		var locked_now: bool = p.get("auto_run") == true
-		if _sprint_lock_lbl.get_meta("locked", false) != locked_now:
-			_sprint_lock_lbl.set_meta("locked", locked_now)
-			_refresh_sprint_lock_label()
+		if _sprint_lock_badge.get_meta("locked", false) != locked_now:
+			_sprint_lock_badge.set_meta("locked", locked_now)
+			_refresh_sprint_lock_badge()
+
 	if _med_btn:
 		_med_btn.visible = (ms == 3 or ms == 5)
-		_med_btn.text = "MED:%d" % p.medkits
-	_bandage_btn.text = "BND:%d" % p.bandages
+		_set_button_icon(_med_btn, "med", int(p.medkits))
+
 	_grenade_btn.visible = (ms == 3)
-	_grenade_btn.text = "%s:%d" % [p.active_throwable.substr(0, 4).to_upper(), p.throwables.get(p.active_throwable, 0)]
+	var active_throw: String = str(p.active_throwable)
+	var throw_icon := "frag"
+	if active_throw.begins_with("smok"):
+		throw_icon = "smoke"
+	elif active_throw.begins_with("mol"):
+		throw_icon = "molotov"
+	_set_button_icon(_grenade_btn, throw_icon, int(p.throwables.get(active_throw, 0)))
+
 	if _boost_btn:
 		_boost_btn.visible = (ms == 3)
 		var en_c: int = int(p.get("energy_drinks")) if p.get("energy_drinks") != null else 0
 		var pk_c: int = int(p.get("painkillers")) if p.get("painkillers") != null else 0
-		_boost_btn.text = "BST:%d" % (en_c + pk_c)
+		_set_button_icon(_boost_btn, "boost", en_c + pk_c)
+
 	if _map_btn:
 		_map_btn.visible = true
 
 	if _crouch_btn:
-		_crouch_btn.visible = (ms == 3)
-		UITheme.apply_action_button(_crouch_btn, UITheme.COL_GOLD if p.get("is_crouching") == true else UITheme.COL_NEUTRAL, _corner(_crouch_btn), 12)
+		_crouch_btn.visible = (ms == 3 or ms == 5)
+		if ms == 5:
+			_set_button_icon(_crouch_btn, "dive")
+			UITheme.apply_action_button(_crouch_btn, UITheme.COL_UTILITY, _corner(_crouch_btn), 12)
+		else:
+			var cr_on: bool = p.get("is_crouching") == true
+			_set_button_icon(_crouch_btn, "crouch", -1, cr_on)
+			UITheme.apply_action_button(_crouch_btn, UITheme.COL_GOLD if cr_on else UITheme.COL_NEUTRAL, _corner(_crouch_btn), 12)
+
 	if _prone_btn:
 		_prone_btn.visible = (ms == 3)
-		UITheme.apply_action_button(_prone_btn, UITheme.COL_GOLD if p.get("is_proning") == true else UITheme.COL_NEUTRAL, _corner(_prone_btn), 12)
+		var pr_on: bool = p.get("is_proning") == true
+		_set_button_icon(_prone_btn, "prone", -1, pr_on)
+		UITheme.apply_action_button(_prone_btn, UITheme.COL_GOLD if pr_on else UITheme.COL_NEUTRAL, _corner(_prone_btn), 12)
+
 	if _sit_btn:
 		_sit_btn.visible = (ms == 3 or ms == 4)
 		if ms == 4:
-			_sit_btn.text = "LITE"
 			var l_on: bool = p.current_vehicle != null and is_instance_valid(p.current_vehicle) and p.current_vehicle.get("headlights_on") == true
+			_set_button_icon(_sit_btn, "headlight", -1, l_on)
 			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if l_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
 		else:
-			_sit_btn.text = "SIT"
-			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if p.get("is_sitting") == true else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
+			var sit_on: bool = p.get("is_sitting") == true
+			_set_button_icon(_sit_btn, "sit", -1, sit_on)
+			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if sit_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
+
 	if _walk_btn:
 		_walk_btn.visible = (ms == 3)
-		UITheme.apply_action_button(_walk_btn, UITheme.COL_GOLD if p.get("is_walking_slow") == true else UITheme.COL_NEUTRAL, _corner(_walk_btn), 12)
+		var wk_on: bool = p.get("is_walking_slow") == true
+		_set_button_icon(_walk_btn, "walk", -1, wk_on)
+		UITheme.apply_action_button(_walk_btn, UITheme.COL_GOLD if wk_on else UITheme.COL_NEUTRAL, _corner(_walk_btn), 12)
+
 	if _lean_l_btn:
 		_lean_l_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
 		var tl: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
+		_set_button_icon(_lean_l_btn, "lean_l", -1, tl < -0.5)
 		UITheme.apply_action_button(_lean_l_btn, UITheme.COL_GOLD if tl < -0.5 else UITheme.COL_UTILITY, _corner(_lean_l_btn), 12)
+
 	if _lean_r_btn:
 		_lean_r_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
 		var tl2: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
+		_set_button_icon(_lean_r_btn, "lean_r", -1, tl2 > 0.5)
 		UITheme.apply_action_button(_lean_r_btn, UITheme.COL_GOLD if tl2 > 0.5 else UITheme.COL_UTILITY, _corner(_lean_r_btn), 12)
 
 	var use_vis := false
 	match ms:
 		0: # PLANE
-			_jump_btn.text = "JUMP"
-			pass
+			_set_button_icon(_jump_btn, "plane_jump")
 		1: # FREEFALL
-			_jump_btn.text = "PULL"
-			pass
+			_set_button_icon(_jump_btn, "parachute")
 		2: # PARACHUTE
-			_jump_btn.text = "--"
 			_jump_btn.visible = false
 		4: # DRIVING
-			_jump_btn.text = "BRAKE"
-			_use_btn.text = "EXIT"
+			_set_button_icon(_jump_btn, "brake")
+			_set_button_icon(_use_btn, "loot_exit")
 			use_vis = true
 		5: # SWIMMING
-			_jump_btn.text = "UP"
-			_use_btn.text = "USE"
+			_set_button_icon(_jump_btn, "swim_up")
+			_set_button_icon(_use_btn, "loot_use")
 			use_vis = true
-			if _crouch_btn:
-				_crouch_btn.visible = true
-				_crouch_btn.text = "DIVE"
 		_: # GROUND
-			if _crouch_btn:
-				_crouch_btn.text = "CROUCH"
-			_jump_btn.text = "STAND" if (p.is_proning or p.is_crouching or p.get("is_sitting") == true) else "JUMP"
+			var crouched_or_low: bool = p.is_proning or p.is_crouching or p.get("is_sitting") == true
+			_set_button_icon(_jump_btn, "stand" if crouched_or_low else "jump")
 			if p._nearby_interactable and is_instance_valid(p._nearby_interactable):
 				if p._nearby_interactable.is_in_group("vehicle"):
-					_use_btn.text = "DRIVE"
+					_set_button_icon(_use_btn, "loot_drive")
 					use_vis = true
-			else:
-				pass
 
 	_use_btn.visible = use_vis
 	_sync_loot_list(p, ms)
@@ -801,12 +1553,15 @@ func sync_hud(p: Node) -> void:
 			card.set_meta("slot_state", state)
 			card.queue_redraw()
 
-	# Update fists button (slot 2, index 2 in _slot_btns)
 	if _slot_btns.size() >= 3:
-		var fists_b = _slot_btns[2]
+		var fists_b: Button = _slot_btns[2]
 		if is_instance_valid(fists_b):
+			var fists_active: bool = (p.active_slot == 2)
 			UITheme.apply_action_button(fists_b,
-				UITheme.COL_GOLD if p.active_slot == 2 else UITheme.COL_NEUTRAL, 20, 20)
+				UITheme.COL_GOLD if fists_active else UITheme.COL_NEUTRAL, 20, 14)
+			_set_button_icon(fists_b, "fists", -1, fists_active)
+
+# ================= thumbstick & camera look =================
 
 func _on_stick_input(event: InputEvent) -> void:
 	if not visible or _edit_mode:
@@ -838,10 +1593,9 @@ func _on_stick_input(event: InputEvent) -> void:
 
 func _update_stick(pos: Vector2) -> void:
 	var raw := pos - STICK_CENTER
-	# PUBG sprint lock: slide the thumb above the stick ring, release to lock.
 	_set_sprint_armed(raw.y < -STICK_RADIUS * 1.35 and absf(raw.x) < STICK_RADIUS * 0.9)
-	if _sprint_lock_lbl:
-		_sprint_lock_lbl.visible = raw.y < -STICK_RADIUS * 0.6 or _sprint_lock_armed or (player != null and player.get("auto_run") == true)
+	if _sprint_lock_badge:
+		_sprint_lock_badge.visible = raw.y < -STICK_RADIUS * 0.6 or _sprint_lock_armed or (player != null and player.get("auto_run") == true)
 	var delta := raw.limit_length(STICK_RADIUS)
 	_stick_knob.position = STICK_CENTER + delta - Vector2(20, 20)
 	if player:
@@ -850,13 +1604,23 @@ func _update_stick(pos: Vector2) -> void:
 func _on_look_input(event: InputEvent) -> void:
 	if not visible or _edit_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		return
-	if event is InputEventScreenTouch:
+	if event is InputEventScreenTouch and event.device != InputEvent.DEVICE_ID_EMULATION:
 		if event.pressed and _look_touch_index == -1:
 			_look_touch_index = event.index
 			_look_last_pos = event.position
 		elif not event.pressed and event.index == _look_touch_index:
 			_look_touch_index = -1
-	elif event is InputEventScreenDrag and event.index == _look_touch_index:
+	elif event is InputEventScreenDrag and event.device != InputEvent.DEVICE_ID_EMULATION and event.index == _look_touch_index:
+		if player:
+			player.apply_look_delta((event.position - _look_last_pos) * 1.4)
+		_look_last_pos = event.position
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_look_touch_index = -99
+			_look_last_pos = event.position
+		elif _look_touch_index == -99:
+			_look_touch_index = -1
+	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _look_touch_index == -99:
 		if player:
 			player.apply_look_delta((event.position - _look_last_pos) * 1.4)
 		_look_last_pos = event.position
@@ -868,22 +1632,23 @@ func _set_sprint_armed(on: bool) -> void:
 	if on == _sprint_lock_armed:
 		return
 	_sprint_lock_armed = on
-	_refresh_sprint_lock_label()
+	_refresh_sprint_lock_badge()
 
 func _release_sprint_lock() -> void:
 	if _sprint_lock_armed and player:
 		player.set("auto_run", true)
 	_sprint_lock_armed = false
-	_refresh_sprint_lock_label()
+	_refresh_sprint_lock_badge()
 
-func _refresh_sprint_lock_label() -> void:
-	if not _sprint_lock_lbl:
+func _refresh_sprint_lock_badge() -> void:
+	if not _sprint_lock_badge:
 		return
 	var locked: bool = player != null and player.get("auto_run") == true
 	var hot := _sprint_lock_armed or locked
-	_sprint_lock_lbl.visible = hot
-	_sprint_lock_lbl.text = "SPRINT LOCKED" if locked and not _sprint_lock_armed else "▲ SPRINT LOCK"
-	_sprint_lock_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD if hot else Color(1, 1, 1, 0.55))
+	_sprint_lock_badge.visible = hot
+	_sprint_lock_badge.queue_redraw()
+
+# ================= nearby loot list =================
 
 func _sync_loot_list(p: Node, ms: int) -> void:
 	if not _loot_list:
@@ -937,6 +1702,6 @@ func _make_loot_row(p: Node, crate: Node) -> Button:
 		if _edit_mode or not is_instance_valid(crate):
 			return
 		if p.pickup_crate(crate):
-			_loot_list_key = "" # force a refresh on next sync
+			_loot_list_key = ""
 	)
 	return btn
