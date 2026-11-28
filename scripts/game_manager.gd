@@ -115,6 +115,7 @@ func _ready() -> void:
 	match_ended.connect(_on_match_ended)
 	SettingsManager.apply_graphics(_get_scene_root())
 	_refresh_caches()
+	_apply_visibility_lod(_get_scene_root())
 	_show_app_flow()
 
 func set_graphics_preset(preset: String) -> void:
@@ -934,3 +935,36 @@ func get_safe_zone_info() -> Dictionary:
 		"next_center": next_zone_center,
 		"next_radius": next_zone_radius
 	}
+
+# ---------------- size-based draw distance (HLOD-lite) ----------------
+# The scene has ~2.6k MeshInstance3Ds (each vehicle ~120 parts, each character
+# ~20). Small parts become sub-pixel long before the camera's far plane, so
+# give every mesh a visibility range proportional to its world size. Godot's
+# range check is far cheaper than submitting the draw call.
+const LOD_RANGE_PER_METER := 60.0
+const LOD_MIN_RANGE := 40.0
+
+func _apply_visibility_lod(root_node: Node) -> void:
+	if not root_node:
+		return
+	var count := 0
+	var stack: Array = [root_node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		# Never cull combatants: a 0.4m head must stay visible at sniper range.
+		if n.is_in_group("bot") or n.is_in_group("player"):
+			continue
+		for c in n.get_children():
+			stack.append(c)
+		if n is MeshInstance3D and n.mesh and n.visible:
+			var mi: MeshInstance3D = n
+			if mi.visibility_range_end > 0.0:
+				continue
+			var world_aabb: AABB = mi.global_transform * mi.get_aabb()
+			var sz: float = world_aabb.size.length()
+			if sz >= 40.0:
+				continue # ground, lake, big buildings: leave to camera far + haze
+			mi.visibility_range_end = maxf(LOD_MIN_RANGE, sz * LOD_RANGE_PER_METER)
+			count += 1
+	if OS.is_debug_build():
+		print("LOD: visibility ranges applied to %d meshes" % count)

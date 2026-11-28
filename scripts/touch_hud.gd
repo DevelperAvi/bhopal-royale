@@ -526,12 +526,12 @@ func _on_fire_pad_input(event: InputEvent, is_left: bool) -> void:
 	elif event is InputEventScreenDrag and not is_left and event.index == _fire_drag_index:
 		player.apply_look_delta((event.position - _fire_drag_last) * 1.4)
 		_fire_drag_last = event.position
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		player.set_fire_held(event.pressed)
 		if not is_left:
 			_fire_drag_index = 0 if event.pressed else -1
 			_fire_drag_last = event.position
-	elif event is InputEventMouseMotion and not is_left and _fire_drag_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and not is_left and _fire_drag_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		player.apply_look_delta((event.position - _fire_drag_last) * 1.4)
 		_fire_drag_last = event.position
 
@@ -568,7 +568,7 @@ func _make_weapon_card(idx: int) -> Control:
 		var tapped := false
 		if event is InputEventScreenTouch and event.pressed:
 			tapped = true
-		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			tapped = true
 		if tapped:
 			player.select_slot(idx)
@@ -823,7 +823,7 @@ func _on_stick_input(event: InputEvent) -> void:
 				_release_sprint_lock()
 	elif event is InputEventScreenDrag and event.index == _stick_touch_index:
 		_update_stick(event.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		if event.pressed:
 			_stick_touch_index = 0
 			_update_stick(event.position)
@@ -833,7 +833,7 @@ func _on_stick_input(event: InputEvent) -> void:
 			if player:
 				player.set_touch_move(Vector2.ZERO)
 				_release_sprint_lock()
-	elif event is InputEventMouseMotion and _stick_touch_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _stick_touch_index == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		_update_stick(event.position)
 
 func _update_stick(pos: Vector2) -> void:

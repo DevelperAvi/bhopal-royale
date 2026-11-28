@@ -97,5 +97,18 @@ func _init() -> void:
 	else:
 		print("PASS nearby list + manual swap: %s" % [player.weapon_slots])
 
+	# 7) Regression: on phones the first finger becomes a fake mouse click
+	#    (DEVICE_ID_EMULATION). It must never pull the trigger.
+	player.set_fire_held(false)
+	var fake := InputEventMouseButton.new()
+	fake.device = InputEvent.DEVICE_ID_EMULATION
+	fake.button_index = MOUSE_BUTTON_LEFT
+	fake.pressed = true
+	player._unhandled_input(fake)
+	if player._fire_held:
+		push_error("FAIL emulated touch-click set the trigger"); ok = false
+	else:
+		print("PASS emulated touch-click does not fire")
+
 	print("RESULT: %s" % ("ALL PASS" if ok else "FAILURES"))
 	quit(0 if ok else 1)

@@ -1785,7 +1785,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			var touch_ui_on := _touch_hud != null and _touch_hud.visible
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and not touch_ui_on and event.pressed and not get_tree().paused:
+			# On phones Godot turns the first finger's touch into a fake mouse
+			# click (DEVICE_ID_EMULATION). Treating that as the trigger made the
+			# gun fire whenever the joystick was touched or released. Touch
+			# firing is handled only by the HUD fire pads.
+			if event.device == InputEvent.DEVICE_ID_EMULATION or touch_ui_on:
+				pass
+			elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and event.pressed and not get_tree().paused:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			else:
 				set_fire_held(event.pressed)
