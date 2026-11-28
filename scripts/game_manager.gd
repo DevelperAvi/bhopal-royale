@@ -106,6 +106,8 @@ func _ready() -> void:
 	safe_zone_radius = map_size * 0.5
 	zone_countdown = shrink_interval + 20.0
 	_load_map()
+	# Doors + breakable glass go in after the navmesh bake inside _load_map().
+	EnterableBuildings.add_fixtures(_get_scene_root())
 	await get_tree().physics_frame
 	if ResourceLoader.exists(REAL_MAP_PATH) and map_root:
 		BhopalMap.enhance_real_map(map_root, get_viewport().world_3d.direct_space_state, effective_max_props, effective_max_hero_interiors)

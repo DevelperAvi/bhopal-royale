@@ -21,6 +21,9 @@ const MIN_RECT := 0.85
 const MAX_HEIGHT := 12.0
 const MIN_SIDE := 4.0
 const GROUND_Y := -0.05 # top of GameManager's BaseGround box
+const WIN_W := 1.4
+const WIN_SILL := 1.0
+const WIN_TOP := 2.2
 
 # Converts eligible buildings under map_root. Returns world-space interior
 # floor points (one per converted building) for loot placement.
@@ -184,15 +187,34 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 
 	var dz: float = door_sign * (hb - t * 0.5)
 	var bz: float = -dz
-	boxes.append([Vector3(0, H * 0.5, bz), Vector3(ha * 2.0, H, t), false])                    # back wall
-	boxes.append([Vector3(-ha + t * 0.5, H * 0.5, 0), Vector3(t, H, hb * 2.0 - t * 2.0), false]) # left wall
-	boxes.append([Vector3(ha - t * 0.5, H * 0.5, 0), Vector3(t, H, hb * 2.0 - t * 2.0), false])  # right wall
 	var door_w: float = minf(DOOR_W, ha * 2.0 - 1.2)
-	var seg: float = (ha * 2.0 - door_w) * 0.5
-	boxes.append([Vector3(-(door_w * 0.5 + seg * 0.5), H * 0.5, dz), Vector3(seg, H, t), false])
-	boxes.append([Vector3(door_w * 0.5 + seg * 0.5, H * 0.5, dz), Vector3(seg, H, t), false])
 	var door_h: float = minf(DOOR_H, H - 0.4)
-	boxes.append([Vector3(0, (door_h + H) * 0.5, dz), Vector3(door_w, H - door_h, t), false])  # lintel
+	var win_h: float = WIN_TOP - WIN_SILL
+	var windows: Array = [] # [local centre, outward normal]
+
+	# Front (door) wall, plus side windows on long fronts.
+	var front_open: Array = [[0.0, door_w, 0.0, door_h]]
+	if ha * 2.0 >= 8.0:
+		for sx in [-1.0, 1.0]:
+			front_open.append([sx * ha * 0.55, WIN_W, WIN_SILL, WIN_TOP])
+			windows.append([Vector3(sx * ha * 0.55, WIN_SILL + win_h * 0.5, dz), Vector3(0, 0, 1)])
+	_wall(boxes, true, dz, -ha, ha, H, front_open)
+	# Back wall: one or two windows.
+	var back_open: Array = []
+	var back_xs: Array = [-ha * 0.5, ha * 0.5] if ha * 2.0 >= 9.0 else ([0.0] if ha * 2.0 >= 3.6 else [])
+	for wx in back_xs:
+		back_open.append([wx, WIN_W, WIN_SILL, WIN_TOP])
+		windows.append([Vector3(wx, WIN_SILL + win_h * 0.5, bz), Vector3(0, 0, -1)])
+	_wall(boxes, true, bz, -ha, ha, H, back_open)
+	# Side walls: one centred window each when long enough.
+	var side_len: float = hb * 2.0 - t * 2.0
+	for sx in [-1.0, 1.0]:
+		var xc: float = sx * (ha - t * 0.5)
+		var side_open: Array = []
+		if side_len >= 3.6:
+			side_open.append([0.0, WIN_W, WIN_SILL, WIN_TOP])
+			windows.append([Vector3(xc, WIN_SILL + win_h * 0.5, 0.0), Vector3(sx, 0, 0)])
+		_wall(boxes, false, xc, -hb + t, hb - t, H, side_open)
 	var in_x: float = ha * 2.0 - t * 2.0
 	var in_z: float = hb * 2.0 - t * 2.0
 	boxes.append([Vector3(0, 0.08, 0), Vector3(in_x, 0.16, in_z), true])                        # floor
@@ -221,6 +243,10 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	mi.add_to_group("enterable_building")
 	mi.set_meta("door_local", Vector3(0, 1.0, door_sign * hb)) # doorway centre on the outer face
 	mi.set_meta("half", Vector2(ha, hb))
+	# Fixtures are spawned after the navmesh bake (add_fixtures) so doors and
+	# glass don't cut doorways out of the bots' navigation.
+	mi.set_meta("door", {"hinge": Vector3(-door_w * 0.5, 0.0, dz), "width": door_w, "height": door_h})
+	mi.set_meta("windows", windows)
 	# StaticBody as a CHILD of the mesh so the trimesh-collision pass skips it.
 	var body := StaticBody3D.new()
 	mi.add_child(body)
@@ -232,6 +258,60 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 		cs.position = bx[0]
 		body.add_child(cs)
 	return mi
+
+# Appends wall boxes for a straight wall with rectangular openings.
+# along_x: wall runs along local X at z = fixed (else along Z at x = fixed).
+# openings: [centre_along, width, bottom, top] (bottom 0 = doorway).
+static func _wall(boxes: Array, along_x: bool, fixed: float, from: float, to: float, H: float, openings: Array) -> void:
+	openings.sort_custom(func(a, b): return a[0] < b[0])
+	var cur := from
+	for o in openings:
+		var o0: float = o[0] - o[1] * 0.5
+		var o1: float = o[0] + o[1] * 0.5
+		if o0 > cur + 0.01:
+			_seg(boxes, along_x, fixed, cur, o0, 0.0, H)
+		if o[2] > 0.01:
+			_seg(boxes, along_x, fixed, o0, o1, 0.0, o[2])
+		if o[3] < H - 0.01:
+			_seg(boxes, along_x, fixed, o0, o1, o[3], H)
+		cur = o1
+	if to > cur + 0.01:
+		_seg(boxes, along_x, fixed, cur, to, 0.0, H)
+
+static func _seg(boxes: Array, along_x: bool, fixed: float, a: float, b: float, y0: float, y1: float) -> void:
+	var mid := (a + b) * 0.5
+	if along_x:
+		boxes.append([Vector3(mid, (y0 + y1) * 0.5, fixed), Vector3(b - a, y1 - y0, WALL_T), false])
+	else:
+		boxes.append([Vector3(fixed, (y0 + y1) * 0.5, mid), Vector3(WALL_T, y1 - y0, b - a), false])
+
+# Spawns doors and breakable glass for every converted building, plus the
+# interaction overlay. Call AFTER the navmesh has been baked.
+static func add_fixtures(scene_root: Node) -> void:
+	var blds: Array = scene_root.get_tree().get_nodes_in_group("enterable_building")
+	if blds.is_empty():
+		return
+	var hud := BuildingInteractHUD.new()
+	hud.name = "BuildingInteractHUD"
+	# Deferred: this runs from GameManager._ready while the scene root is
+	# still adding its children, where a direct add_child() fails.
+	scene_root.add_child.call_deferred(hud)
+	for b in blds:
+		var xf: Transform3D = b.global_transform
+		var d: Dictionary = b.get_meta("door")
+		var door := BuildingDoor.new()
+		door.setup(d["width"], d["height"])
+		b.add_child(door)
+		door.position = d["hinge"]
+		hud.register_door(door)
+		for w in b.get_meta("windows"):
+			var glass := BreakableWindow.new()
+			glass.setup(Vector2(WIN_W, WIN_TOP - WIN_SILL), w[1])
+			b.add_child(glass)
+			glass.position = w[0]
+			hud.register_window(glass)
+	if OS.is_debug_build():
+		print("FIXTURES: %d doors, %d windows" % [hud.door_count(), hud.window_count()])
 
 # Adds one box; each face goes to the exterior surface if it lies on the
 # building's outer boundary (outer wall faces, roof top), otherwise to the

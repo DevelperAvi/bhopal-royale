@@ -49,5 +49,64 @@ func _init() -> void:
 	print("BUILDTEST tested=%d door_open=%d wall_solid=%d nav_inside=%d" % [tested, door_ok, wall_ok, nav_ok])
 	# One map-edge building sits on the perimeter wall, so allow a small margin.
 	var pass_all := tested > 0 and door_ok == tested and wall_ok >= int(tested * 0.95) and nav_ok >= int(tested * 0.9)
+
+	# ---- doors & windows ----
+	root.get_tree().paused = false # the lobby menu pauses the game; a match runs unpaused
+	var b0: Node3D = blds[0]
+	var door: BuildingDoor = null
+	var glass: Array = []
+	for c in b0.get_children():
+		if c is BuildingDoor:
+			door = c
+		elif c is BreakableWindow:
+			glass.append(c)
+	var fx_ok := door != null and glass.size() >= 1
+	print("FIXTEST building has door=%s windows=%d" % [door != null, glass.size()])
+	if fx_ok:
+		var xf0: Transform3D = b0.global_transform
+		var dl: Vector3 = b0.get_meta("door_local")
+		var out_p: Vector3 = xf0 * (dl + Vector3(0, 0, 3.0))
+		var in_p: Vector3 = xf0 * Vector3(0, 1.0, 0)
+		var h1 := space.intersect_ray(PhysicsRayQueryParameters3D.create(out_p, in_p))
+		var closed_blocks: bool = not h1.is_empty() and h1.collider is AnimatableBody3D
+		door.set_open(true)
+		for i in 40:
+			await physics_frame
+		var h2 := space.intersect_ray(PhysicsRayQueryParameters3D.create(out_p, in_p))
+		var open_clear: bool = h2.is_empty() or not (h2.collider is AnimatableBody3D)
+		var own_body: Node = door.get_child(0)
+		print("  dbg same_door=%s door_hinge=%s hit_at=%s out=%s in=%s" % [h2.get("collider") == own_body, door.global_position, h2.get("position"), out_p, in_p])
+		print("FIXTEST door closed_blocks=%s open_clear=%s" % [closed_blocks, open_clear])
+
+		var w: BreakableWindow = glass[0]
+		var n: Vector3 = w.outward_world()
+		var wp: Vector3 = w.global_position
+		var h3 := space.intersect_ray(PhysicsRayQueryParameters3D.create(wp + n * 2.0, wp - n * 2.0))
+		var glass_blocks: bool = not h3.is_empty() and h3.collider == w
+		w.take_damage(10.0)
+		for i in 3:
+			await physics_frame
+		var h4 := space.intersect_ray(PhysicsRayQueryParameters3D.create(wp + n * 2.0, wp - n * 2.0))
+		var shot_clears: bool = w.broken and (h4.is_empty() or h4.collider != w)
+		print("FIXTEST glass blocks=%s shot_breaks=%s" % [glass_blocks, shot_clears])
+
+		var player: Node3D = main.get_node("Player")
+		player.set("move_state", 3)
+		player.global_position = Vector3(wp.x, wp.y - 1.6, wp.z) + n * 1.2
+		var before := signf((player.global_position - wp).dot(n))
+		var w2: BreakableWindow = glass[glass.size() - 1]
+		if w2 != w:
+			n = w2.outward_world()
+			wp = w2.global_position
+			player.global_position = Vector3(wp.x, wp.y - 1.6, wp.z) + n * 1.2
+			before = signf((player.global_position - wp).dot(n))
+		w2.vault(player)
+		for i in 50:
+			await physics_frame
+		var after := signf((player.global_position - wp).dot(n))
+		var vaulted: bool = before > 0.0 and after < 0.0 and w2.broken and player.is_physics_processing()
+		print("FIXTEST vault inside=%s glass_broken=%s controls_back=%s" % [after < 0.0, w2.broken, player.is_physics_processing()])
+		fx_ok = closed_blocks and open_clear and glass_blocks and shot_clears and vaulted
+	pass_all = pass_all and fx_ok
 	print("RESULT: %s" % ("ALL PASS" if pass_all else "FAILURES"))
 	quit(0 if pass_all else 1)
