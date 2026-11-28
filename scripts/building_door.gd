@@ -35,6 +35,8 @@ func _ready() -> void:
 	# The hinge node stays still; the body itself rotates. AnimatableBody3D only
 	# syncs to physics when its OWN transform changes, not its parent's.
 	var body := AnimatableBody3D.new()
+	# Follow ANY transform change (incl. parents), not only its own local one.
+	body.sync_to_physics = false
 	_body = body
 	add_child(body)
 	var panel := Vector3(width - 0.04, height - 0.04, 0.08)

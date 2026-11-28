@@ -3,7 +3,13 @@ extends SceneTree
 func _init() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
 	root.add_child(main)
-	for i in 40:
+	# Wait for the staged world load (map, navmesh, fixtures, bots, loot).
+	var __gm: Node = main.get_node("GameManager")
+	var __waited := 0
+	while not __gm.get("world_ready") and __waited < 7200:
+		await process_frame
+		__waited += 1
+	for i in 10:
 		await physics_frame
 	root.get_tree().paused = false
 	var player: Node3D = main.get_node("Player")

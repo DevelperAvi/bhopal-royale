@@ -410,8 +410,11 @@ static func add_fixtures(scene_root: Node) -> void:
 		var d: Dictionary = b.get_meta("door")
 		var door := BuildingDoor.new()
 		door.setup(d["width"], d["height"])
-		b.add_child(door)
+		# Position BEFORE entering the tree: the door body is created in
+		# _ready and its physics transform must start in the doorway (it was
+		# left at the room centre as an invisible block).
 		door.position = d["hinge"]
+		b.add_child(door)
 		hud.register_door(door)
 		# Explicit navmesh link up each staircase: voxelisation of a narrow ramp
 		# in a tight room often leaves foot/top disconnected for bots.

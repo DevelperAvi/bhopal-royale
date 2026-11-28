@@ -5,7 +5,13 @@ extends SceneTree
 func _init() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
 	root.add_child(main)
-	for i in 40:
+	# Wait for the staged world load (map, navmesh, fixtures, bots, loot).
+	var __gm: Node = main.get_node("GameManager")
+	var __waited := 0
+	while not __gm.get("world_ready") and __waited < 7200:
+		await process_frame
+		__waited += 1
+	for i in 10:
 		await physics_frame
 	var space: PhysicsDirectSpaceState3D = main.get_viewport().world_3d.direct_space_state
 	var nav_map: RID = main.get_viewport().world_3d.navigation_map
@@ -38,7 +44,7 @@ func _init() -> void:
 		if not hit2.is_empty() and hit2.collider.get_parent() == b:
 			wall_ok += 1
 		else:
-			print("  wall-miss half=%s hit=%s" % [half, (str(hit2.collider.get_parent().name) + " d=%.1f" % side_out.distance_to(hit2.position)) if not hit2.is_empty() else "none"])
+			print("  wall-miss half=%s hit=%s cls=%s local=%s" % [half, (str(hit2.collider.get_parent().name) + " d=%.1f" % side_out.distance_to(hit2.position)) if not hit2.is_empty() else "none", (hit2.collider.get_parent().get_class() + "/" + str(hit2.collider.get_parent().get_script().get_global_name() if hit2.collider.get_parent().get_script() else "")) if not hit2.is_empty() else "", str((xf.affine_inverse() * hit2.position).snapped(Vector3(0.01,0.01,0.01))) if not hit2.is_empty() else ""])
 		# 3) navmesh path from outside the door to the room centre
 		var from := NavigationServer3D.map_get_closest_point(nav_map, outside)
 		var to := NavigationServer3D.map_get_closest_point(nav_map, xf * Vector3(0, 0.2, 0))
@@ -68,7 +74,11 @@ func _init() -> void:
 		var xf0: Transform3D = b0.global_transform
 		var dl: Vector3 = b0.get_meta("door_local")
 		var out_p: Vector3 = xf0 * (dl + Vector3(0, 0, 3.0))
-		var in_p: Vector3 = xf0 * Vector3(0, 1.0, 0)
+		# just inside the doorway (not the room centre) so we test the doorway itself
+		var in_p: Vector3 = xf0 * (dl + Vector3(0, 0, -0.8))
+		door.set_open(false) # bots may have opened it
+		for i in 40:
+			await physics_frame
 		var h1 := space.intersect_ray(PhysicsRayQueryParameters3D.create(out_p, in_p))
 		var closed_blocks: bool = not h1.is_empty() and h1.collider is AnimatableBody3D
 		door.set_open(true)

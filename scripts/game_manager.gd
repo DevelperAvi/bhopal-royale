@@ -105,25 +105,57 @@ func _ready() -> void:
 
 	safe_zone_radius = map_size * 0.5
 	zone_countdown = shrink_interval + 20.0
+	var bench_mode: bool = OS.is_debug_build() and FileAccess.file_exists("user://bench")
+
+	# Show the animated splash FIRST and load the world in stages behind it,
+	# with a frame between stages and the navmesh baked on a worker thread.
+	# (Before, ~20-25 s of loading ran before any UI existed, so phones sat on
+	# a frozen boot logo.) The splash only moves on once loading is finished.
+	if not bench_mode:
+		_show_app_flow()
+		_app_flow.begin_external_loading()
+	await get_tree().process_frame
+
+	_loading_progress(0.06, "LOADING BHOPAL 3D TERRAIN...")
+	await get_tree().process_frame
 	_load_map()
-	# Doors + breakable glass go in after the navmesh bake inside _load_map().
+	_loading_progress(0.30, "MAPPING STREETS & ROUTES FOR FIGHTERS...", 0.72)
+	var __bake_t0 := Time.get_ticks_msec()
+	await get_tree().process_frame
+	await _bake_navigation_async()
+	if OS.is_debug_build():
+		print("NAVBAKE took %.1f s" % ((Time.get_ticks_msec() - __bake_t0) / 1000.0))
+	# Doors + breakable glass go in after the navmesh bake.
+	_loading_progress(0.74, "FITTING DOORS & GLASS WINDOWS...")
+	await get_tree().process_frame
 	EnterableBuildings.add_fixtures(_get_scene_root())
 	await get_tree().physics_frame
+	_loading_progress(0.82, "DRESSING ROOFTOPS & STREETS...")
+	await get_tree().process_frame
 	if ResourceLoader.exists(REAL_MAP_PATH) and map_root:
 		BhopalMap.enhance_real_map(map_root, get_viewport().world_3d.direct_space_state, effective_max_props, effective_max_hero_interiors)
+	_loading_progress(0.88, "DEPLOYING FIGHTERS, VEHICLES & LOOT...")
+	await get_tree().process_frame
 	_ensure_bot_population()
 	_spawn_extra_vehicles()
 	_spawn_loot_crates()
 	_setup_zone_visual()
 	match_ended.connect(_on_match_ended)
+	_loading_progress(0.95, "TUNING GRAPHICS FOR YOUR DEVICE...")
+	await get_tree().process_frame
 	SettingsManager.apply_graphics(_get_scene_root())
 	_refresh_caches()
 	if not (OS.is_debug_build() and FileAccess.file_exists("user://bench_nolod")):
 		_apply_visibility_lod(_get_scene_root())
-	if OS.is_debug_build() and FileAccess.file_exists("user://bench"):
+	_loading_progress(1.0, "READY TO DROP")
+	world_ready = true
+	world_loaded.emit()
+	if OS.is_debug_build():
+		print("LOADING_DONE at %.1f s after engine start" % (Time.get_ticks_msec() / 1000.0))
+	if bench_mode:
 		_run_benchmark()
-	else:
-		_show_app_flow()
+	elif _app_flow and is_instance_valid(_app_flow):
+		_app_flow.finish_external_loading()
 
 func set_graphics_preset(preset: String) -> void:
 	SettingsManager.set_quality_preset(preset)
@@ -151,6 +183,7 @@ func _show_app_flow() -> void:
 	flow.process_mode = Node.PROCESS_MODE_ALWAYS
 	flow.game_manager = self
 	add_child(flow)
+	_app_flow = flow
 
 func begin_match(char_id: String, weapon_id: String = "", map_id: String = "bhopal_royale") -> void:
 	_apply_map_biome(map_id)
@@ -327,7 +360,25 @@ func _load_map() -> void:
 		nav_mesh.agent_height = 2.0
 		nav_mesh.agent_max_climb = 0.5
 		nav_region.navigation_mesh = nav_mesh
-		nav_region.bake_navigation_mesh(false)
+		_nav_region = nav_region
+
+# Navmesh bake on a worker thread (~12-15 s on the test phone) so the loading
+# splash keeps animating; returns when the bake has finished.
+func _bake_navigation_async() -> void:
+	if _nav_region == null or not is_instance_valid(_nav_region):
+		return
+	_nav_region.bake_navigation_mesh(true)
+	await _nav_region.bake_finished
+
+var _nav_region: NavigationRegion3D = null
+# True once the staged world load (map, navmesh, fixtures, bots, loot) is done.
+var world_ready := false
+signal world_loaded
+var _app_flow: AppFlow = null
+
+func _loading_progress(frac: float, text: String, creep_to: float = -1.0) -> void:
+	if _app_flow and is_instance_valid(_app_flow):
+		_app_flow.set_load_progress(frac, text, creep_to)
 
 func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 	# bhopal_real_map.glb only contains OSM buildings and a vegetation patch;

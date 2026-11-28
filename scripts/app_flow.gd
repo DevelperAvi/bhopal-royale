@@ -37,13 +37,13 @@ const MAPS := [
 
 const WEAPON_CATALOG := [
 	{"id": "", "title": "UNARMED DROP", "tag": "LOOT ON LANDING", "desc": "Drop empty-handed and scavenge weapons from Bhopal crates."},
-	{"id": "assault_rifle", "title": "M416 ASSAULT", "tag": "FULL-AUTO AR", "desc": "Balanced mid-range rifle with steady recoil & 30-rd mag."},
-	{"id": "sniper", "title": "AWM SNIPER", "tag": "BOLT-ACTION SR", "desc": "Extreme long-range precision rifle (250m) with lethal damage."},
-	{"id": "dmr", "title": "MINI-14 DMR", "tag": "MARKSMAN RIFLE", "desc": "Fast semi-auto precision fire for mid-to-long engagements."},
-	{"id": "smg", "title": "UMP45 SMG", "tag": "HIGH ROF SMG", "desc": "Rapid close-quarters shredder with snappy handling."},
-	{"id": "lmg", "title": "M249 LMG", "tag": "45-RD SQUAD MG", "desc": "Sustained suppression fire with large 45-round drum."},
-	{"id": "shotgun", "title": "S12K SHOTGUN", "tag": "7-PELLET CQB", "desc": "Devastating close-range room clearer inside buildings."},
-	{"id": "pistol", "title": "P92 TACTICAL", "tag": "SIDEARM", "desc": "Compact lightweight backup pistol with fast reload."}
+	{"id": "assault_rifle", "title": "TIGER AR-30", "tag": "FULL-AUTO AR", "desc": "Balanced mid-range rifle with steady recoil & 30-rd mag."},
+	{"id": "sniper", "title": "BHOJ SR-5", "tag": "BOLT-ACTION SR", "desc": "Extreme long-range precision rifle (250m) with lethal damage."},
+	{"id": "dmr", "title": "LAKE DMR-20", "tag": "MARKSMAN RIFLE", "desc": "Fast semi-auto precision fire for mid-to-long engagements."},
+	{"id": "smg", "title": "BAZAAR SMG-25", "tag": "HIGH ROF SMG", "desc": "Rapid close-quarters shredder with snappy handling."},
+	{"id": "lmg", "title": "NAWAB LMG-45", "tag": "45-RD SQUAD MG", "desc": "Sustained suppression fire with large 45-round drum."},
+	{"id": "shotgun", "title": "GALI SG-8", "tag": "7-PELLET CQB", "desc": "Devastating close-range room clearer inside buildings."},
+	{"id": "pistol", "title": "CHOWK P-12", "tag": "SIDEARM", "desc": "Compact lightweight backup pistol with fast reload."}
 ]
 
 const LOADING_TIPS := [
@@ -104,6 +104,7 @@ var _lobby_tier_icon: Control
 var _lobby_bp_lbl: Label
 var _lobby_season_lbl: Label
 var _lobby_avatar_bg: PanelContainer
+var _lobby_avatar_lbl: Label = null
 var _lobby_map_name_lbl: Label
 var _lobby_map_sub_lbl: Label
 var _lobby_map_thumb: Control
@@ -200,6 +201,45 @@ func _save_to_profile(mark_perms: bool = false) -> void:
 	if profile.has_method("save_profile"):
 		profile.call("save_profile")
 
+# ---------- real loading progress from GameManager ----------
+# GameManager now builds the world in stages behind the splash. It reports
+# progress here; the splash bar follows it (easing, plus a slow creep during
+# long single steps like the threaded navmesh bake) and only moves on to the
+# permission/login/lobby screens once loading has finished.
+var _ext_loading := false
+var _ext_done := false
+var _ext_target := 0.0
+var _ext_creep_to := -1.0
+var _ext_shown := 0.0
+var _ext_text := ""
+
+func begin_external_loading() -> void:
+	_ext_loading = true
+	_ext_done = false
+	_ext_target = 0.0
+	_ext_shown = 0.0
+
+func set_load_progress(frac: float, text: String, creep_to: float = -1.0) -> void:
+	_ext_target = maxf(_ext_target, clampf(frac, 0.0, 1.0))
+	_ext_creep_to = creep_to
+	if text != "":
+		_ext_text = text
+
+func finish_external_loading() -> void:
+	_ext_target = 1.0
+	_ext_done = true
+
+func _splash_progress(delta: float) -> float:
+	if not _ext_loading:
+		return clampf(_splash_elapsed / SPLASH_DURATION, 0.0, 1.0)
+	# Creep slowly toward creep_to while a long step runs, never past it.
+	if _ext_creep_to > _ext_target and not _ext_done:
+		_ext_target = minf(_ext_creep_to, _ext_target + delta * 0.03)
+	_ext_shown = lerpf(_ext_shown, _ext_target, minf(1.0, delta * 6.0))
+	if _ext_done and _ext_target >= 1.0 and _ext_shown > 0.995:
+		_ext_shown = 1.0
+	return _ext_shown
+
 func _has_saved_permissions() -> bool:
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
 	if not profile:
@@ -219,7 +259,7 @@ func _process(delta: float) -> void:
 			e["y"] = fmod(float(e["y"]) - float(e["spd"]) * delta + 1.0, 1.0)
 		if _splash_fx:
 			_splash_fx.queue_redraw()
-		var frac: float = clampf(_splash_elapsed / SPLASH_DURATION, 0.0, 1.0)
+		var frac: float = _splash_progress(delta)
 		_splash_bar.value = frac * 100.0
 		if _splash_pct_lbl:
 			_splash_pct_lbl.text = "%d%%" % int(frac * 100.0)
@@ -228,14 +268,18 @@ func _process(delta: float) -> void:
 			_splash_logo_rect.pivot_offset = _splash_logo_rect.size * 0.5
 			_splash_logo_rect.scale = Vector2(sc, sc)
 		var stage_txt := "INITIALIZING BHOPAL 3D TERRAIN..."
-		if frac > 0.78:
+		if _ext_loading and _ext_text != "":
+			stage_txt = _ext_text
+		elif frac > 0.78:
 			stage_txt = "PREPARING DROP ZONE..."
 		elif frac > 0.48:
 			stage_txt = "CALIBRATING BALLISTICS & GYRO SENSORS..."
 		elif frac > 0.22:
 			stage_txt = "LOADING LAKE CITY ARSENAL & FIGHTERS..."
-		_splash_label.text = stage_txt
-		if frac >= 1.0:
+		if _splash_label.text != stage_txt:
+			_splash_label.text = stage_txt
+		var ready_to_leave: bool = frac >= 1.0 and (not _ext_loading or _ext_done) and _splash_elapsed >= SPLASH_DURATION
+		if ready_to_leave:
 			if _has_saved_permissions():
 				if _has_saved_player_name():
 					_enter_lobby()
@@ -248,7 +292,7 @@ func _process(delta: float) -> void:
 		_load_elapsed += delta
 		var lfrac: float = clampf(_load_elapsed / LOADING_DURATION, 0.0, 1.0)
 		_load_bar.value = lfrac * 100.0
-		_load_status.text = "BOARDING C-130 TACTICAL TRANSPORT...  %d%%" % int(lfrac * 100.0)
+		_load_status.text = "BOARDING DROP PLANE...  %d%%" % int(lfrac * 100.0)
 		if _load_map_canvas:
 			_load_map_canvas.queue_redraw()
 		if lfrac >= 1.0:
@@ -258,7 +302,7 @@ func _process(delta: float) -> void:
 	if _lobby.visible:
 		_idle_time += delta
 		if _preview_model_root and is_instance_valid(_preview_model_root):
-			_preview_model_root.rotation.y = PI + _preview_yaw
+			_preview_model_root.rotation.y = _preview_yaw # rig already faces +Z (the camera); PI showed its back
 			if _preview_rig_parts.size() > 0:
 				var is_armed := selected_weapon_id != ""
 				Characters.animate(_preview_rig_parts, 0.0, 0.0, false, false, is_armed, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _idle_time)
@@ -335,7 +379,7 @@ func _panel_base(title_text: String, badge_text: String = "") -> Dictionary:
 		UITheme.apply_gold_text(title)
 		vbox.add_child(title)
 
-	return {"panel": panel, "vbox": vbox}
+	return {"panel": panel, "vbox": vbox, "box": box}
 
 func _draw_tactical_backdrop(canvas: Control, draw_embers: bool) -> void:
 	var sz := canvas.size
@@ -554,6 +598,8 @@ func _draw_perm_icon(cn: Control, kind: String) -> void:
 func _build_login() -> void:
 	var built := _panel_base("SOLDIER SIGN-IN", "BHOPAL ROYALE DEPLOYMENT")
 	_login = built["panel"]
+	# Sign-in has less content than the permission card: let it fit its content.
+	(built["box"] as Control).custom_minimum_size = Vector2(580, 0)
 	var vbox: VBoxContainer = built["vbox"]
 
 	var sub := Label.new()
@@ -582,13 +628,6 @@ func _build_login() -> void:
 	)
 	vbox.add_child(login_btn)
 
-	for provider in ["Google Play Games (Coming Soon)", "Facebook Connect (Coming Soon)"]:
-		var disabled_btn := Button.new()
-		disabled_btn.text = provider
-		disabled_btn.disabled = true
-		disabled_btn.custom_minimum_size = Vector2(0, 36)
-		UITheme.apply_action_button(disabled_btn, UITheme.COL_NEUTRAL, 10, 12)
-		vbox.add_child(disabled_btn)
 
 # ================= 4. pubg-style lobby =================
 
@@ -642,12 +681,16 @@ func _build_lobby() -> void:
 	av_sb.content_margin_top = 2
 	av_sb.content_margin_bottom = 2
 	_lobby_avatar_bg.add_theme_stylebox_override("panel", av_sb)
-	if _logo_tex:
-		var av := TextureRect.new()
-		av.texture = _logo_tex
-		av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		_lobby_avatar_bg.add_child(av)
+	# Player initial (the 44 px logo here was unreadable on phones).
+	_lobby_avatar_lbl = Label.new()
+	_lobby_avatar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_avatar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_avatar_lbl.add_theme_font_size_override("font_size", 26)
+	_lobby_avatar_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD)
+	_lobby_avatar_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_lobby_avatar_lbl.add_theme_constant_override("outline_size", 4)
+	_lobby_avatar_lbl.text = _initial(player_name)
+	_lobby_avatar_bg.add_child(_lobby_avatar_lbl)
 	prof_row.add_child(_lobby_avatar_bg)
 
 	var prof_info := VBoxContainer.new()
@@ -892,14 +935,26 @@ func _build_lobby() -> void:
 	spin_hint.anchor_top = 1.0
 	spin_hint.anchor_right = 0.5
 	spin_hint.anchor_bottom = 1.0
-	spin_hint.offset_left = -150.0
-	spin_hint.offset_right = 50.0
-	spin_hint.offset_top = -34.0
-	spin_hint.offset_bottom = -14.0
+	# Centred pill so it stays readable over the podium.
+	spin_hint.offset_left = -105.0
+	spin_hint.offset_right = 105.0
+	spin_hint.offset_top = -36.0
+	spin_hint.offset_bottom = -12.0
 	spin_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	spin_hint.text = "◀ DRAG FIGHTER 360° ▶"
-	spin_hint.add_theme_font_size_override("font_size", 11)
-	spin_hint.add_theme_color_override("font_color", Color(0.74, 0.82, 0.92, 0.7))
+	spin_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	spin_hint.text = "◀  DRAG TO ROTATE  ▶"
+	spin_hint.add_theme_font_size_override("font_size", 12)
+	spin_hint.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 0.92))
+	var hint_sb := StyleBoxFlat.new()
+	hint_sb.bg_color = Color(0.02, 0.04, 0.08, 0.72)
+	hint_sb.set_corner_radius_all(12)
+	hint_sb.border_width_left = 1
+	hint_sb.border_width_right = 1
+	hint_sb.border_width_top = 1
+	hint_sb.border_width_bottom = 1
+	hint_sb.border_color = Color(UITheme.COL_GOLD.r, UITheme.COL_GOLD.g, UITheme.COL_GOLD.b, 0.45)
+	spin_hint.add_theme_stylebox_override("normal", hint_sb)
+	spin_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby.add_child(spin_hint)
 
 	# ---- Right-Side PUBG Drawer ----
@@ -1019,12 +1074,13 @@ func _build_3d_lobby_stage() -> void:
 	top_dais.material_override = Characters._mat(Color(0.13, 0.16, 0.22), 0.45, 0.40)
 	_preview_viewport.add_child(top_dais)
 
+	# Thin gold rim (was a solid cylinder whose top painted a flat yellow disc).
 	var gold_ring := MeshInstance3D.new()
-	var gr_m := CylinderMesh.new()
-	gr_m.top_radius = 1.05
-	gr_m.bottom_radius = 1.05
-	gr_m.height = 0.02
-	gr_m.radial_segments = 32
+	var gr_m := TorusMesh.new()
+	gr_m.inner_radius = 1.0
+	gr_m.outer_radius = 1.07
+	gr_m.rings = 48
+	gr_m.ring_segments = 8
 	gold_ring.mesh = gr_m
 	gold_ring.position = Vector3(0.0, -0.005, 0.0)
 	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD, 0.2, 0.25, 0.65)
@@ -1052,11 +1108,11 @@ func _build_3d_lobby_stage() -> void:
 		_preview_viewport.add_child(st)
 
 	_preview_model_root = Node3D.new()
-	_preview_model_root.rotation.y = PI + _preview_yaw
+	_preview_model_root.rotation.y = _preview_yaw
 	_preview_viewport.add_child(_preview_model_root)
 
 	_preview_cam = Camera3D.new()
-	_preview_cam.position = Vector3(0.0, 1.24, 3.12)
+	_preview_cam.position = Vector3(0.0, 1.08, 3.9) # head + plume clear the season banner
 	_preview_cam.rotation_degrees = Vector3(-5.5, 0.0, 0.0)
 	_preview_cam.fov = 44.0
 	_preview_viewport.add_child(_preview_cam)
@@ -1145,6 +1201,8 @@ func _draw_map_thumbnail(cn: Control, map_id: String) -> void:
 		for bx in [0.18, 0.42, 0.66]:
 			cn.draw_rect(Rect2(sz.x * bx, sz.y * 0.24, sz.x * 0.16, sz.y * 0.54), Color(0.26, 0.32, 0.42))
 		cn.draw_rect(r, UITheme.COL_NEUTRAL, false, 1.5)
+	elif _draw_real_bhopal_map(cn):
+		pass
 	else:
 		# Bhopal Royale: Upper Lake left + Old Bhopal blocks right + flight line
 		cn.draw_rect(r, Color(0.14, 0.16, 0.12))
@@ -1558,6 +1616,8 @@ func _compute_rank_name(lvl: int, kills_tot: int) -> String:
 	return "SILVER"
 
 func _refresh_lobby_ui() -> void:
+	if _lobby_avatar_lbl:
+		_lobby_avatar_lbl.text = _initial(player_name)
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
 	var lvl: int = int(profile.get("level")) if profile != null else 1
 	var xp_val: int = int(profile.get("xp")) if profile != null else 0
@@ -1730,6 +1790,10 @@ func _draw_loading_flight_map() -> void:
 	var t := clampf(_load_elapsed / LOADING_DURATION, 0.0, 1.0)
 	var p0 := Vector2(8.0, sz.y * 0.76)
 	var p1 := Vector2(sz.x - 8.0, sz.y * 0.22)
+	var corr: Array = _flight_corridor(_load_map_canvas)
+	if not corr.is_empty():
+		p0 = corr[0]
+		p1 = corr[1]
 	var pos := p0.lerp(p1, t)
 	var fwd := (p1 - p0).normalized()
 	var right := Vector2(-fwd.y, fwd.x)
@@ -1753,7 +1817,7 @@ func _on_start_match() -> void:
 	if selected_weapon_id != "" and Player.WEAPON_TABLE.has(selected_weapon_id):
 		w_label = Player.WEAPON_TABLE[selected_weapon_id]["label"]
 	_load_map_title.text = "DEPLOYING TO %s" % map_name
-	_load_brief_label.text = "%s  •  OUTFIT: %s  •  LOADOUT: %s  •  GYRO ACTIVE" % [player_name, cdata["display_name"], w_label]
+	_load_brief_label.text = "%s  •  OUTFIT: %s  •  LOADOUT: %s%s" % [player_name, cdata["display_name"], w_label, "  •  GYRO ON" if SettingsManager.gyro_enabled else ""]
 	_load_tip_label.text = LOADING_TIPS[randi() % LOADING_TIPS.size()]
 	_load_elapsed = 0.0
 	_loading_active = true
@@ -1766,3 +1830,59 @@ func _launch_match_now() -> void:
 	if game_manager and game_manager.has_method("begin_match"):
 		game_manager.begin_match(selected_character_id, selected_weapon_id, selected_map_id)
 	queue_free()
+
+static func _initial(n: String) -> String:
+	var s := n.strip_edges()
+	return s.substr(0, 1).to_upper() if s != "" else "?"
+
+# Real Bhopal Royale map from the loaded world: ground, the Upper Lake
+# swimming zone, every enterable building footprint (rotated), a dashed
+# flight corridor and the playable border. Same orientation as the minimap
+# (world X -> right, world Z -> down). Returns false if the world isn't ready.
+func _draw_real_bhopal_map(cn: Control) -> bool:
+	var blds: Array = get_tree().get_nodes_in_group("enterable_building")
+	if blds.is_empty():
+		return false
+	var sz := cn.size
+	var msize: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var half_w: float = msize * 0.65 # perimeter walls
+	var side: float = minf(sz.x, sz.y) - 8.0
+	var scale: float = side / (half_w * 2.0)
+	var origin := sz * 0.5
+	var to_cn := func(wx: float, wz: float) -> Vector2:
+		return origin + Vector2(wx, wz) * scale
+	cn.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.04, 0.06, 0.09))
+	var map_rect := Rect2(to_cn.call(-half_w, -half_w), Vector2(half_w * 2.0, half_w * 2.0) * scale)
+	cn.draw_rect(map_rect, Color(0.17, 0.24, 0.15))
+	# Upper Lake (same rectangle as the swimming zone)
+	var lake := Rect2(-msize * 0.48 - 148.0, 120.0 - 415.0, 296.0, 830.0)
+	var lake_r := Rect2(to_cn.call(lake.position.x, lake.position.y), lake.size * scale).intersection(map_rect)
+	cn.draw_rect(lake_r, Color(0.10, 0.36, 0.58))
+	# Buildings
+	var bcol := Color(0.72, 0.64, 0.48)
+	for b in blds:
+		if not is_instance_valid(b):
+			continue
+		var hv: Vector2 = b.get_meta("half", Vector2(4, 4))
+		var xf: Transform3D = b.global_transform
+		var pts := PackedVector2Array()
+		for c in [Vector3(-hv.x, 0, -hv.y), Vector3(hv.x, 0, -hv.y), Vector3(hv.x, 0, hv.y), Vector3(-hv.x, 0, hv.y)]:
+			var w: Vector3 = xf * c
+			pts.append(to_cn.call(w.x, w.z))
+		cn.draw_colored_polygon(pts, bcol)
+	# Flight corridor across the map
+	var corr: Array = _flight_corridor(cn)
+	cn.draw_dashed_line(corr[0], corr[1], UITheme.COL_GOLD, 1.5, 4.0)
+	cn.draw_rect(map_rect, UITheme.COL_GOLD, false, 1.5)
+	return true
+
+# Canvas endpoints of the drawn flight corridor (empty if no real map yet).
+func _flight_corridor(cn: Control) -> Array:
+	if get_tree().get_nodes_in_group("enterable_building").is_empty():
+		return []
+	var sz := cn.size
+	var msize: float = float(game_manager.get("map_size")) if game_manager and game_manager.get("map_size") != null else 1000.0
+	var half_w: float = msize * 0.65
+	var scale: float = (minf(sz.x, sz.y) - 8.0) / (half_w * 2.0)
+	var origin := sz * 0.5
+	return [origin + Vector2(-half_w, half_w * 0.55) * scale, origin + Vector2(half_w, -half_w * 0.55) * scale]
