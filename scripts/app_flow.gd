@@ -107,6 +107,7 @@ var _lobby_avatar_bg: PanelContainer
 var _lobby_avatar_lbl: Label = null
 var _lobby_last_panel: PanelContainer = null
 var _lobby_last_lbl: Label = null
+var _nameplate: Control = null
 var _lobby_map_name_lbl: Label
 var _lobby_map_sub_lbl: Label
 var _lobby_map_thumb: Control
@@ -940,6 +941,7 @@ func _build_lobby() -> void:
 
 	# ---- Fighter nameplate under the podium (fighter • perk • drop weapon) ----
 	var nameplate := PanelContainer.new()
+	_nameplate = nameplate
 	nameplate.anchor_left = 0.5
 	nameplate.anchor_right = 0.5
 	nameplate.anchor_top = 1.0
@@ -1278,6 +1280,8 @@ func _toggle_drawer(tab_id: String) -> void:
 		_drawer_tab = tab_id
 		_drawer_panel.visible = true
 		_populate_drawer(tab_id)
+	if _nameplate:
+		_nameplate.visible = _drawer_tab == "" # the drawer would cover it
 	for tid in _nav_buttons:
 		var b: Button = _nav_buttons[tid]
 		UITheme.apply_action_button(b, UITheme.COL_GOLD if tid == _drawer_tab else UITheme.COL_NEUTRAL, 10, 13)
