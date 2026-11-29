@@ -2378,6 +2378,7 @@ func _build_online_panel() -> void:
 	_online_live_box.add_child(code_row)
 	var make_code_btn := Button.new()
 	make_code_btn.text = "CREATE CODE"
+	make_code_btn.custom_minimum_size = Vector2(118, 30)
 	UITheme.apply_action_button(make_code_btn, UITheme.COL_GOLD, 7, 11)
 	make_code_btn.pressed.connect(func():
 		if O:
@@ -2403,6 +2404,7 @@ func _build_online_panel() -> void:
 	join_code_row.add_child(_code_join_edit)
 	var join_code_btn := Button.new()
 	join_code_btn.text = "JOIN BY CODE"
+	join_code_btn.custom_minimum_size = Vector2(118, 30)
 	UITheme.apply_action_button(join_code_btn, UITheme.COL_UTILITY, 7, 11)
 	join_code_btn.pressed.connect(func():
 		if O and _code_join_edit.text.strip_edges() != "":
@@ -2425,6 +2427,7 @@ func _build_online_panel() -> void:
 	add_row.add_child(_friend_add_edit)
 	var add_btn := Button.new()
 	add_btn.text = "ADD"
+	add_btn.custom_minimum_size = Vector2(62, 30)
 	UITheme.apply_action_button(add_btn, UITheme.COL_GOLD, 7, 12)
 	add_btn.pressed.connect(func():
 		if O and _friend_add_edit.text.strip_edges() != "":
@@ -2519,6 +2522,7 @@ func _friend_row(fr: Dictionary) -> Control:
 	var nm := Label.new()
 	nm.text = str(fr.get("name", "?"))
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.clip_text = true
 	nm.add_theme_font_size_override("font_size", 12)
 	nm.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	row.add_child(nm)
@@ -2534,6 +2538,7 @@ func _friend_row(fr: Dictionary) -> Control:
 	if state == 2: # incoming request
 		var acc := Button.new()
 		acc.text = "ACCEPT"
+		acc.custom_minimum_size = Vector2(84, 30)
 		UITheme.apply_action_button(acc, UITheme.COL_GOLD, 6, 10)
 		acc.pressed.connect(func():
 			if O: await O.add_friend(str(fr.get("name")))
@@ -2548,6 +2553,7 @@ func _friend_row(fr: Dictionary) -> Control:
 	else: # mutual friend
 		var inv := Button.new()
 		inv.text = "INVITE"
+		inv.custom_minimum_size = Vector2(84, 30)
 		UITheme.apply_action_button(inv, UITheme.COL_UTILITY, 6, 10)
 		inv.pressed.connect(func():
 			if O: await O.invite(str(fr.get("user_id"))))

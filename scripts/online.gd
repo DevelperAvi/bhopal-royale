@@ -45,8 +45,8 @@ func online() -> bool:
 # username + password, mapped to a synthetic unique email behind the scenes.
 func login(user: String, password: String, create: bool) -> bool:
 	user = user.strip_edges()
-	if user.length() < 3 or password.length() < 4:
-		notice.emit("Username 3+ and password 4+ characters")
+	if user.length() < 3 or password.length() < 8:
+		notice.emit("Username 3+ and password 8+ characters")
 		return false
 	if client == null:
 		notice.emit("Online service unavailable")
