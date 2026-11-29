@@ -259,7 +259,7 @@ func _update_start_button(delta: float) -> void:
 			want = "WAITING FOR HOST…"
 			lock = true
 		elif NetSession.hosting():
-			want = "START LAN MATCH  ▸▸"
+			want = "START ONLINE MATCH  ▸▸"
 		if _start_btn.text != want:
 			_start_btn.text = want
 		if _start_btn.disabled != lock:
@@ -854,6 +854,7 @@ func _build_lobby() -> void:
 	launch_col.add_theme_constant_override("separation", 8)
 	_lobby.add_child(launch_col)
 	_build_lan_panel()
+	_build_online_panel()
 	_party_ui = PartyUI.new() # nearby players, invites, party on the stage
 	_lobby.add_child(_party_ui)
 
@@ -2154,7 +2155,7 @@ func _build_lan_panel() -> void:
 	col.add_theme_constant_override("separation", 6)
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "LAN PLAY  •  same Wi-Fi"
+	title.text = "ONLINE PLAY  •  port %d" % NetSession.PORT
 	title.add_theme_font_size_override("font_size", 12)
 	UITheme.apply_gold_text(title)
 	col.add_child(title)
@@ -2162,7 +2163,7 @@ func _build_lan_panel() -> void:
 	row.add_theme_constant_override("separation", 6)
 	col.add_child(row)
 	_lan_ip_edit = LineEdit.new()
-	_lan_ip_edit.placeholder_text = "Host IP e.g. 192.168.1.5"
+	_lan_ip_edit.placeholder_text = "Host address or invite code"
 	_lan_ip_edit.custom_minimum_size = Vector2(170, 34)
 	_lan_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lan_ip_edit.add_theme_font_size_override("font_size", 13)
@@ -2187,6 +2188,8 @@ func _build_lan_panel() -> void:
 	_lan_status.text = "Offline — play solo or host / join a friend"
 	_lan_status.add_theme_font_size_override("font_size", 11)
 	_lan_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
+	_lan_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lan_status.custom_minimum_size = Vector2(336, 0)
 	col.add_child(_lan_status)
 	# Team mode: host picks, everyone sees it.
 	var mode_row := HBoxContainer.new()
@@ -2217,16 +2220,16 @@ func _build_lan_panel() -> void:
 		NetSession.I.mode_changed.connect(_refresh_lan_mode)
 
 var _lan_mode_btns: Dictionary = {}
+var _mode_line: Label = null
 
 # Highlight the current mode; only the host (or nobody, offline) may change it.
-var _mode_line: Label = null
 func _refresh_lan_mode() -> void:
 	if NetSession.I == null:
 		return
-	var cur: int = NetSession.I.team_size
-	var locked := NetSession.active() and not NetSession.hosting()
 	if _mode_line and is_instance_valid(_mode_line):
 		_mode_line.text = "CLASSIC  •  %s  •  %d FIGHTERS" % [NetSession.I.mode_text(), NetSession.MATCH_SIZE]
+	var cur: int = NetSession.I.team_size
+	var locked := NetSession.active() and not NetSession.hosting()
 	for ts in _lan_mode_btns:
 		var b: Button = _lan_mode_btns[ts]
 		if not is_instance_valid(b):
@@ -2263,3 +2266,293 @@ func _lan_auto_tick(_delta: float) -> void:
 			return
 	if NetSession._auto_host_flag() and not NetSession.active():
 		NetSession.I.host()
+
+# ---------------- online accounts, friends & invites ----------------
+const INVITE_ADDR_PATH := "user://invite_addr.txt"
+
+var _online_panel: PanelContainer = null
+var _online_status: Label = null
+var _online_user_edit: LineEdit = null
+var _online_pass_edit: LineEdit = null
+var _online_auth_row: Control = null
+var _online_live_box: Control = null
+var _online_addr_edit: LineEdit = null
+var _friend_add_edit: LineEdit = null
+var _friends_list: VBoxContainer = null
+var _invite_popup: Control = null
+var _invite_popup_lbl: Label = null
+var _invite_pending_addr := ""
+
+func _saved_invite_addr() -> String:
+	if FileAccess.file_exists(INVITE_ADDR_PATH):
+		var f := FileAccess.open(INVITE_ADDR_PATH, FileAccess.READ)
+		if f:
+			return f.get_as_text().strip_edges()
+	return ""
+
+func _build_online_panel() -> void:
+	var O := get_node_or_null("/root/Online")
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.position = Vector2(-388, 140)
+	panel.custom_minimum_size = Vector2(368, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.05, 0.09, 0.86)
+	sb.set_corner_radius_all(10)
+	sb.border_width_left = 3
+	sb.border_color = UITheme.COL_GOLD
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", sb)
+	_online_panel = panel
+	_lobby.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	panel.add_child(col)
+
+	var title := Label.new()
+	title.text = "FRIENDS & INVITES"
+	title.add_theme_font_size_override("font_size", 12)
+	UITheme.apply_gold_text(title)
+	col.add_child(title)
+
+	# --- not-logged-in: username + password ---
+	_online_auth_row = VBoxContainer.new()
+	(_online_auth_row as VBoxContainer).add_theme_constant_override("separation", 5)
+	col.add_child(_online_auth_row)
+	_online_user_edit = LineEdit.new()
+	_online_user_edit.placeholder_text = "Username"
+	_online_user_edit.custom_minimum_size = Vector2(0, 32)
+	_online_auth_row.add_child(_online_user_edit)
+	_online_pass_edit = LineEdit.new()
+	_online_pass_edit.placeholder_text = "Password"
+	_online_pass_edit.secret = true
+	_online_pass_edit.custom_minimum_size = Vector2(0, 32)
+	_online_auth_row.add_child(_online_pass_edit)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 6)
+	_online_auth_row.add_child(btn_row)
+	var login_btn := Button.new()
+	login_btn.text = "LOG IN"
+	login_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(login_btn, UITheme.COL_UTILITY, 7, 12)
+	login_btn.pressed.connect(func(): _do_online_auth(false))
+	btn_row.add_child(login_btn)
+	var reg_btn := Button.new()
+	reg_btn.text = "REGISTER"
+	reg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(reg_btn, UITheme.COL_GOLD, 7, 12)
+	reg_btn.pressed.connect(func(): _do_online_auth(true))
+	btn_row.add_child(reg_btn)
+
+	# --- logged-in: invite address, add friend, friends list ---
+	_online_live_box = VBoxContainer.new()
+	(_online_live_box as VBoxContainer).add_theme_constant_override("separation", 5)
+	_online_live_box.visible = false
+	col.add_child(_online_live_box)
+
+	var addr_lbl := Label.new()
+	addr_lbl.text = "My invite address (your host tunnel):"
+	addr_lbl.add_theme_font_size_override("font_size", 10)
+	addr_lbl.add_theme_color_override("font_color", Color(0.78, 0.85, 0.93))
+	_online_live_box.add_child(addr_lbl)
+	_online_addr_edit = LineEdit.new()
+	_online_addr_edit.placeholder_text = "e.g. woody-unfold.tun.ply.gg:65142"
+	_online_addr_edit.text = _saved_invite_addr()
+	_online_addr_edit.custom_minimum_size = Vector2(0, 30)
+	_online_addr_edit.text_changed.connect(func(t):
+		var f := FileAccess.open(INVITE_ADDR_PATH, FileAccess.WRITE)
+		if f: f.store_string(t.strip_edges())
+		if O: O.my_tunnel = t.strip_edges())
+	_online_live_box.add_child(_online_addr_edit)
+	if O:
+		O.my_tunnel = _saved_invite_addr()
+
+	var add_row := HBoxContainer.new()
+	add_row.add_theme_constant_override("separation", 6)
+	_online_live_box.add_child(add_row)
+	_friend_add_edit = LineEdit.new()
+	_friend_add_edit.placeholder_text = "Add friend by username"
+	_friend_add_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_friend_add_edit.custom_minimum_size = Vector2(0, 30)
+	add_row.add_child(_friend_add_edit)
+	var add_btn := Button.new()
+	add_btn.text = "ADD"
+	UITheme.apply_action_button(add_btn, UITheme.COL_GOLD, 7, 12)
+	add_btn.pressed.connect(func():
+		if O and _friend_add_edit.text.strip_edges() != "":
+			await O.add_friend(_friend_add_edit.text)
+			_friend_add_edit.text = ""
+			_refresh_friends())
+	add_row.add_child(add_btn)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 190)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_online_live_box.add_child(scroll)
+	_friends_list = VBoxContainer.new()
+	_friends_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_friends_list.add_theme_constant_override("separation", 3)
+	scroll.add_child(_friends_list)
+
+	var refresh_btn := Button.new()
+	refresh_btn.text = "REFRESH"
+	UITheme.apply_action_button(refresh_btn, UITheme.COL_UTILITY, 6, 11)
+	refresh_btn.pressed.connect(_refresh_friends)
+	_online_live_box.add_child(refresh_btn)
+
+	_online_status = Label.new()
+	_online_status.text = "Log in or register to add friends"
+	_online_status.add_theme_font_size_override("font_size", 10)
+	_online_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
+	_online_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_online_status.custom_minimum_size = Vector2(344, 0)
+	col.add_child(_online_status)
+
+	if O:
+		if not O.notice.is_connected(_on_online_notice):
+			O.notice.connect(_on_online_notice)
+		if not O.auth_changed.is_connected(_on_online_auth_changed):
+			O.auth_changed.connect(_on_online_auth_changed)
+		if not O.friends_changed.is_connected(_refresh_friends):
+			O.friends_changed.connect(_refresh_friends)
+		if not O.invite_received.is_connected(_on_invite_received):
+			O.invite_received.connect(_on_invite_received)
+		if O.logged_in():
+			_on_online_auth_changed(true)
+
+func _do_online_auth(create: bool) -> void:
+	var O := get_node_or_null("/root/Online")
+	if O == null:
+		return
+	_online_status.text = "Connecting…"
+	await O.login(_online_user_edit.text, _online_pass_edit.text, create)
+
+func _on_online_notice(msg: String) -> void:
+	if _online_status and is_instance_valid(_online_status):
+		_online_status.text = msg
+
+func _on_online_auth_changed(is_in: bool) -> void:
+	if _online_auth_row and is_instance_valid(_online_auth_row):
+		_online_auth_row.visible = not is_in
+	if _online_live_box and is_instance_valid(_online_live_box):
+		_online_live_box.visible = is_in
+	var O := get_node_or_null("/root/Online")
+	if is_in and O:
+		_online_status.text = "Signed in as %s" % O.username
+		_refresh_friends()
+
+func _refresh_friends() -> void:
+	var O := get_node_or_null("/root/Online")
+	if O == null or _friends_list == null or not is_instance_valid(_friends_list):
+		return
+	if not O.logged_in():
+		return
+	var friends: Array = await O.list_friends()
+	for c in _friends_list.get_children():
+		c.queue_free()
+	if friends.is_empty():
+		var empty := Label.new()
+		empty.text = "No friends yet — add one above"
+		empty.add_theme_font_size_override("font_size", 10)
+		empty.add_theme_color_override("font_color", Color(0.65, 0.72, 0.8))
+		_friends_list.add_child(empty)
+		return
+	for fr in friends:
+		_friends_list.add_child(_friend_row(fr))
+
+func _friend_row(fr: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var dot := Label.new()
+	var on: bool = bool(fr.get("online", false))
+	dot.text = "●"
+	dot.add_theme_color_override("font_color", Color(0.3, 0.95, 0.4) if on else Color(0.5, 0.55, 0.6))
+	row.add_child(dot)
+	var nm := Label.new()
+	nm.text = str(fr.get("name", "?"))
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.add_theme_font_size_override("font_size", 12)
+	nm.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	row.add_child(nm)
+	var state: int = int(fr.get("state", 0))
+	var O := get_node_or_null("/root/Online")
+	if state == 2: # incoming request
+		var acc := Button.new()
+		acc.text = "ACCEPT"
+		UITheme.apply_action_button(acc, UITheme.COL_GOLD, 6, 10)
+		acc.pressed.connect(func():
+			if O: await O.add_friend(str(fr.get("name")))
+			_refresh_friends())
+		row.add_child(acc)
+	elif state == 1: # outgoing request
+		var p := Label.new()
+		p.text = "pending"
+		p.add_theme_font_size_override("font_size", 10)
+		p.add_theme_color_override("font_color", Color(0.8, 0.75, 0.5))
+		row.add_child(p)
+	else: # mutual friend
+		var inv := Button.new()
+		inv.text = "INVITE"
+		UITheme.apply_action_button(inv, UITheme.COL_UTILITY, 6, 10)
+		inv.pressed.connect(func():
+			if O: await O.invite(str(fr.get("user_id"))))
+		row.add_child(inv)
+	return row
+
+# Incoming invite -> popup with JOIN / DECLINE.
+func _on_invite_received(from_name: String, address: String) -> void:
+	_invite_pending_addr = address
+	_ensure_invite_popup()
+	_invite_popup_lbl.text = "%s invited you to their match" % from_name
+	_invite_popup.visible = true
+
+func _ensure_invite_popup() -> void:
+	if _invite_popup and is_instance_valid(_invite_popup):
+		return
+	var pop := PanelContainer.new()
+	pop.set_anchors_preset(Control.PRESET_CENTER)
+	pop.custom_minimum_size = Vector2(420, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.07, 0.12, 0.97)
+	sb.set_corner_radius_all(12)
+	sb.set_border_width_all(3)
+	sb.border_color = UITheme.COL_GOLD
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 16
+	sb.content_margin_bottom = 16
+	pop.add_theme_stylebox_override("panel", sb)
+	_root.add_child(pop)
+	_invite_popup = pop
+	var c := VBoxContainer.new()
+	c.add_theme_constant_override("separation", 12)
+	pop.add_child(c)
+	_invite_popup_lbl = Label.new()
+	_invite_popup_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_invite_popup_lbl.add_theme_font_size_override("font_size", 15)
+	_invite_popup_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+	c.add_child(_invite_popup_lbl)
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 10)
+	r.alignment = BoxContainer.ALIGNMENT_CENTER
+	c.add_child(r)
+	var join := Button.new()
+	join.text = "JOIN  ▸"
+	join.custom_minimum_size = Vector2(150, 44)
+	UITheme.apply_action_button(join, UITheme.COL_GOLD, 8, 14)
+	join.pressed.connect(func():
+		_invite_popup.visible = false
+		if NetSession.I and _invite_pending_addr != "":
+			if _lan_ip_edit: _lan_ip_edit.text = _invite_pending_addr
+			NetSession.I.join(_invite_pending_addr))
+	r.add_child(join)
+	var dec := Button.new()
+	dec.text = "DECLINE"
+	dec.custom_minimum_size = Vector2(130, 44)
+	UITheme.apply_action_button(dec, UITheme.COL_UTILITY, 8, 14)
+	dec.pressed.connect(func(): _invite_popup.visible = false)
+	r.add_child(dec)
+	pop.visible = false

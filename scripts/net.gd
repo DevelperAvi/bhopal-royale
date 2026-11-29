@@ -111,7 +111,33 @@ func _rpc_mode(ts: int) -> void:
 		_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
 
 func _host_status() -> String:
-	return "HOSTING  %s  •  %s  •  players: %d" % [local_ip(), mode_text(), peer_count()]
+	var where := "local %s" % local_ip()
+	if public_ip != "":
+		where += "  •  ONLINE %s" % public_ip
+	return "HOSTING  %s  •  %s  •  players: %d" % [where, mode_text(), peer_count()]
+
+# Internet play: friends outside the Wi-Fi join with the host's public IP.
+# The host's router must forward UDP PORT to this device for that to work.
+var public_ip := ""
+var _ip_req: HTTPRequest = null
+
+func _fetch_public_ip() -> void:
+	if public_ip != "" or _ip_req != null:
+		return
+	_ip_req = HTTPRequest.new()
+	_ip_req.timeout = 8.0
+	add_child(_ip_req)
+	_ip_req.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray):
+		var ip := body.get_string_from_utf8().strip_edges()
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and ip.is_valid_ip_address():
+			public_ip = ip
+			if is_host():
+				_set_status(_host_status())
+		_ip_req.queue_free()
+		_ip_req = null)
+	if _ip_req.request("https://api.ipify.org") != OK:
+		_ip_req.queue_free()
+		_ip_req = null
 
 func team_of(id: int) -> int:
 	return int(teams.get(id, -1))
@@ -143,18 +169,31 @@ func host() -> bool:
 	infos[1] = _my_info()
 	_set_status(_host_status())
 	peers_changed.emit(peer_count())
+	_fetch_public_ip()
 	return true
 
 func join(ip: String) -> bool:
 	leave()
+	# Accept "host", "host:port" or "host port". A tunnel (e.g. playit.gg)
+	# hands out a public host and its own port, so friends outside the LAN
+	# paste the whole address; a bare host keeps the default PORT.
+	var addr := ip.strip_edges().replace(" ", ":")
+	var host_part := addr
+	var port_part := PORT
+	var colon := addr.rfind(":")
+	if colon > 0 and not addr.ends_with(":"):
+		var maybe := addr.substr(colon + 1).strip_edges()
+		if maybe.is_valid_int():
+			host_part = addr.substr(0, colon).strip_edges()
+			port_part = clampi(int(maybe), 1, 65535)
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(ip.strip_edges(), PORT)
+	var err := peer.create_client(host_part, port_part)
 	if err != OK:
 		_set_status("Join failed")
 		return false
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.CLIENT
-	_set_status("Connecting to %s…" % ip)
+	_set_status("Connecting to %s…" % addr)
 	return true
 
 func leave() -> void:
@@ -523,6 +562,26 @@ func _rpc_shot(from: Vector3, to: Vector3, weapon: String, suppressed: bool) -> 
 	var av: Variant = _avatars.get(multiplayer.get_remote_sender_id())
 	if is_instance_valid(av):
 		(av as RemotePlayer).show_shot(from, to, weapon, suppressed)
+
+# ---------------- team voice chat ----------------
+# VoiceChat hands us a compact audio packet; we fan it out to living teammates
+# only (push-to-talk, so this fires ~10x/s just while someone is speaking).
+func send_voice(data: PackedByteArray) -> void:
+	if not in_match or data.is_empty():
+		return
+	var me := multiplayer.get_unique_id()
+	for pid in multiplayer.get_peers():
+		if pid > 0 and pid != me and is_teammate(pid) and alive.get(pid, false):
+			_rpc_voice.rpc_id(pid, data)
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_voice(data: PackedByteArray) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not in_match or not is_teammate(sender):
+		return
+	var v := get_node_or_null("/root/Voice")
+	if v and v.has_method("receive"):
+		v.receive(sender, data)
 
 # Host: a bot fired.
 func bot_shot(bot_id: int, from: Vector3, to: Vector3, weapon: String) -> void:

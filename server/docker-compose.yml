@@ -1,0 +1,60 @@
+# Bhopal Royale online backend — Nakama + Postgres.
+#
+#   cd server && docker compose up -d
+#
+# Nakama gives us accounts, friends, presence and party invites. The game's
+# actual gunfire still flows peer-to-peer through the host's playit tunnel;
+# Nakama only handles who-is-who, friendships and "join my match" invites.
+#
+# Dev runs here on your PC. To let friends play when this PC is off, run the
+# same compose on a cheap VPS and point the game's NAKAMA_HOST at it.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bhopal_postgres
+    environment:
+      POSTGRES_DB: nakama
+      POSTGRES_USER: nakama
+      POSTGRES_PASSWORD: localdev_change_me
+    volumes:
+      - bhopal_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nakama"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  nakama:
+    image: registry.heroiclabs.com/heroiclabs/nakama:3.22.0
+    container_name: bhopal_nakama
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./modules:/nakama/data/modules
+    entrypoint:
+      - "/bin/sh"
+      - "-ecx"
+      - >
+        /nakama/nakama migrate up --database.address nakama:localdev_change_me@postgres:5432/nakama &&
+        exec /nakama/nakama
+        --name bhopal_nakama
+        --database.address nakama:localdev_change_me@postgres:5432/nakama
+        --socket.server_key "bhopalroyale_serverkey_change_me"
+        --session.token_expiry_sec 604800
+        --console.username admin
+        --console.password localdev_change_me
+    ports:
+      - "7349:7349"   # gRPC
+      - "7350:7350"   # client HTTP/WebSocket API
+      - "7351:7351"   # admin console (http://localhost:7351)
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  bhopal_db:

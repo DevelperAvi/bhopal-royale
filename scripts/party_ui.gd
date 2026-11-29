@@ -80,7 +80,7 @@ func _build_panel() -> void:
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 4)
 	col.add_child(_list)
-	_empty_lbl = _label("Looking for players on this Wi-Fi…", 11, Color(0.75, 0.82, 0.9))
+	_empty_lbl = _label("Looking for nearby players…", 11, Color(0.75, 0.82, 0.9))
 	col.add_child(_empty_lbl)
 	var sep := HSeparator.new()
 	col.add_child(sep)

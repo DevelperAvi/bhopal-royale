@@ -20,10 +20,17 @@ boot_splash/fullsize=false
 boot_splash/use_filter=true
 boot_splash/bg_color=Color(0.012, 0.043, 0.114, 1)
 
+[audio]
+
+driver/enable_input=true
+
 [autoload]
 
 PlayerProfile="*res://scripts/player_profile.gd"
+Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"
+Online="*res://scripts/online.gd"
 Net="*res://scripts/net.gd"
+Voice="*res://scripts/voice_chat.gd"
 
 [display]
 
