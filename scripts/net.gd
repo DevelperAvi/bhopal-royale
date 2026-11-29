@@ -26,6 +26,7 @@ var infos: Dictionary = {}          # peer_id -> {name, char, weapon}
 var _avatars: Dictionary = {}       # peer_id -> RemotePlayer
 var _send_t := 0.0
 var _auto_start_t := -1.0
+var _started := false               # host has launched the match (late joiners are turned away)
 var _demo_walk := false
 var _demo_t := 0.0
 
@@ -85,6 +86,8 @@ func leave() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	mode = Mode.OFFLINE
 	in_match = false
+	_started = false
+	_auto_start_t = -1.0
 	infos.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
@@ -116,11 +119,18 @@ func _on_connected() -> void:
 
 func _on_peer_connected(id: int) -> void:
 	if is_host():
+		if _started:
+			# Match already running: no mid-match joins yet (phase 2).
+			_rpc_reject.rpc_id(id, "Match already running — wait for the next one")
+			get_tree().create_timer(0.5).timeout.connect(func():
+				if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+					(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
+			return
 		# Tell the newcomer who is already here.
 		for pid in infos:
 			_rpc_hello.rpc_id(id, infos[pid], pid)
-		if _auto_host_flag() and _auto_start_t < 0.0:
-			_auto_start_t = 6.0 # debug: hands-free LAN test
+		if _auto_host_flag():
+			_auto_start_t = 6.0 # debug: hands-free LAN test, counted from the latest join
 
 func _on_peer_disconnected(id: int) -> void:
 	infos.erase(id)
@@ -128,6 +138,14 @@ func _on_peer_disconnected(id: int) -> void:
 	peers_changed.emit(peer_count())
 	if is_host():
 		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+		if peer_count() <= 1 and not _started:
+			_auto_start_t = -1.0 # nobody left to play with
+
+@rpc("authority", "reliable")
+func _rpc_reject(reason: String) -> void:
+	(func():
+		leave()
+		_set_status(reason)).call_deferred()
 
 @rpc("any_peer", "reliable")
 func _rpc_hello(info: Dictionary, about_id: int = 0) -> void:
@@ -143,8 +161,10 @@ func _rpc_hello(info: Dictionary, about_id: int = 0) -> void:
 
 # ---------------- match start ----------------
 func host_start_match() -> void:
-	if not is_host():
+	if not is_host() or _started:
 		return
+	_started = true
+	_auto_start_t = -1.0
 	_rpc_start.rpc(randi())
 
 @rpc("authority", "call_local", "reliable")
