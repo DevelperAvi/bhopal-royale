@@ -24,6 +24,8 @@ var display_name: String = "Bot"
 var kills: int = 0
 var medkits: int = 1
 var last_attacker: Node = null
+var net_id := 0     # LAN: negative id shared with every peer (0 = solo bot)
+var net_team := -1  # LAN: team 0 / 1 (-1 = solo, fights everyone)
 
 var move_state: int = MoveState.GROUND
 var tac_state: int = TacState.ROAM_TO_ZONE
@@ -445,12 +447,14 @@ func _has_line_of_sight(target: Node3D) -> bool:
 	return result and result.collider == target
 
 func _scan_for_enemy() -> void:
-	var candidates := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot")
+	var candidates := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot") + get_tree().get_nodes_in_group("remote_hitbox")
 	var closest: Node3D = null
 	var closest_dist := detect_range
 	for c in candidates:
 		if c == self or not is_instance_valid(c):
 			continue
+		if net_team >= 0 and NetSession.team_of_node(c) == net_team:
+			continue # LAN teammate
 		if c.has_method("is_airborne_immune") and c.get("move_state") == MoveState.PLANE:
 			continue
 		var d := global_position.distance_to(c.global_position)
@@ -618,7 +622,7 @@ func _fire_at(target: Node3D) -> void:
 	var hit_pt := to
 	if result:
 		hit_pt = result.position
-		if result.collider and result.collider.has_method("take_damage"):
+		if result.collider and result.collider.has_method("take_damage") and not (net_team >= 0 and NetSession.team_of_node(result.collider) == net_team):
 			var dmg: float = fire_damage
 			var is_hs: bool = result.position.y >= (result.collider.global_position.y + 1.50)
 			if is_hs:
@@ -632,6 +636,8 @@ func _fire_at(target: Node3D) -> void:
 				var kill_dist: float = global_position.distance_to(result.collider.global_position)
 				game_manager.report_kill_stats(is_hs, kill_dist)
 	_spawn_tracer(origin + dir * 0.6, hit_pt)
+	if net_id != 0 and NetSession.hosting():
+		NetSession.I.bot_shot(net_id, origin + dir * 0.6, hit_pt, current_weapon)
 
 static func _ensure_tracer_pool(scene_root: Node) -> void:
 	if _tracer_root and is_instance_valid(_tracer_root):
@@ -712,6 +718,8 @@ func _die() -> void:
 			if last_attacker != self and last_attacker.has_method("add_kill"):
 				last_attacker.add_kill()
 		game_manager.kill_feed.emit("%s eliminated %s" % [killer_name, display_name])
+		if net_id != 0 and OS.is_debug_build():
+			print("NET bot %d killed by %s" % [net_id, killer_name])
 		game_manager.report_death(self)
 	queue_free()
 

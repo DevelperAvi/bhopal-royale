@@ -2887,7 +2887,7 @@ func _fire() -> void:
 		var hit_point := to
 		if result:
 			hit_point = result.position
-			if result.collider and result.collider.has_method("take_damage") and not result.collider.is_in_group("teammate_hitbox"):
+			if result.collider and result.collider.has_method("take_damage") and not NetSession.is_friendly(result.collider):
 				var dmg := float(w["damage"])
 				var is_hs: bool = result.position.y >= (result.collider.global_position.y + 1.50)
 				if is_hs and current_weapon != "unarmed":

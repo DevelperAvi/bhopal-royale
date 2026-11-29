@@ -29,9 +29,9 @@ var _stance := -1
 # the peer who owns the fighter (shooter-authoritative, fine on a LAN).
 class Hitbox extends StaticBody3D:
 	var rp: RemotePlayer
-	func take_damage(amount: float, _attacker: Node = null, is_headshot: bool = false) -> void:
+	func take_damage(amount: float, attacker: Node = null, is_headshot: bool = false) -> void:
 		if rp and is_instance_valid(rp) and NetSession.I:
-			NetSession.I.send_hit(rp.peer_id, amount, is_headshot)
+			NetSession.I.send_hit(rp.peer_id, amount, is_headshot, attacker)
 
 static var _tracer_mat: StandardMaterial3D
 

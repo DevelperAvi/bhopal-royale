@@ -1027,9 +1027,18 @@ func report_death(node: Node3D) -> void:
 		combatants.erase(node)
 	alive_count = combatants.size()
 	if NetSession.active() and NetSession.I.in_match:
+		# LAN: NetSession owns the roster (players + synced bots) and the win check.
 		if node.is_in_group("player"):
-			NetSession.I.local_died()
-		alive_count = NetSession.I.alive_count() # players are the combatants in a LAN match
+			NetSession.I.local_died(node)
+		elif node is BotAI:
+			NetSession.I.host_bot_died(node)
+		alive_count = NetSession.I.alive_count()
+		alive_count_changed.emit(alive_count)
+		if match_active and node.is_in_group("player") and not _end_screen_shown:
+			# Keep the world running (the host runs the bots): watch until
+			# one team is left, then everyone gets results together.
+			kill_feed.emit("ELIMINATED — spectating until the match ends")
+		return
 	alive_count_changed.emit(alive_count)
 
 	if not match_active:
@@ -1482,7 +1491,12 @@ func _run_benchmark() -> void:
 # 2) and loot re-spawned from the host's seed with a fixed count, so items
 # lie in the same places on every device.
 func net_prepare_world(seed_v: int) -> void:
+	# The host keeps the bots picked to fill team slots; everything else goes
+	# (other peers show those bots as puppets).
+	var keep: Array = NetSession.I.bot_nodes.values() if NetSession.I else []
 	for b in get_tree().get_nodes_in_group("bot"):
+		if keep.has(b):
+			continue
 		combatants.erase(b)
 		b.queue_free()
 	for v in get_tree().get_nodes_in_group("vehicle"):
@@ -1501,18 +1515,19 @@ func net_prepare_world(seed_v: int) -> void:
 
 # LAN: the alive count is the number of players still standing.
 # reset = match start (sets the roster size used for placement).
-var _net_had_enemies := false
+var _net_two_teams := false
 
-func net_alive_changed(n: int, reset: bool = false, enemies: int = 0) -> void:
+# The match ends for everyone when one team (or none) is left; that team wins,
+# including its members who already fell.
+func net_alive_changed(n: int, reset: bool = false, enemies: int = 0, teams_left: Array = [], my_team: int = -1) -> void:
 	alive_count = n
 	if reset:
 		total_combatants = n
-		_net_had_enemies = enemies > 0
+		_net_two_teams = teams_left.size() >= 2
 	alive_count_changed.emit(n)
 	if OS.is_debug_build():
-		print("NET alive=%d of %d enemies=%d" % [n, total_combatants, enemies])
-	if not match_active or not _net_had_enemies:
+		print("NET alive=%d of %d enemies=%d teams_left=%s" % [n, total_combatants, enemies, str(teams_left)])
+	if not match_active or not _net_two_teams:
 		return # nobody to beat (e.g. host alone) -> never an instant win
-	var player := get_tree().get_first_node_in_group("player")
-	if enemies <= 0 and player and is_instance_valid(player) and combatants.has(player):
-		_end_match(true) # last team standing
+	if teams_left.size() <= 1:
+		_end_match(teams_left.has(my_team))

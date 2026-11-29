@@ -35,10 +35,17 @@ var _auto_start_t := -1.0
 var _started := false               # host has launched the match (late joiners are turned away)
 var alive: Dictionary = {}          # peer_id -> bool, this match's roster
 var _last_hitter := 0               # peer who last damaged us (kill credit)
+# Bots fill empty team slots. The host runs the real BotAI; every other peer
+# shows a RemotePlayer puppet. Bots use negative ids (-1, -2, …) everywhere.
+var bots: Dictionary = {}           # bot id -> {name, char}
+var bot_nodes: Dictionary = {}      # host only: bot id -> BotAI
+var _bot_send_t := 0.0
+const BOT_SEND_HZ := 15.0
 var _demo_walk := false
 var _demo_t := 0.0
 var _demo_attack := false           # test: --lan-demo-attack hits the other player every 0.5 s after landing
 var _demo_hit_t := 0.0
+var _demo_hunt := false             # test: --lan-demo-hunt moves enemy bots next to a joined player
 
 static var I: NetSession = null
 
@@ -53,6 +60,9 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--lan-demo-walk":
 			_demo_walk = true
+		elif a == "--lan-demo-hunt":
+			_demo_hunt = true
+			_demo_attack = true
 		elif a == "--lan-demo-attack":
 			_demo_attack = true
 		elif a.begins_with("--lan-mode="):
@@ -144,6 +154,8 @@ func leave() -> void:
 	alive.clear()
 	_last_hitter = 0
 	teams.clear()
+	bots.clear()
+	bot_nodes.clear()
 	infos.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
@@ -241,17 +253,37 @@ func host_start_match() -> void:
 	var t: Dictionary = {}
 	for i in ids.size():
 		t[ids[i]] = 0 if i < team_size else 1
+	# Fill every empty slot with one of the lobby world's bots.
+	bot_nodes.clear()
+	var roster_bots: Dictionary = {}
+	var pool: Array = get_tree().get_nodes_in_group("bot")
+	var slot := ids.size()
+	var bid := -1
+	for b in pool:
+		if slot >= team_size * 2:
+			break
+		if not is_instance_valid(b):
+			continue
+		var bot := b as BotAI
+		bot.net_id = bid
+		bot.net_team = 0 if slot < team_size else 1
+		t[bid] = bot.net_team
+		bot_nodes[bid] = bot
+		roster_bots[bid] = {"name": bot.display_name, "char": bot.character_id}
+		bid -= 1
+		slot += 1
 	_started = true
 	_auto_start_t = -1.0
-	_rpc_start.rpc(randi(), t, team_size, infos)
+	_rpc_start.rpc(randi(), t, team_size, infos, roster_bots)
 
 @rpc("authority", "call_local", "reliable")
-func _rpc_start(seed_v: int, team_map: Dictionary = {}, ts: int = 1, roster: Dictionary = {}) -> void:
+func _rpc_start(seed_v: int, team_map: Dictionary = {}, ts: int = 1, roster: Dictionary = {}, roster_bots: Dictionary = {}) -> void:
 	match_seed = seed_v
 	teams = team_map
 	team_size = ts
 	for id in roster: # everyone starts from the host's exact player list
 		infos[id] = roster[id]
+	bots = roster_bots
 	if OS.is_debug_build():
 		print("NET start %s teams=%s me=%d" % [mode_text(), str(teams), multiplayer.get_unique_id()])
 	var flow: Node = null
@@ -271,10 +303,18 @@ func on_local_match_started() -> void:
 		alive[id] = true
 		if id != multiplayer.get_unique_id():
 			_ensure_avatar(id)
+	for id in bots:
+		alive[id] = true
+		if not is_host():
+			_ensure_avatar(id) # puppet; the host has the real bot
 	_push_alive(true)
 
 # Back in the lobby after a match: keep the connection, clear match state.
 func back_to_lobby() -> void:
+	if is_host() and in_match:
+		_rpc_abort.rpc() # the host left the match world: bots stop, end it for everyone
+	bots.clear()
+	bot_nodes.clear()
 	in_match = false
 	_started = false
 	_auto_start_t = -1.0
@@ -300,41 +340,131 @@ func _gm() -> Node:
 	return get_tree().get_first_node_in_group("game_manager")
 
 func _name_of(id: int) -> String:
+	if id < 0:
+		return str((bots.get(id, {}) as Dictionary).get("name", "Bot"))
 	return str((infos.get(id, {}) as Dictionary).get("name", "Player"))
+
+# Shared id of a fighter node on this machine (0 = unknown / the zone).
+func code_of(n: Variant) -> int:
+	if n == null or not is_instance_valid(n):
+		return 0
+	if n is RemotePlayer:
+		return (n as RemotePlayer).peer_id
+	if n is RemotePlayer.Hitbox:
+		return (n as RemotePlayer.Hitbox).rp.peer_id
+	if n is BotAI:
+		return (n as BotAI).net_id
+	if (n as Node).is_in_group("player"):
+		return multiplayer.get_unique_id()
+	return 0
+
+# True when `n` is on my team in a LAN match (my bullets pass through it).
+static func is_friendly(n: Variant) -> bool:
+	var t := team_of_node(n)
+	return t >= 0 and t == I.my_team()
+
+# Team of a fighter node during a LAN match (-1 = none / solo).
+static func team_of_node(n: Variant) -> int:
+	if I == null or not I.in_match or n == null or not is_instance_valid(n):
+		return -1
+	if n is BotAI:
+		return (n as BotAI).net_team
+	var c := I.code_of(n)
+	return I.team_of(c) if c != 0 else -1
+
+@rpc("authority", "reliable")
+func _rpc_abort() -> void:
+	if not in_match:
+		return
+	var gm := _gm()
+	if gm:
+		gm.kill_feed.emit("Host left the match")
+		if gm.has_method("_end_match"):
+			gm._end_match(false)
 
 func _push_alive(reset := false) -> void:
 	var gm := _gm()
 	if gm and gm.has_method("net_alive_changed"):
-		gm.net_alive_changed(alive_count(), reset, enemies_alive())
+		gm.net_alive_changed(alive_count(), reset, enemies_alive(), teams_alive(), my_team())
 
-# Our bullet / grenade hit another player's hitbox on this machine.
-func send_hit(target_id: int, amount: float, headshot: bool) -> void:
-	if in_match and alive.get(target_id, false):
-		_rpc_hit.rpc_id(target_id, amount, headshot)
+# Teams that still have someone standing.
+func teams_alive() -> Array:
+	var out: Array = []
+	for id in alive:
+		if alive[id]:
+			var t := team_of(id)
+			if not out.has(t):
+				out.append(t)
+	return out
+
+# Something on this machine (our bullet/grenade, or a host bot) hit the
+# hitbox of fighter `target_id`. Players take the damage on their own device;
+# bots take it on the host.
+func send_hit(target_id: int, amount: float, headshot: bool, attacker: Node = null) -> void:
+	if not in_match or not alive.get(target_id, false):
+		return
+	var by := code_of(attacker)
+	if target_id < 0:
+		if is_host():
+			var bot: Variant = bot_nodes.get(target_id)
+			if is_instance_valid(bot):
+				(bot as BotAI).take_damage(amount, attacker, headshot)
+		else:
+			_rpc_bot_hit.rpc_id(1, target_id, amount, headshot)
+	else:
+		_rpc_hit.rpc_id(target_id, amount, headshot, by)
 
 @rpc("any_peer", "reliable")
-func _rpc_hit(amount: float, headshot: bool) -> void:
+func _rpc_hit(amount: float, headshot: bool, by: int = 0) -> void:
 	if not in_match:
 		return
 	var from_id := multiplayer.get_remote_sender_id()
+	# Only the host may attribute a hit to someone else (its bots).
+	var attacker_id: int = by if (from_id == 1 and by != 0) else from_id
 	var player := get_tree().get_first_node_in_group("player")
 	if player == null or not player.has_method("take_damage"):
 		return
-	_last_hitter = from_id
-	var av: Variant = _avatars.get(from_id)
+	_last_hitter = attacker_id
+	var av: Variant = _avatars.get(attacker_id)
 	player.take_damage(amount, av if is_instance_valid(av) else null, headshot)
 
+@rpc("any_peer", "reliable")
+func _rpc_bot_hit(bot_id: int, amount: float, headshot: bool) -> void:
+	if not is_host() or not in_match:
+		return
+	var bot: Variant = bot_nodes.get(bot_id)
+	if not is_instance_valid(bot):
+		return
+	var shooter: Variant = _avatars.get(multiplayer.get_remote_sender_id())
+	(bot as BotAI).take_damage(amount, shooter if is_instance_valid(shooter) else null, headshot)
+
 # GameManager: our own fighter just died.
-func local_died() -> void:
+func local_died(victim: Node = null) -> void:
 	var me := multiplayer.get_unique_id()
 	if not alive.get(me, false):
 		return
 	alive[me] = false
-	_rpc_died.rpc(_last_hitter)
+	var killer := _last_hitter
+	if victim:
+		var k := code_of(victim.get("last_attacker"))
+		if k != 0 and k != me:
+			killer = k
+	_rpc_died.rpc(killer)
+	_push_alive() # may end the match if my team is now wiped out
+
+# Host: one of its bots died -> tell everyone.
+func host_bot_died(bot: BotAI) -> void:
+	if not in_match or not alive.get(bot.net_id, false):
+		return
+	alive[bot.net_id] = false
+	bot_nodes.erase(bot.net_id)
+	_rpc_died.rpc(code_of(bot.last_attacker), bot.net_id)
+	_push_alive()
 
 @rpc("any_peer", "reliable")
-func _rpc_died(killer_id: int) -> void:
-	var victim_id := multiplayer.get_remote_sender_id()
+func _rpc_died(killer_id: int, bot_victim: int = 0) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	var victim_id: int = bot_victim if (sender == 1 and bot_victim < 0) else sender
 	if not in_match or not alive.get(victim_id, false):
 		return
 	alive[victim_id] = false
@@ -366,6 +496,44 @@ func _rpc_shot(from: Vector3, to: Vector3, weapon: String, suppressed: bool) -> 
 	if is_instance_valid(av):
 		(av as RemotePlayer).show_shot(from, to, weapon, suppressed)
 
+# Host: a bot fired.
+func bot_shot(bot_id: int, from: Vector3, to: Vector3, weapon: String) -> void:
+	if in_match:
+		_rpc_bot_shot.rpc(bot_id, from, to, weapon)
+
+@rpc("authority", "unreliable")
+func _rpc_bot_shot(bot_id: int, from: Vector3, to: Vector3, weapon: String) -> void:
+	if not in_match:
+		return
+	var av: Variant = _avatars.get(bot_id)
+	if is_instance_valid(av):
+		(av as RemotePlayer).show_shot(from, to, weapon, false)
+
+# Host: positions of all living bots, batched.
+func _send_bot_states() -> void:
+	var batch: Array = []
+	for id in bot_nodes:
+		var b: Variant = bot_nodes[id]
+		if not is_instance_valid(b):
+			continue
+		var bot := b as BotAI
+		var yaw: float = bot.model_root.global_rotation.y if bot.model_root else bot.global_rotation.y
+		batch.append([id, bot.global_position, yaw, Vector2(bot.velocity.x, bot.velocity.z).length(), bot.move_state, bot.current_weapon])
+	if not batch.is_empty():
+		_rpc_bot_states.rpc(batch)
+
+@rpc("authority", "unreliable_ordered")
+func _rpc_bot_states(batch: Array) -> void:
+	if not in_match:
+		return
+	for e in batch:
+		var id: int = e[0]
+		if not alive.get(id, false):
+			continue
+		var av := _ensure_avatar(id)
+		if av:
+			av.push_state(e[1], e[2], 0.0, e[3], e[4], 0, e[5])
+
 # ---------------- state sync ----------------
 func _process(delta: float) -> void:
 	if _auto_start_t > 0.0:
@@ -374,6 +542,11 @@ func _process(delta: float) -> void:
 			host_start_match()
 	if not is_active() or not in_match:
 		return
+	if is_host() and not bot_nodes.is_empty():
+		_bot_send_t -= delta
+		if _bot_send_t <= 0.0:
+			_bot_send_t = 1.0 / BOT_SEND_HZ
+			_send_bot_states()
 	var player := get_tree().get_first_node_in_group("player") as Node3D
 	if player == null:
 		return
@@ -400,6 +573,23 @@ func _process(delta: float) -> void:
 					else:
 						print("NETDBG demo ray missed: ", res.get("collider"))
 					break
+			if is_host() and _demo_hunt: # test only: put enemy bots 10 m from a joined player
+				for aid in _avatars:
+					var hv: RemotePlayer = _avatars[aid]
+					if is_instance_valid(hv) and hv.peer_id > 0 and int(hv.get("_stance")) >= 0:
+						var k := 0
+						for id in bot_nodes:
+							var hb: BotAI = bot_nodes[id]
+							if is_instance_valid(hb) and hb.move_state == BotAI.MoveState.GROUND and hb.net_team != team_of(aid) and hb.global_position.distance_to(hv.global_position) > 30.0:
+								hb.global_position = hv.global_position + Vector3(10.0 + k * 2.0, 0.5, 0.0)
+								k += 1
+						break
+			if is_host() and not _demo_hunt: # test only: the host also hits enemy bots it runs
+				for id in bot_nodes:
+					var bot: BotAI = bot_nodes[id]
+					if is_instance_valid(bot) and bot.net_team != my_team():
+						bot.take_damage(20.0, player, false)
+						break
 	_send_t -= delta
 	if _send_t > 0.0:
 		return
@@ -432,7 +622,7 @@ func _ensure_avatar(id: int) -> RemotePlayer:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return null
-	var info: Dictionary = infos.get(id, {"name": "Player %d" % id, "char": "nawab_e_bhopal"})
+	var info: Dictionary = (bots if id < 0 else infos).get(id, {"name": "Player %d" % id, "char": "nawab_e_bhopal"})
 	var av := RemotePlayer.new()
 	av.name = "Remote_%d" % id
 	scene.add_child(av)
