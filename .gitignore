@@ -103,3 +103,6 @@
 /.godot/shader_cache/SceneShaderGLES3/3ef6fded18e7982f07cbe7eeec0227bd318fdfbf12d22226be9313067cdd99ec/*.cache
 # Godot 4 editor/import cache (regenerated automatically)
 .godot/
+
+# backend secrets (never commit)
+server/.env

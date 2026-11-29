@@ -1,0 +1,7 @@
+# Auto-HTTPS for the Nakama client API. Caddy fetches a free Let's Encrypt
+# certificate for NAKAMA_DOMAIN and proxies to Nakama's 7350 (HTTP + WebSocket
+# upgrade both handled). The game connects at https://NAKAMA_DOMAIN:443.
+{$NAKAMA_DOMAIN} {
+	tls {$ACME_EMAIL}
+	reverse_proxy nakama:7350
+}
