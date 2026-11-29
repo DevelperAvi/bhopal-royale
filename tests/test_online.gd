@@ -55,6 +55,19 @@ func _run() -> void:
 	else:
 		print("OK invite rpc -> ", rpc.payload)
 
+	# Short invite code: create then resolve back to the address.
+	var cc = await client.rpc_async(sa, "code_create", JSON.stringify({"address": "woody-unfold.tun.ply.gg:65142"}))
+	if cc.is_exception():
+		print("FAIL code_create: ", cc.get_exception().message)
+	else:
+		var code := str(JSON.parse_string(cc.payload).get("code", ""))
+		print("OK code_create -> ", code)
+		var cr = await client.rpc_async(sb, "code_resolve", JSON.stringify({"code": code}))
+		if cr.is_exception():
+			print("FAIL code_resolve: ", cr.get_exception().message)
+		else:
+			print("OK code_resolve -> ", str(JSON.parse_string(cr.payload).get("address", "")))
+
 	print("INTEGRATION DONE")
 	quit()
 

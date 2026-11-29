@@ -135,6 +135,34 @@ func invite(user_id: String) -> void:
 	else:
 		notice.emit("Invite sent")
 
+# ---------------- short invite codes ----------------
+# Host: turn my tunnel address into a short shareable code (e.g. "7K9Q2A").
+func create_invite_code() -> String:
+	if not logged_in():
+		return ""
+	if my_tunnel == "":
+		notice.emit("Set your invite address first")
+		return ""
+	var r = await client.rpc_async(session, "code_create", JSON.stringify({"address": my_tunnel}))
+	if r.is_exception():
+		notice.emit("Code: " + _short(r.get_exception()))
+		return ""
+	var d = JSON.parse_string(r.payload)
+	return str(d.get("code", "")) if typeof(d) == TYPE_DICTIONARY else ""
+
+# Friend: look up the address behind a code so we can join it.
+func resolve_invite_code(code: String) -> String:
+	if not logged_in():
+		return ""
+	var r = await client.rpc_async(session, "code_resolve", JSON.stringify({"code": code.strip_edges().to_upper()}))
+	if r.is_exception():
+		notice.emit("Code: " + _short(r.get_exception()))
+		return ""
+	var d = JSON.parse_string(r.payload)
+	if typeof(d) != TYPE_DICTIONARY:
+		return ""
+	return str(d.get("address", ""))
+
 func _on_notification(n) -> void:
 	if int(n.code) != INVITE_CODE:
 		return

@@ -2282,6 +2282,8 @@ var _friends_list: VBoxContainer = null
 var _invite_popup: Control = null
 var _invite_popup_lbl: Label = null
 var _invite_pending_addr := ""
+var _invite_code_lbl: Label = null
+var _code_join_edit: LineEdit = null
 
 func _saved_invite_addr() -> String:
 	if FileAccess.file_exists(INVITE_ADDR_PATH):
@@ -2369,6 +2371,49 @@ func _build_online_panel() -> void:
 	_online_live_box.add_child(_online_addr_edit)
 	if O:
 		O.my_tunnel = _saved_invite_addr()
+
+	# --- short invite code: create (host) + join by code (friend) ---
+	var code_row := HBoxContainer.new()
+	code_row.add_theme_constant_override("separation", 6)
+	_online_live_box.add_child(code_row)
+	var make_code_btn := Button.new()
+	make_code_btn.text = "CREATE CODE"
+	UITheme.apply_action_button(make_code_btn, UITheme.COL_GOLD, 7, 11)
+	make_code_btn.pressed.connect(func():
+		if O:
+			var code: String = await O.create_invite_code()
+			if code != "" and _invite_code_lbl:
+				_invite_code_lbl.text = "Your code: %s" % code
+				DisplayServer.clipboard_set(code))
+	code_row.add_child(make_code_btn)
+	_invite_code_lbl = Label.new()
+	_invite_code_lbl.text = "No code yet"
+	_invite_code_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_invite_code_lbl.add_theme_font_size_override("font_size", 13)
+	UITheme.apply_gold_text(_invite_code_lbl)
+	code_row.add_child(_invite_code_lbl)
+
+	var join_code_row := HBoxContainer.new()
+	join_code_row.add_theme_constant_override("separation", 6)
+	_online_live_box.add_child(join_code_row)
+	_code_join_edit = LineEdit.new()
+	_code_join_edit.placeholder_text = "Enter friend's code"
+	_code_join_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_code_join_edit.custom_minimum_size = Vector2(0, 30)
+	join_code_row.add_child(_code_join_edit)
+	var join_code_btn := Button.new()
+	join_code_btn.text = "JOIN BY CODE"
+	UITheme.apply_action_button(join_code_btn, UITheme.COL_UTILITY, 7, 11)
+	join_code_btn.pressed.connect(func():
+		if O and _code_join_edit.text.strip_edges() != "":
+			var addr: String = await O.resolve_invite_code(_code_join_edit.text)
+			if addr == "":
+				_on_online_notice("Code not found")
+			elif NetSession.I:
+				if _lan_ip_edit: _lan_ip_edit.text = addr
+				NetSession.I.join(addr)
+				_on_online_notice("Joining %s…" % addr))
+	join_code_row.add_child(join_code_btn)
 
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 6)
@@ -2478,6 +2523,13 @@ func _friend_row(fr: Dictionary) -> Control:
 	nm.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	row.add_child(nm)
 	var state: int = int(fr.get("state", 0))
+	# Online / offline word next to mutual friends.
+	if state == 0:
+		var st := Label.new()
+		st.text = "online" if on else "offline"
+		st.add_theme_font_size_override("font_size", 10)
+		st.add_theme_color_override("font_color", Color(0.4, 0.95, 0.5) if on else Color(0.62, 0.67, 0.73))
+		row.add_child(st)
 	var O := get_node_or_null("/root/Online")
 	if state == 2: # incoming request
 		var acc := Button.new()
