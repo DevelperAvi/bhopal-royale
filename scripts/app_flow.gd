@@ -343,6 +343,8 @@ func _process(delta: float) -> void:
 	if _lobby.visible:
 		_idle_time += delta
 		_update_start_button(delta)
+		if _party_ui and is_instance_valid(_party_ui):
+			_party_ui.tick(delta, _idle_time, _preview_viewport)
 		if _preview_model_root and is_instance_valid(_preview_model_root):
 			_preview_model_root.rotation.y = _preview_yaw # rig already faces +Z (the camera); PI showed its back
 			if _preview_rig_parts.size() > 0:
@@ -850,6 +852,8 @@ func _build_lobby() -> void:
 	launch_col.add_theme_constant_override("separation", 8)
 	_lobby.add_child(launch_col)
 	_build_lan_panel()
+	_party_ui = PartyUI.new() # nearby players, invites, party on the stage
+	_lobby.add_child(_party_ui)
 
 	# Last-match strip (links the results screen to the lobby).
 	_lobby_last_panel = PanelContainer.new()
@@ -1261,6 +1265,8 @@ func _rebuild_preview_character() -> void:
 			if wn:
 				wn.visible = (selected_weapon_id != "" and wkey == selected_weapon_id)
 	Characters.update_armor_visuals(_preview_rig_parts, _preview_armor_lvl, _preview_armor_lvl)
+	if PartyLink.I:
+		PartyLink.I.share_outfit() # party members see the new outfit on their stage
 
 func _on_preview_drag_input(event: InputEvent) -> void:
 	if not _lobby.visible:
@@ -2116,6 +2122,7 @@ func _refresh_last_match() -> void:
 var _net_starting := false
 var _lan_ip_edit: LineEdit = null
 var _lan_status: Label = null
+var _party_ui: PartyUI = null
 var _lan_auto_done := false
 
 func _build_lan_panel() -> void:
