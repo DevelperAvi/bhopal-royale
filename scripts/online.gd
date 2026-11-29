@@ -23,6 +23,8 @@ const PORT := 443
 const SCHEME := "https"
 const EMAIL_DOMAIN := "@bhopalroyale.local"  # username -> synthetic email
 const INVITE_CODE := 1001
+const SESSION_PATH := "user://session.dat"
+const SessionClass = preload("res://addons/com.heroiclabs.nakama/api/NakamaSession.gd")
 
 var client = null                     # NakamaClient
 var session = null                    # NakamaSession
@@ -34,6 +36,51 @@ func _ready() -> void:
 	var nak := get_node_or_null("/root/Nakama")
 	if nak:
 		client = nak.create_client(SERVER_KEY, HOST, PORT, SCHEME)
+	_try_restore_session.call_deferred()
+
+# Stay logged in: reload the saved token on launch, refreshing it if the
+# short-lived auth token has expired but the refresh token is still valid.
+func _try_restore_session() -> void:
+	if client == null or logged_in():
+		return
+	if not FileAccess.file_exists(SESSION_PATH):
+		return
+	var f := FileAccess.open(SESSION_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var d = JSON.parse_string(f.get_as_text())
+	if typeof(d) != TYPE_DICTIONARY:
+		return
+	var token := str(d.get("token", ""))
+	var refresh := str(d.get("refresh", ""))
+	if token == "":
+		return
+	var sess = SessionClass.new(token, false, refresh)
+	if sess.is_expired():
+		if refresh == "" or sess.is_refresh_expired():
+			_clear_session()
+			return
+		var ns = await client.session_refresh_async(sess)
+		if ns.is_exception():
+			_clear_session()
+			return
+		sess = ns
+	session = sess
+	username = session.username
+	_save_session()
+	auth_changed.emit(true)
+	await _open_socket()
+
+func _save_session() -> void:
+	if session == null:
+		return
+	var f := FileAccess.open(SESSION_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"token": session.token, "refresh": session.refresh_token}))
+
+func _clear_session() -> void:
+	if FileAccess.file_exists(SESSION_PATH):
+		DirAccess.remove_absolute(SESSION_PATH)
 
 func logged_in() -> bool:
 	return session != null and not session.is_expired()
@@ -58,6 +105,7 @@ func login(user: String, password: String, create: bool) -> bool:
 		return false
 	session = s
 	username = user
+	_save_session()
 	auth_changed.emit(true)
 	await _open_socket()
 	return true
@@ -79,6 +127,7 @@ func logout() -> void:
 	socket = null
 	session = null
 	username = ""
+	_clear_session()
 	auth_changed.emit(false)
 
 # ---------------- friends ----------------

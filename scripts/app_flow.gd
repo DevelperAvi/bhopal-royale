@@ -2445,11 +2445,22 @@ func _build_online_panel() -> void:
 	_friends_list.add_theme_constant_override("separation", 3)
 	scroll.add_child(_friends_list)
 
+	var btm_row := HBoxContainer.new()
+	btm_row.add_theme_constant_override("separation", 6)
+	_online_live_box.add_child(btm_row)
 	var refresh_btn := Button.new()
 	refresh_btn.text = "REFRESH"
+	refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.apply_action_button(refresh_btn, UITheme.COL_UTILITY, 6, 11)
 	refresh_btn.pressed.connect(_refresh_friends)
-	_online_live_box.add_child(refresh_btn)
+	btm_row.add_child(refresh_btn)
+	var logout_btn := Button.new()
+	logout_btn.text = "LOG OUT"
+	logout_btn.custom_minimum_size = Vector2(96, 30)
+	UITheme.apply_action_button(logout_btn, UITheme.COL_UTILITY, 6, 11)
+	logout_btn.pressed.connect(func():
+		if O: O.logout())
+	btm_row.add_child(logout_btn)
 
 	_online_status = Label.new()
 	_online_status.text = "Log in or register to add friends"
