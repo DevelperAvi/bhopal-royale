@@ -16,6 +16,10 @@ func _init() -> void:
 	player.force_eject_from_plane()
 	for i in 30:
 		await physics_frame
+	# The real Old Bhopal map has no 150 m of open road for the accelerate /
+	# turn / brake runs, so test in the empty ground band outside the play
+	# walls (ground box reaches +-900 m, walls are at +-650 m), driving east.
+	var spots: Array = [Vector3(-820.0, 1.5, 700.0), Vector3(-820.0, 1.5, 775.0), Vector3(-820.0, 1.5, 850.0)]
 	var seen := {}
 	for v in main.get_tree().get_nodes_in_group("vehicle"):
 		var variant: String = str(v.get("vehicle_variant"))
@@ -23,8 +27,8 @@ func _init() -> void:
 			continue
 		seen[variant] = true
 		# Put the vehicle on open ground far from buildings.
-		v.global_position = Vector3(300, 1.5, -300) + Vector3(seen.size() * 25.0, 0, 0)
-		v.global_rotation = Vector3.ZERO
+		v.global_position = spots[(seen.size() - 1) % spots.size()]
+		v.global_rotation = Vector3(0.0, PI * 0.5, 0.0) # local +Z = world +X
 		v.linear_velocity = Vector3.ZERO
 		v.angular_velocity = Vector3.ZERO
 		for i in 60:

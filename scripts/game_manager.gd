@@ -373,13 +373,68 @@ func _load_map() -> void:
 		nav_region.navigation_mesh = nav_mesh
 		_nav_region = nav_region
 
-# Navmesh bake on a worker thread (~12-15 s on the test phone) so the loading
-# splash keeps animating; returns when the bake has finished.
+# Navmesh bake on a worker thread so the loading splash keeps animating.
+# The real Old Bhopal map has ~3,400 solid (non-enterable) buildings. Parsed
+# as collision meshes, every one added a walkable roof island plus a sealed
+# interior island: the poly mesh overflowed Recast (rcBuildPolyMesh failed,
+# bots got an empty navmesh), and stitching tiles cost 10 s per map sync.
+# Solid buildings are therefore left out of the parsed geometry and added as
+# projected footprint obstructions (no roof, no interior); the ground,
+# enterable buildings (rooms, doors, stairs), landmarks and walls are parsed
+# as before.
 func _bake_navigation_async() -> void:
 	if _nav_region == null or not is_instance_valid(_nav_region):
 		return
-	_nav_region.bake_navigation_mesh(true)
-	await _nav_region.bake_finished
+	var base: NavigationMesh = _nav_region.navigation_mesh
+	var __t0 := Time.get_ticks_msec()
+	var solids: Array = [] # [MeshInstance3D, roof surface index]
+	for mi in _nav_region.find_children("*", "MeshInstance3D", true, false):
+		var m: Mesh = (mi as MeshInstance3D).mesh
+		if m == null:
+			continue
+		for si in m.get_surface_count():
+			var mat: Material = m.surface_get_material(si)
+			var nm: String = mat.resource_name if mat else ""
+			if nm == "chunk_roof" or (nm == "roof" and String(mi.name).begins_with("b_")):
+				solids.append([mi, si])
+				break
+	# Detach their collision bodies while parsing.
+	var detached: Array = []
+	for s in solids:
+		for c in (s[0] as Node).get_children():
+			if c is StaticBody3D:
+				detached.append([s[0], c])
+	for d in detached:
+		(d[0] as Node).remove_child(d[1])
+	var src := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(base, src, _nav_region)
+	for d in detached:
+		(d[0] as Node).add_child(d[1])
+	var obstructions := 0
+	for s in solids:
+		var mi2: MeshInstance3D = s[0]
+		var arrs: Array = mi2.mesh.surface_get_arrays(s[1])
+		var v: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		var xf := mi2.global_transform
+		for i in range(0, v.size() - 2, 3):
+			var a: Vector3 = xf * v[i]
+			var tri := PackedVector3Array([a, xf * v[i + 1], xf * v[i + 2]])
+			src.add_projected_obstruction(tri, -1.0, a.y + 2.0, false)
+			obstructions += 1
+	if OS.is_debug_build():
+		print("NAVSYNC parse %d ms (%d solid buildings as %d footprint obstructions)" % [Time.get_ticks_msec() - __t0, solids.size(), obstructions])
+	await get_tree().process_frame
+	var done: Array = [false]
+	NavigationServer3D.bake_from_source_geometry_data_async(base, src, func(): done[0] = true)
+	while not done[0]:
+		await get_tree().process_frame
+	_nav_region.navigation_mesh = base
+	# One region: no cross-region stitching needed (that pass is O(n^2) over
+	# all free edges).
+	var nav_map: RID = _nav_region.get_navigation_map()
+	NavigationServer3D.map_set_use_edge_connections(nav_map, false)
+	if OS.is_debug_build():
+		print("NAVSYNC bake done: %d polygons, %d vertices" % [base.get_polygon_count(), base.get_vertices().size()])
 
 var _nav_region: NavigationRegion3D = null
 # True once the staged world load (map, navmesh, fixtures, bots, loot) is done.
@@ -1372,7 +1427,21 @@ func _run_benchmark() -> void:
 		return
 	if p.has_method("force_eject_from_plane"):
 		p.force_eject_from_plane()
+	# Stand on open ground (a street) nearest BENCH_SPOT, not inside a block.
 	var spot := get_safe_spawn_position(BENCH_SPOT.x, BENCH_SPOT.z, true)
+	var ss := get_viewport().world_3d.direct_space_state
+	for r in range(0, 60, 3):
+		var found := false
+		for k in 12:
+			var a := TAU * float(k) / 12.0
+			var q := Vector3(BENCH_SPOT.x + cos(a) * r, 0, BENCH_SPOT.z + sin(a) * r)
+			var hit := ss.intersect_ray(PhysicsRayQueryParameters3D.create(q + Vector3(0, 60, 0), q - Vector3(0, 2, 0)))
+			if not hit.is_empty() and (hit["position"] as Vector3).y < 0.3:
+				spot = (hit["position"] as Vector3) + Vector3(0, 0.25, 0)
+				found = true
+				break
+		if found:
+			break
 	p.global_position = spot + Vector3(0, 0.3, 0)
 	p.velocity = Vector3.ZERO
 	p.rotation.y = BENCH_YAW
