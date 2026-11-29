@@ -62,7 +62,7 @@ func _ready() -> void:
 	match vehicle_variant:
 		"bhopal_jeep":
 			mass = 380.0
-			center_of_mass = Vector3(0.0, -0.32, 0.0)
+			center_of_mass = Vector3(0.0, -0.50, 0.0) # was -0.32: rolled over at full lock
 			engine_power = 1650.0
 			brake_power = 48.0
 			max_steer = 0.48
@@ -387,7 +387,7 @@ func _build_jeep_wheels() -> void:
 			wheel.suspension_travel = 0.25
 			wheel.damping_compression = 1.8
 			wheel.damping_relaxation = 2.2
-			wheel.wheel_friction_slip = 3.8
+			wheel.wheel_friction_slip = 2.3 # was 3.8: gripped hard enough to roll the tall jeep
 			wheel.wheel_roll_influence = 0.04
 			add_child(wheel)
 			_wheels.append(wheel)
@@ -801,10 +801,8 @@ func _physics_process_impl(delta: float) -> void:
 		# Subtle engine braking when coasting
 		desired_brake = brake_power * 0.08
 
-	# Arcade cornering assist: top up drive force while steering under throttle
-	# so turning does not bog the vehicle down.
-	if desired_engine > 0.0 and absf(steering) > 0.02:
-		desired_engine *= 1.0 + 0.8 * clampf(absf(steering) / maxf(max_steer, 0.01), 0.0, 1.0)
+	# (Removed the old "cornering assist" that added up to 80% engine force
+	# while steering: it kicked the rear out and spun vehicles 360 degrees.)
 	# Overspeed limiter: sliding through corners could push total speed well
 	# past top speed (forward_speed alone stayed under the cap).
 	if not boosting and speed > max_speed_mps * 1.04:
@@ -818,7 +816,12 @@ func _physics_process_impl(delta: float) -> void:
 	# Narrower lock at speed: the raycast-vehicle tyres scrub a lot of speed at
 	# large slip angles (jeep fell 27 -> 8 m/s in one turn).
 	var cur_max_steer: float = lerpf(max_steer, max_steer * 0.28, speed_norm)
+	# The tall jeep rolled over at boosted full lock (~3.9 g of cornering):
+	# above its normal top speed, shrink the wheel angle with speed squared.
+	if vehicle_variant == "bhopal_jeep" and speed > max_speed_mps:
+		cur_max_steer *= pow(max_speed_mps / speed, 3.0)
 	steering = move_toward(steering, steer_input * cur_max_steer, 2.8 * delta)
+	_stability_control(delta, forward_speed, speed, handbrake)
 
 	# Keep upright stability & lean visual Royal Enfield into turns
 	if vehicle_variant == "motorcycle" and body_root:
@@ -1088,3 +1091,58 @@ func _debug_seat_showcase() -> void:
 		f.seek_end()
 		f.store_line("VSHOW seated %s" % vehicle_variant)
 		f.close()
+
+# ---------------- arcade stability control ----------------
+# The raycast vehicles (high centre of mass, stiff slip curve) spun out at
+# speed. Like most arcade racers, yaw is steered toward what the wheel
+# geometry asks for (bicycle model), capped by a max cornering g, and most
+# sideways sliding is removed each tick. The handbrake relaxes both so a
+# deliberate slide still works.
+const MAX_CORNER_G := 8.0       # m/s^2 of lateral acceleration
+var _wb_cache := -1.0
+
+func _wheelbase() -> float:
+	if _wb_cache > 0.0:
+		return _wb_cache
+	var zmin := INF
+	var zmax := -INF
+	for w in _wheels:
+		if w is VehicleWheel3D:
+			zmin = minf(zmin, (w as VehicleWheel3D).position.z)
+			zmax = maxf(zmax, (w as VehicleWheel3D).position.z)
+	_wb_cache = clampf(zmax - zmin, 0.9, 3.5) if zmax > zmin else 1.8
+	return _wb_cache
+
+func _stability_control(delta: float, forward_speed: float, speed: float, handbrake: bool) -> void:
+	if speed < 0.5:
+		return
+	var grounded := false
+	for w in _wheels:
+		if w is VehicleWheel3D and (w as VehicleWheel3D).is_in_contact():
+			grounded = true
+			break
+	if not grounded:
+		return
+	# Target yaw rate from steering geometry, limited by cornering grip.
+	var ideal: float = forward_speed * tan(steering) / _wheelbase()
+	var corner_g: float = {"auto_rickshaw": 5.5, "bhopal_jeep": 7.0, "motorcycle": 9.0}.get(vehicle_variant, MAX_CORNER_G)
+	var cap: float = corner_g / maxf(speed, 1.0)
+	ideal = clampf(ideal, -cap, cap)
+	# Applied as torque / force (writing velocities directly fought the
+	# wheel simulation and stalled the vehicles).
+	var yaw_k: float = 1.5 if handbrake else (13.0 if vehicle_variant == "auto_rickshaw" else 8.0)
+	var inertia_y: float = mass * 0.9 # rough yaw inertia (kg m^2 per kg)
+	apply_torque(Vector3(0.0, (ideal - angular_velocity.y) * inertia_y * yaw_k, 0.0))
+	# Lateral grip: bleed off sideways velocity (keeps vertical untouched).
+	var side: Vector3 = global_transform.basis.x
+	side.y = 0.0
+	if side.length_squared() > 0.001:
+		side = side.normalized()
+		var lat: float = linear_velocity.dot(side)
+		var grip_k: float = 1.0 if handbrake else 5.0
+		apply_central_force(-side * lat * mass * grip_k)
+	# Anti-roll: resist body roll on 3- and 4-wheelers (the jeep rolled over).
+	if vehicle_variant != "motorcycle":
+		var roll: float = asin(clampf(global_transform.basis.x.y, -1.0, 1.0))
+		if absf(roll) > 0.05:
+			apply_torque(-global_transform.basis.z * roll * mass * (36.0 if vehicle_variant == "bhopal_jeep" else 16.0))

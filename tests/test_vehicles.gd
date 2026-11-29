@@ -76,6 +76,39 @@ func _init() -> void:
 				stop_t = i / 60.0
 				break
 		player.set("brake_held", false)
+		# --- spin check: full throttle, then FULL steering lock under throttle ---
+		player.set_touch_move(Vector2(0, -1.0))
+		for i in 180:
+			await physics_frame
+		var spin_spd0: float = v.linear_velocity.length()
+		player.set_touch_move(Vector2(1.0, -1.0))
+		var max_yaw := 0.0
+		var max_slip := 0.0
+		var spin_total := 0.0
+		var prev_yaw: float = v.global_rotation.y
+		for i in 180:
+			await physics_frame
+			max_yaw = maxf(max_yaw, absf(v.angular_velocity.y))
+			var hv := Vector3(v.linear_velocity.x, 0, v.linear_velocity.z)
+			if hv.length() > 3.0:
+				var hd: Vector3 = v.global_transform.basis.z
+				hd.y = 0.0
+				max_slip = maxf(max_slip, rad_to_deg(hd.normalized().angle_to(hv.normalized())))
+			spin_total += absf(wrapf(v.global_rotation.y - prev_yaw, -PI, PI))
+			prev_yaw = v.global_rotation.y
+		player.set_touch_move(Vector2.ZERO)
+		print("SPIN %-14s from %.1f m/s full lock 3s: max_yaw=%.0f deg/s slip_max=%.0f deg rotated=%.0f deg upright=%s" % [variant, spin_spd0, rad_to_deg(max_yaw), max_slip, rad_to_deg(spin_total), v.global_transform.basis.y.dot(Vector3.UP) > 0.7])
+		player.set("brake_held", true)
+		for i in 240:
+			await physics_frame
+		player.set("brake_held", false)
+		# Back to the start of this vehicle's lane for the next checks.
+		v.global_position = spots[(seen.size() - 1) % spots.size()]
+		v.global_rotation = Vector3(0.0, PI * 0.5, 0.0)
+		v.linear_velocity = Vector3.ZERO
+		v.angular_velocity = Vector3.ZERO
+		for i in 60:
+			await physics_frame
 		var upright: bool = v.global_transform.basis.y.dot(Vector3.UP) > 0.7
 		print("DRIVE %-14s 0-10=%.1fs top=%.1f turn90: %.0fdeg in %.1fs speed %.1f->%.1f tilt=%.0fdeg brake_from_%.0f=%.1fs upright=%s" % [variant, t_to_10, max_spd, turned, turn_t, spd_in, spd_out, rad_to_deg(roll_max), spd_before, stop_t, upright])
 		# --- run-over: bot standing 15 m ahead in our path ---
