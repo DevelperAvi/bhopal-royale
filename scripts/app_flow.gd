@@ -157,6 +157,8 @@ func _ready() -> void:
 	_show_only(_splash)
 	if NetSession.I:
 		NetSession.I.back_to_lobby() # stay connected, ready for the next LAN match
+		if NetSession.hosting() and NetSession.I.peer_count() <= 1:
+			NetSession.I.leave() # a quick match (or a party nobody joined) ends here
 
 func _init_embers() -> void:
 	_embers.clear()
@@ -941,6 +943,8 @@ func _build_lobby() -> void:
 			_start_btn.add_theme_stylebox_override(st_name, ssb)
 	var mode_line := Label.new()
 	mode_line.text = "CLASSIC  •  SOLO  •  12 FIGHTERS"
+	_mode_line = mode_line # shows the picked mode (see _refresh_lan_mode)
+	_refresh_lan_mode()
 	mode_line.add_theme_font_size_override("font_size", 11)
 	mode_line.add_theme_color_override("font_color", Color(0.12, 0.08, 0.02, 0.85))
 	mode_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1979,6 +1983,12 @@ func _on_start_match() -> void:
 		if NetSession.hosting():
 			NetSession.I.host_start_match() # comes back to every peer as net_begin_match()
 		return
+	if not _net_starting and NetSession.I and NetSession.I.host():
+		# Quick match (no party): a private session of 20 fighters in the
+		# picked mode; bots fill our team and every other team.
+		_save_to_profile()
+		NetSession.I.host_start_match()
+		return
 	_save_to_profile()
 	var map_name := "BHOPAL ROYALE"
 	for m in MAPS:
@@ -2209,11 +2219,14 @@ func _build_lan_panel() -> void:
 var _lan_mode_btns: Dictionary = {}
 
 # Highlight the current mode; only the host (or nobody, offline) may change it.
+var _mode_line: Label = null
 func _refresh_lan_mode() -> void:
 	if NetSession.I == null:
 		return
 	var cur: int = NetSession.I.team_size
 	var locked := NetSession.active() and not NetSession.hosting()
+	if _mode_line and is_instance_valid(_mode_line):
+		_mode_line.text = "CLASSIC  •  %s  •  %d FIGHTERS" % [NetSession.I.mode_text(), NetSession.MATCH_SIZE]
 	for ts in _lan_mode_btns:
 		var b: Button = _lan_mode_btns[ts]
 		if not is_instance_valid(b):
