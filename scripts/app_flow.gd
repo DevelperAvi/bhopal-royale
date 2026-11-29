@@ -249,9 +249,18 @@ func _update_start_button(delta: float) -> void:
 	if not _start_btn or not is_instance_valid(_start_btn):
 		return
 	if _world_ready():
-		if _start_btn.disabled:
-			_start_btn.disabled = false
-			_start_btn.text = START_LABEL
+		var want: String = START_LABEL
+		var lock := false
+		if NetSession.active() and not NetSession.hosting():
+			want = "WAITING FOR HOST…"
+			lock = true
+		elif NetSession.hosting():
+			want = "START LAN MATCH  ▸▸"
+		if _start_btn.text != want:
+			_start_btn.text = want
+		if _start_btn.disabled != lock:
+			_start_btn.disabled = lock
+		_lan_auto_tick(delta)
 		return
 	var pct := int(_splash_progress(delta) * 100.0)
 	var txt := "PREPARING MAP…  %d%%" % pct
@@ -838,6 +847,7 @@ func _build_lobby() -> void:
 	launch_col.size = Vector2(284, 198)
 	launch_col.add_theme_constant_override("separation", 8)
 	_lobby.add_child(launch_col)
+	_build_lan_panel()
 
 	# Last-match strip (links the results screen to the lobby).
 	_lobby_last_panel = PanelContainer.new()
@@ -1957,6 +1967,10 @@ func _draw_loading_flight_map() -> void:
 func _on_start_match() -> void:
 	if not _world_ready():
 		return # map still loading (button shows progress)
+	if NetSession.active() and not _net_starting:
+		if NetSession.hosting():
+			NetSession.I.host_start_match() # comes back to every peer as net_begin_match()
+		return
 	_save_to_profile()
 	var map_name := "BHOPAL ROYALE"
 	for m in MAPS:
@@ -1978,6 +1992,8 @@ func _on_start_match() -> void:
 
 func _launch_match_now() -> void:
 	_root.visible = false
+	if NetSession.active():
+		seed(NetSession.I.match_seed) # same zone / plane on every peer
 	if game_manager and game_manager.has_method("begin_match"):
 		game_manager.begin_match(selected_character_id, selected_weapon_id, selected_map_id)
 	queue_free()
@@ -2093,3 +2109,94 @@ func _refresh_last_match() -> void:
 	var sb: StyleBoxFlat = _lobby_last_panel.get_theme_stylebox("panel")
 	if sb:
 		sb.border_color = UITheme.COL_GOLD if won else UITheme.COL_UTILITY
+
+# ---------------- LAN play (multiplayer phase 1) ----------------
+var _net_starting := false
+var _lan_ip_edit: LineEdit = null
+var _lan_status: Label = null
+var _lan_auto_done := false
+
+func _build_lan_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.position = Vector2(18, 140)
+	panel.custom_minimum_size = Vector2(360, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.05, 0.09, 0.82)
+	sb.set_corner_radius_all(10)
+	sb.border_width_left = 3
+	sb.border_color = UITheme.COL_UTILITY
+	sb.content_margin_left = 12
+	sb.content_margin_right = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", sb)
+	_lobby.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	panel.add_child(col)
+	var title := Label.new()
+	title.text = "LAN PLAY  •  same Wi-Fi"
+	title.add_theme_font_size_override("font_size", 12)
+	UITheme.apply_gold_text(title)
+	col.add_child(title)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	col.add_child(row)
+	_lan_ip_edit = LineEdit.new()
+	_lan_ip_edit.placeholder_text = "Host IP e.g. 192.168.1.5"
+	_lan_ip_edit.custom_minimum_size = Vector2(170, 34)
+	_lan_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lan_ip_edit.add_theme_font_size_override("font_size", 13)
+	row.add_child(_lan_ip_edit)
+	var host_btn := Button.new()
+	host_btn.text = "HOST"
+	host_btn.custom_minimum_size = Vector2(66, 34)
+	UITheme.apply_action_button(host_btn, UITheme.COL_GOLD, 8, 12)
+	host_btn.pressed.connect(func():
+		if NetSession.I:
+			NetSession.I.host())
+	row.add_child(host_btn)
+	var join_btn := Button.new()
+	join_btn.text = "JOIN"
+	join_btn.custom_minimum_size = Vector2(66, 34)
+	UITheme.apply_action_button(join_btn, UITheme.COL_UTILITY, 8, 12)
+	join_btn.pressed.connect(func():
+		if NetSession.I and _lan_ip_edit.text.strip_edges() != "":
+			NetSession.I.join(_lan_ip_edit.text))
+	row.add_child(join_btn)
+	_lan_status = Label.new()
+	_lan_status.text = "Offline — play solo or host / join a friend"
+	_lan_status.add_theme_font_size_override("font_size", 11)
+	_lan_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
+	col.add_child(_lan_status)
+	if NetSession.I and not NetSession.I.status_changed.is_connected(_on_net_status):
+		NetSession.I.status_changed.connect(_on_net_status)
+
+func _on_net_status(t: String) -> void:
+	if _lan_status and is_instance_valid(_lan_status):
+		_lan_status.text = t
+
+# Runs on every peer when the host presses START.
+func net_begin_match() -> void:
+	if game_manager and game_manager.has_method("net_prepare_world"):
+		game_manager.net_prepare_world(NetSession.I.match_seed)
+	_net_starting = true
+	_on_start_match()
+	_net_starting = false
+
+# Hands-free testing: laptop "--lan-join=IP", phone debug file user://lan_host.
+func _lan_auto_tick(_delta: float) -> void:
+	if _lan_auto_done:
+		return
+	_lan_auto_done = true
+	if NetSession.I == null:
+		return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--lan-join="):
+			var ip: String = arg.trim_prefix("--lan-join=")
+			if _lan_ip_edit:
+				_lan_ip_edit.text = ip
+			NetSession.I.join(ip)
+			return
+	if NetSession._auto_host_flag() and not NetSession.active():
+		NetSession.I.host()

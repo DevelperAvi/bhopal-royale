@@ -258,6 +258,8 @@ func _start_match() -> void:
 	if player and player.has_method("refresh_input_mode"):
 		player.refresh_input_mode()
 	alive_count_changed.emit(alive_count)
+	if NetSession.active():
+		NetSession.I.on_local_match_started()
 
 var _perf_log_timer: float = 2.0
 static var _prof: Dictionary = {}
@@ -1468,3 +1470,25 @@ func _run_benchmark() -> void:
 	if bf:
 		bf.store_line(bench_line)
 		bf.close()
+
+# ---------------- LAN multiplayer (phase 1) ----------------
+# Same world on every peer: no bots / vehicles yet (not synced until phase
+# 2) and loot re-spawned from the host's seed with a fixed count, so items
+# lie in the same places on every device.
+func net_prepare_world(seed_v: int) -> void:
+	for b in get_tree().get_nodes_in_group("bot"):
+		combatants.erase(b)
+		b.queue_free()
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		v.queue_free()
+	for c in loot_crates.duplicate():
+		if is_instance_valid(c):
+			c.queue_free()
+	loot_crates.clear()
+	alive_count = combatants.size()
+	effective_loot_count = 70
+	seed(seed_v ^ 0x51ED)
+	_spawn_loot_crates()
+	_refresh_caches()
+	if OS.is_debug_build():
+		print("NET world prepared: seed=%d loot=%d" % [seed_v, loot_crates.size()])

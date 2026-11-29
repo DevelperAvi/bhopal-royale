@@ -1,0 +1,251 @@
+extends Node
+class_name NetSession
+# LAN multiplayer, phase 1 (autoload "Net" — same node path on every peer).
+#
+#   Host (listen server): Net.host()      -> ENet server on PORT
+#   Client:               Net.join(ip)    -> connects to the host
+#
+# Each peer simulates its OWN player and sends a compact state 20x/s
+# (unreliable); everyone shows the others as RemotePlayer avatars with
+# interpolation. The host starts the match for all with a shared seed, so
+# zone, drop plane and loot positions match. Bots and vehicles are not
+# synced yet (phase 2), so LAN matches run without them.
+
+signal status_changed(text: String)
+signal peers_changed(count: int)
+
+const PORT := 7777
+const MAX_CLIENTS := 15
+const SEND_HZ := 20.0
+
+enum Mode { OFFLINE, HOST, CLIENT }
+var mode: int = Mode.OFFLINE
+var match_seed: int = 0
+var in_match := false
+var infos: Dictionary = {}          # peer_id -> {name, char, weapon}
+var _avatars: Dictionary = {}       # peer_id -> RemotePlayer
+var _send_t := 0.0
+var _auto_start_t := -1.0
+var _demo_walk := false
+var _demo_t := 0.0
+
+static var I: NetSession = null
+
+func _ready() -> void:
+	I = self
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(func(): _set_status("Could not reach host"); leave())
+	multiplayer.server_disconnected.connect(func(): _set_status("Host left the game"); leave())
+	for a in OS.get_cmdline_user_args():
+		if a == "--lan-demo-walk":
+			_demo_walk = true
+
+func is_active() -> bool:
+	return mode != Mode.OFFLINE
+
+func is_host() -> bool:
+	return mode == Mode.HOST
+
+func peer_count() -> int:
+	return infos.size()
+
+# ---------------- session ----------------
+func host() -> bool:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(PORT, MAX_CLIENTS)
+	if err != OK:
+		_set_status("Host failed (port %d busy?)" % PORT)
+		return false
+	multiplayer.multiplayer_peer = peer
+	mode = Mode.HOST
+	infos[1] = _my_info()
+	_set_status("HOSTING  %s  •  players: 1" % local_ip())
+	peers_changed.emit(peer_count())
+	return true
+
+func join(ip: String) -> bool:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(ip.strip_edges(), PORT)
+	if err != OK:
+		_set_status("Join failed")
+		return false
+	multiplayer.multiplayer_peer = peer
+	mode = Mode.CLIENT
+	_set_status("Connecting to %s…" % ip)
+	return true
+
+func leave() -> void:
+	if multiplayer.multiplayer_peer and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	mode = Mode.OFFLINE
+	in_match = false
+	infos.clear()
+	for id in _avatars.keys():
+		_remove_avatar(id)
+	peers_changed.emit(0)
+
+func local_ip() -> String:
+	for ip in IP.get_local_addresses():
+		if ip.begins_with("192.168.") or ip.begins_with("10.") or ip.begins_with("172."):
+			if not ip.begins_with("172.17.") and not ip.begins_with("172.21."):
+				return ip
+	return "?"
+
+func _my_info() -> Dictionary:
+	var prof := get_node_or_null("/root/PlayerProfile")
+	var nm: String = str(prof.get("player_name")) if prof and str(prof.get("player_name")) != "" else "Player"
+	var ch: String = str(prof.get("selected_character_id")) if prof else "nawab_e_bhopal"
+	return {"name": nm, "char": ch}
+
+func _set_status(t: String) -> void:
+	status_changed.emit(t)
+	if OS.is_debug_build():
+		print("NET ", t)
+
+# ---------------- connection events ----------------
+func _on_connected() -> void:
+	infos[multiplayer.get_unique_id()] = _my_info()
+	_rpc_hello.rpc(_my_info())
+	_set_status("JOINED host  •  waiting for host to start")
+
+func _on_peer_connected(id: int) -> void:
+	if is_host():
+		# Tell the newcomer who is already here.
+		for pid in infos:
+			_rpc_hello.rpc_id(id, infos[pid], pid)
+		if _auto_host_flag() and _auto_start_t < 0.0:
+			_auto_start_t = 6.0 # debug: hands-free LAN test
+
+func _on_peer_disconnected(id: int) -> void:
+	infos.erase(id)
+	_remove_avatar(id)
+	peers_changed.emit(peer_count())
+	if is_host():
+		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+
+@rpc("any_peer", "reliable")
+func _rpc_hello(info: Dictionary, about_id: int = 0) -> void:
+	var id: int = about_id if about_id != 0 else multiplayer.get_remote_sender_id()
+	if id == multiplayer.get_unique_id():
+		return
+	infos[id] = info
+	peers_changed.emit(peer_count())
+	if is_host():
+		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+	if in_match:
+		_ensure_avatar(id)
+
+# ---------------- match start ----------------
+func host_start_match() -> void:
+	if not is_host():
+		return
+	_rpc_start.rpc(randi())
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_start(seed_v: int) -> void:
+	match_seed = seed_v
+	var flow: Node = null
+	for n in get_tree().root.find_children("*", "CanvasLayer", true, false):
+		if n is AppFlow:
+			flow = n
+	if flow and flow.has_method("net_begin_match"):
+		flow.call("net_begin_match")
+
+# Called by GameManager when the local match has actually begun.
+func on_local_match_started() -> void:
+	in_match = true
+	for id in infos:
+		if id != multiplayer.get_unique_id():
+			_ensure_avatar(id)
+
+# ---------------- state sync ----------------
+func _process(delta: float) -> void:
+	if _auto_start_t > 0.0:
+		_auto_start_t -= delta
+		if _auto_start_t <= 0.0:
+			host_start_match()
+	if not is_active() or not in_match:
+		return
+	var player := get_tree().get_first_node_in_group("player") as Node3D
+	if player == null:
+		return
+	if _demo_walk:
+		_demo_t += delta
+		player.call("set_touch_move", Vector2(0.0, -0.7))
+		player.rotate_y(delta * 0.35)
+	_send_t -= delta
+	if _send_t > 0.0:
+		return
+	_send_t = 1.0 / SEND_HZ
+	var model: Node3D = player.get("model_root")
+	var yaw: float = model.global_rotation.y if model else player.global_rotation.y
+	var arm: Node3D = player.get("spring_arm")
+	var pitch: float = arm.rotation.x if arm else 0.0
+	var vel: Vector3 = player.get("velocity")
+	var flags := 0
+	if player.get("is_crouching"): flags |= 1
+	if player.get("is_proning"): flags |= 2
+	if player.get("is_scoped"): flags |= 4
+	_rpc_state.rpc(player.global_position, yaw, pitch, Vector2(vel.x, vel.z).length(), int(player.get("move_state")), flags, str(player.get("current_weapon")))
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_state(pos: Vector3, yaw: float, pitch: float, speed: float, mstate: int, flags: int, weapon: String) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not in_match:
+		return
+	var av := _ensure_avatar(id)
+	if av:
+		av.push_state(pos, yaw, pitch, speed, mstate, flags, weapon)
+
+func _ensure_avatar(id: int) -> RemotePlayer:
+	if _avatars.has(id) and is_instance_valid(_avatars[id]):
+		return _avatars[id]
+	var scene := get_tree().current_scene
+	if scene == null:
+		return null
+	var info: Dictionary = infos.get(id, {"name": "Player %d" % id, "char": "nawab_e_bhopal"})
+	var av := RemotePlayer.new()
+	av.name = "Remote_%d" % id
+	scene.add_child(av)
+	av.setup(str(info.get("name", "Player")), str(info.get("char", "nawab_e_bhopal")))
+	_avatars[id] = av
+	return av
+
+func _remove_avatar(id: int) -> void:
+	if _avatars.has(id):
+		if is_instance_valid(_avatars[id]):
+			_avatars[id].queue_free()
+		_avatars.erase(id)
+
+static func active() -> bool:
+	return I != null and I.is_active()
+
+static func hosting() -> bool:
+	return I != null and I.is_host()
+
+# Debug / test: auto-host (and auto-start when someone joins).
+static func _auto_host_flag() -> bool:
+	if "--lan-host" in OS.get_cmdline_user_args():
+		return true
+	return OS.is_debug_build() and FileAccess.file_exists("user://lan_host")
+
+var _dbg_t := 0.0
+func _physics_process(delta: float) -> void:
+	if not OS.is_debug_build() or not in_match:
+		return
+	_dbg_t -= delta
+	if _dbg_t > 0.0:
+		return
+	_dbg_t = 3.0
+	var parts: Array = []
+	for id in _avatars:
+		if is_instance_valid(_avatars[id]):
+			parts.append("%d@%s" % [id, str((_avatars[id] as Node3D).global_position.snapped(Vector3.ONE * 0.1))])
+	var me := get_tree().get_first_node_in_group("player") as Node3D
+	print("NETDBG me=%s state=%s avatars=[%s]" % [str(me.global_position.snapped(Vector3.ONE * 0.1)) if me else "-", str(me.get("move_state")) if me else "-", ", ".join(parts)])

@@ -23,6 +23,7 @@ boot_splash/bg_color=Color(0.012, 0.043, 0.114, 1)
 [autoload]
 
 PlayerProfile="*res://scripts/player_profile.gd"
+Net="*res://scripts/net.gd"
 
 [display]
 
