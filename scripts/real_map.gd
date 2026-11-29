@@ -63,6 +63,28 @@ static func random_water_point(margin: float = 12.0) -> Vector3:
 			return Vector3(x, MapData.WATER_Y, z)
 	return Vector3(r.get_center().x, MapData.WATER_Y, r.get_center().y)
 
+# Open water close to the Upper Lake shore (land within `land_within` m),
+# so a boat parked here is easy to reach from the bank.
+static func random_shore_water_point(margin: float = 6.0, land_within: float = 22.0) -> Vector3:
+	var boxes := _boxes()
+	if boxes.is_empty():
+		return Vector3.ZERO
+	var best := 0
+	for i in boxes.size():
+		if (boxes[i] as Rect2).get_area() > (boxes[best] as Rect2).get_area():
+			best = i
+	var r: Rect2 = boxes[best]
+	for _t in 400:
+		var x := randf_range(r.position.x, r.end.x)
+		var z := randf_range(r.position.y, r.end.y)
+		if not is_open_water(x, z, margin):
+			continue
+		for k in 8:
+			var a := TAU * float(k) / 8.0
+			if not is_water(x + cos(a) * land_within, z + sin(a) * land_within):
+				return Vector3(x, MapData.WATER_Y, z)
+	return random_water_point(margin * 2.0)
+
 # ---------------- minimap ----------------
 static func minimap_texture() -> Texture2D:
 	if _minimap == null and ResourceLoader.exists(MINIMAP_PATH):

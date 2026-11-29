@@ -563,7 +563,7 @@ func _ensure_bot_population() -> void:
 		bot.set_script(bot_script)
 		bots_parent.add_child(bot)
 
-func _spawn_extra_vehicles() -> void:
+func _spawn_extra_vehicles(boat_count: int = -1) -> void:
 	var spawns_parent := _get_scene_root().get_node_or_null("VehicleSpawns")
 	if not spawns_parent:
 		spawns_parent = self
@@ -578,19 +578,36 @@ func _spawn_extra_vehicles() -> void:
 		veh.rotation.y = randf_range(0.0, TAU)
 		veh.set_script(v_script)
 		veh.set("vehicle_variant", variant)
+		veh.set("net_vid", net_vehicles.size())
+		net_vehicles.append(veh)
 		spawns_parent.add_child(veh)
-	_spawn_boats(spawns_parent, v_script)
+	_spawn_boats(spawns_parent, v_script, boat_count)
 
-func _spawn_boats(spawns_parent: Node, v_script: Script) -> void:
-	for i in range(1 if is_mobile else 2):
-		var wp := RealMap.random_water_point(14.0) # real Upper Lake
+# Every spawned vehicle in spawn order; in a LAN match the index is the
+# vehicle's shared id (all peers spawn the same set from the match seed).
+var net_vehicles: Array = []
+const LAN_LAND_VEHICLES := 4
+const LAN_BOATS := 3
+
+func _spawn_boats(spawns_parent: Node, v_script: Script, count: int = -1) -> void:
+	if count < 0:
+		count = 2 if is_mobile else 3
+	for i in range(count):
+		var wp := RealMap.random_shore_water_point() # Upper Lake, near the bank
 		var veh := VehicleBody3D.new()
 		veh.name = "Boat_%d" % (i + 1)
 		veh.position = Vector3(wp.x, 0.3, wp.z)
 		veh.rotation.y = randf_range(0.0, TAU)
 		veh.set_script(v_script)
 		veh.set("vehicle_variant", "boat")
+		veh.set("net_vid", net_vehicles.size())
+		net_vehicles.append(veh)
 		spawns_parent.add_child(veh)
+
+func vehicle_by_net_id(vid: int) -> Node:
+	if vid >= 0 and vid < net_vehicles.size() and is_instance_valid(net_vehicles[vid]):
+		return net_vehicles[vid]
+	return null
 
 func _spawn_plane() -> void:
 	plane = Node3D.new()
@@ -1501,6 +1518,7 @@ func net_prepare_world(seed_v: int) -> void:
 		b.queue_free()
 	for v in get_tree().get_nodes_in_group("vehicle"):
 		v.queue_free()
+	net_vehicles.clear()
 	for c in loot_crates.duplicate():
 		if is_instance_valid(c):
 			c.queue_free()
@@ -1509,9 +1527,16 @@ func net_prepare_world(seed_v: int) -> void:
 	effective_loot_count = 70
 	seed(seed_v ^ 0x51ED)
 	_spawn_loot_crates()
+	# Same vehicles + boats on every peer (fixed count, not per platform).
+	seed(seed_v ^ 0x7E11)
+	effective_vehicle_count = LAN_LAND_VEHICLES
+	_spawn_extra_vehicles(LAN_BOATS)
 	_refresh_caches()
 	if OS.is_debug_build():
-		print("NET world prepared: seed=%d loot=%d" % [seed_v, loot_crates.size()])
+		var vs: Array = []
+		for v in net_vehicles:
+			vs.append("%s@%s" % [str(v.get("vehicle_variant")).left(4), str(Vector2((v as Node3D).position.x, (v as Node3D).position.z).snapped(Vector2.ONE))])
+		print("NET world prepared: seed=%d loot=%d vehicles=%s" % [seed_v, loot_crates.size(), ", ".join(vs)])
 
 # LAN: the alive count is the number of players still standing.
 # reset = match start (sets the roster size used for placement).

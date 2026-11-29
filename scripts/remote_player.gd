@@ -8,6 +8,8 @@ class_name RemotePlayer
 const INTERP_DELAY := 0.10
 const MS_FREEFALL := 1
 const MS_PARACHUTE := 2
+const MS_DRIVING := 4
+const MS_SWIMMING := 5
 
 var _model: Node3D
 var _parts: Dictionary = {}
@@ -124,17 +126,19 @@ func _process(delta: float) -> void:
 	if _hit_shape.disabled != (mstate == 0):
 		_hit_shape.disabled = mstate == 0
 	_set_stance(2 if (flags & 2) != 0 else (1 if (flags & 1) != 0 else 0))
-	var moving := speed > 0.3
+	var driving := mstate == MS_DRIVING
+	var swimming := mstate == MS_SWIMMING
+	var moving := speed > 0.3 and not driving
 	if moving:
-		_phase += delta * clampf(speed * 1.6, 5.0, 11.5)
+		_phase += delta * clampf(speed * (1.0 if swimming else 1.6), 3.0 if swimming else 5.0, 11.5)
 	var skydiving := mstate == MS_FREEFALL
 	var chuting := mstate == MS_PARACHUTE
 	_set_chute(chuting)
 	Characters.animate(
-		_parts, _phase, speed / 4.2, moving, skydiving, _cur_weapon != "unarmed" and _cur_weapon != "",
-		(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, 0.0, false, false, 0.0,
+		_parts, _phase, speed / (3.8 if swimming else 4.2), moving, skydiving, _cur_weapon != "unarmed" and _cur_weapon != "" and not swimming,
+		(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, 0.0, false, driving, 0.0,
 		0.0, -pitch, 0.0, 0.0, 0.0, Time.get_ticks_msec() * 0.001,
-		false, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, chuting)
+		swimming, false, NAN, NAN, 0.0, 0.0, 0.0, false, 0.0, chuting)
 
 # 0 stand, 1 crouch, 2 prone: hitbox height follows the pose.
 func _set_stance(s: int) -> void:

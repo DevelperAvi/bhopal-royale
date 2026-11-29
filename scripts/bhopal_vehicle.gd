@@ -682,8 +682,56 @@ func _snap_to_ground() -> void:
 		global_position = gm.get_safe_spawn_position(global_position.x, global_position.z, true) + Vector3(0, 0.22, 0)
 
 func _physics_process(delta: float) -> void:
+	if _net_remote:
+		_net_follow(delta)
+		return
 	_physics_process_impl(delta)
 	_seat_fire()
+
+# ---------- LAN ----------
+# Whoever drives a vehicle simulates it and streams its pose; on every other
+# peer it is frozen and follows those snapshots. Parked vehicles belong to the
+# host (damage authority).
+var net_vid := -1
+var net_owner := 0          # peer id of the driver (0 = parked)
+var _net_remote := false
+var _net_snaps: Array = []  # [time, pos, quat]
+var _net_apply_direct := false # a forwarded hit: apply here, don't forward again
+
+func net_driving_elsewhere() -> bool:
+	return NetSession.active() and net_owner != 0 and net_owner != NetSession.I.multiplayer.get_unique_id()
+
+func net_set_owner(owner_id: int) -> void:
+	net_owner = owner_id
+	var remote := net_driving_elsewhere()
+	if remote == _net_remote:
+		return
+	_net_remote = remote
+	_net_snaps.clear()
+	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	freeze = remote
+	if not remote:
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+
+func net_push_pose(pos: Vector3, rot: Quaternion) -> void:
+	_net_snaps.append([Time.get_ticks_msec() / 1000.0, pos, rot])
+	while _net_snaps.size() > 10:
+		_net_snaps.pop_front()
+
+func _net_follow(_delta: float) -> void:
+	if _net_snaps.is_empty():
+		return
+	var t := Time.get_ticks_msec() / 1000.0 - 0.10
+	var a: Array = _net_snaps[0]
+	var b: Array = _net_snaps[_net_snaps.size() - 1]
+	for i in _net_snaps.size() - 1:
+		if _net_snaps[i][0] <= t and _net_snaps[i + 1][0] >= t:
+			a = _net_snaps[i]
+			b = _net_snaps[i + 1]
+			break
+	var k: float = clampf((t - float(a[0])) / maxf(float(b[0]) - float(a[0]), 0.001), 0.0, 1.0)
+	global_transform = Transform3D(Basis((a[2] as Quaternion).slerp(b[2], k)), (a[1] as Vector3).lerp(b[1], k))
 
 # Shooting from the seat: while the driver holds the trigger (VehicleCombatHUD
 # fire pad / left click), fire their weapon through the normal Player._fire()
@@ -1018,6 +1066,9 @@ func _check_ram_damage(speed: float) -> void:
 func take_damage(amount: float, _attacker: Node = null, _is_headshot: bool = false) -> void:
 	if hp <= 0.0:
 		return
+	if NetSession.active() and NetSession.I.in_match and net_vid >= 0 and not _net_apply_direct and not NetSession.I.vehicle_damage_is_mine(self):
+		NetSession.I.forward_vehicle_hit(self, amount) # the driver (or host, if parked) applies it
+		return
 	hp = maxf(0.0, hp - amount)
 	if _fx_audio:
 		_fx_audio.play_impact(0.45)
@@ -1035,12 +1086,18 @@ func take_damage(amount: float, _attacker: Node = null, _is_headshot: bool = fal
 		_exit_vehicle()
 		if d and is_instance_valid(d) and d.has_method("take_damage"):
 			d.take_damage(35.0, _attacker, false)
+		if NetSession.active() and net_vid >= 0:
+			NetSession.I.vehicle_destroyed(net_vid)
 		queue_free()
 
 func enter(player: Node3D) -> void:
 	if driver:
 		return
+	if net_driving_elsewhere():
+		return # someone else is driving it
 	driver = player
+	if NetSession.active() and NetSession.I.in_match and net_vid >= 0 and player.is_in_group("player"):
+		NetSession.I.vehicle_claim(self)
 	VehicleCombatHUD.ensure(get_tree())
 	headlights_on = true
 	for light in _headlights:
@@ -1060,6 +1117,8 @@ func _exit_vehicle() -> void:
 	for light in _headlights:
 		light.light_energy = 0.0
 	p.exit_vehicle(exit_point.global_position)
+	if NetSession.active() and NetSession.I.in_match and net_vid >= 0 and p.is_in_group("player"):
+		NetSession.I.vehicle_release(self)
 
 # Debug only (user://bench_vehicle): each land vehicle type in turn parks next
 # to the player and the player gets in, so screenshots can verify seating.

@@ -46,6 +46,10 @@ var _demo_t := 0.0
 var _demo_attack := false           # test: --lan-demo-attack hits the other player every 0.5 s after landing
 var _demo_hit_t := 0.0
 var _demo_hunt := false             # test: --lan-demo-hunt moves enemy bots next to a joined player
+var _demo_boat := false             # test: --lan-demo-boat boards the first boat and drives it
+var _demo_boat_done := false
+var _demo_boat_veh: Node = null
+var _demo_boat_t := 0.0
 
 static var I: NetSession = null
 
@@ -60,6 +64,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--lan-demo-walk":
 			_demo_walk = true
+		elif a == "--lan-demo-boat":
+			_demo_boat = true
 		elif a == "--lan-demo-hunt":
 			_demo_hunt = true
 			_demo_attack = true
@@ -156,6 +162,7 @@ func leave() -> void:
 	teams.clear()
 	bots.clear()
 	bot_nodes.clear()
+	_veh_owners.clear()
 	infos.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
@@ -202,6 +209,14 @@ func _on_peer_connected(id: int) -> void:
 			_auto_start_t = 6.0 # debug: hands-free LAN test, counted from the latest join
 
 func _on_peer_disconnected(id: int) -> void:
+	if is_host():
+		for vid in _veh_owners.keys(): # free anything they were driving
+			if int(_veh_owners[vid]) == id:
+				_veh_owners.erase(vid)
+				_rpc_vehicle_owner.rpc(vid, 0)
+				var v := _veh(vid)
+				if v:
+					v.call("net_set_owner", 0)
 	if in_match and alive.get(id, false):
 		alive[id] = false
 		var gm := _gm()
@@ -255,6 +270,7 @@ func host_start_match() -> void:
 		t[ids[i]] = 0 if i < team_size else 1
 	# Fill every empty slot with one of the lobby world's bots.
 	bot_nodes.clear()
+	_veh_owners.clear()
 	var roster_bots: Dictionary = {}
 	var pool: Array = get_tree().get_nodes_in_group("bot")
 	var slot := ids.size()
@@ -315,6 +331,7 @@ func back_to_lobby() -> void:
 		_rpc_abort.rpc() # the host left the match world: bots stop, end it for everyone
 	bots.clear()
 	bot_nodes.clear()
+	_veh_owners.clear()
 	in_match = false
 	_started = false
 	_auto_start_t = -1.0
@@ -446,6 +463,9 @@ func local_died(victim: Node = null) -> void:
 	alive[me] = false
 	var killer := _last_hitter
 	if victim:
+		var veh: Variant = victim.get("current_vehicle")
+		if veh != null and is_instance_valid(veh) and int((veh as Node).get("net_vid")) >= 0:
+			vehicle_release(veh) # don't leave it frozen for everyone
 		var k := code_of(victim.get("last_attacker"))
 		if k != 0 and k != me:
 			killer = k
@@ -590,6 +610,23 @@ func _process(delta: float) -> void:
 					if is_instance_valid(bot) and bot.net_team != my_team():
 						bot.take_damage(20.0, player, false)
 						break
+	if _demo_boat and int(player.get("move_state")) == 3 and not _demo_boat_done:
+		# test only: board the first boat and drive it
+		var gm := _gm()
+		if gm:
+			for v in gm.get("net_vehicles"):
+				if is_instance_valid(v) and str(v.get("vehicle_variant")) == "boat":
+					_demo_boat_done = true
+					player.global_position = (v as Node3D).global_position + Vector3(0, 1.0, 0)
+					v.call("enter", player)
+					_demo_boat_veh = v
+					break
+	if is_instance_valid(_demo_boat_veh) and _demo_boat_veh.get("driver") == player:
+		var vb := _demo_boat_veh as RigidBody3D
+		vb.apply_central_force(-vb.global_transform.basis.z * vb.mass * 6.0)
+		_demo_boat_t += delta
+		if _demo_boat_t > 25.0:
+			_demo_boat_veh.call("request_exit")
 	_send_t -= delta
 	if _send_t > 0.0:
 		return
@@ -603,7 +640,132 @@ func _process(delta: float) -> void:
 	if player.get("is_crouching"): flags |= 1
 	if player.get("is_proning"): flags |= 2
 	if player.get("is_scoped"): flags |= 4
-	_rpc_state.rpc(player.global_position, yaw, pitch, Vector2(vel.x, vel.z).length(), int(player.get("move_state")), flags, str(player.get("current_weapon")))
+	var pos: Vector3 = player.global_position
+	var veh: Node = player.get("current_vehicle")
+	if veh and is_instance_valid(veh) and int(veh.get("net_vid")) >= 0:
+		# Driving: others see us on the seat, and the vehicle follows our pose.
+		if model:
+			pos = model.global_position
+		var vt: Transform3D = (veh as Node3D).global_transform
+		_rpc_vehicle_pose.rpc(int(veh.get("net_vid")), vt.origin, vt.basis.get_rotation_quaternion())
+	_rpc_state.rpc(pos, yaw, pitch, Vector2(vel.x, vel.z).length(), int(player.get("move_state")), flags, str(player.get("current_weapon")))
+
+# ---------------- vehicles ----------------
+var _veh_owners: Dictionary = {}    # host only: vehicle id -> driver peer id
+
+func _veh(vid: int) -> Node:
+	var gm := _gm()
+	return gm.vehicle_by_net_id(vid) if gm and gm.has_method("vehicle_by_net_id") else null
+
+func _veh_authority(veh: Node) -> int:
+	var o: int = int(veh.get("net_owner"))
+	return o if o != 0 else 1 # parked vehicles: the host
+
+func vehicle_damage_is_mine(veh: Node) -> bool:
+	return _veh_authority(veh) == multiplayer.get_unique_id()
+
+# Our player got in: drive it locally right away; the host confirms or refuses.
+func vehicle_claim(veh: Node) -> void:
+	var vid: int = veh.get("net_vid")
+	veh.call("net_set_owner", multiplayer.get_unique_id())
+	if is_host():
+		_host_claim(vid, 1)
+	else:
+		_rpc_vehicle_claim.rpc_id(1, vid)
+
+func _host_claim(vid: int, who: int) -> void:
+	var cur: int = int(_veh_owners.get(vid, 0))
+	if cur == 0 or cur == who:
+		_veh_owners[vid] = who
+		_rpc_vehicle_owner.rpc(vid, who)
+		var v := _veh(vid)
+		if v:
+			v.call("net_set_owner", who)
+	elif who == 1:
+		var v := _veh(vid)
+		if v:
+			v.call("request_exit")
+			v.call("net_set_owner", cur)
+	else:
+		_rpc_vehicle_denied.rpc_id(who, vid, cur)
+
+@rpc("any_peer", "reliable")
+func _rpc_vehicle_claim(vid: int) -> void:
+	if is_host():
+		_host_claim(vid, multiplayer.get_remote_sender_id())
+
+@rpc("authority", "reliable")
+func _rpc_vehicle_owner(vid: int, who: int) -> void:
+	var v := _veh(vid)
+	if v and not (who != multiplayer.get_unique_id() and v.get("driver") != null):
+		v.call("net_set_owner", who)
+
+@rpc("authority", "reliable")
+func _rpc_vehicle_denied(vid: int, owner_id: int) -> void:
+	var v := _veh(vid)
+	if v:
+		v.call("request_exit") # someone got there first
+		v.call("net_set_owner", owner_id)
+
+# Our player got out (or died): hand it back with its final pose.
+func vehicle_release(veh: Node) -> void:
+	var vid: int = veh.get("net_vid")
+	var t: Transform3D = (veh as Node3D).global_transform
+	veh.call("net_set_owner", 0)
+	if is_host():
+		_veh_owners.erase(vid)
+	_rpc_vehicle_release.rpc(vid, t.origin, t.basis.get_rotation_quaternion())
+
+@rpc("any_peer", "reliable")
+func _rpc_vehicle_release(vid: int, pos: Vector3, rot: Quaternion) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	var v := _veh(vid)
+	if is_host() and int(_veh_owners.get(vid, 0)) == sender:
+		_veh_owners.erase(vid)
+	if v and int(v.get("net_owner")) == sender:
+		v.call("net_set_owner", 0)
+		(v as Node3D).global_transform = Transform3D(Basis(rot), pos)
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_vehicle_pose(vid: int, pos: Vector3, rot: Quaternion) -> void:
+	if not in_match:
+		return
+	var v := _veh(vid)
+	if v == null or v.get("driver") != null:
+		return # we are driving it ourselves
+	var sender := multiplayer.get_remote_sender_id()
+	if int(v.get("net_owner")) != sender:
+		v.call("net_set_owner", sender)
+	v.call("net_push_pose", pos, rot)
+
+func forward_vehicle_hit(veh: Node, amount: float) -> void:
+	var to := _veh_authority(veh)
+	if to != multiplayer.get_unique_id():
+		_rpc_vehicle_hit.rpc_id(to, int(veh.get("net_vid")), amount)
+
+@rpc("any_peer", "reliable")
+func _rpc_vehicle_hit(vid: int, amount: float) -> void:
+	var v := _veh(vid)
+	if v:
+		v.set("_net_apply_direct", true)
+		v.call("take_damage", amount, null, false)
+		if is_instance_valid(v):
+			v.set("_net_apply_direct", false)
+
+func vehicle_destroyed(vid: int) -> void:
+	if is_host():
+		_veh_owners.erase(vid)
+	_rpc_vehicle_destroyed.rpc(vid)
+
+@rpc("any_peer", "reliable")
+func _rpc_vehicle_destroyed(vid: int) -> void:
+	var v := _veh(vid)
+	if v:
+		if v.get("driver") != null:
+			v.call("request_exit")
+		v.queue_free()
+	if is_host():
+		_veh_owners.erase(vid)
 
 @rpc("any_peer", "unreliable_ordered")
 func _rpc_state(pos: Vector3, yaw: float, pitch: float, speed: float, mstate: int, flags: int, weapon: String) -> void:
@@ -663,3 +825,11 @@ func _physics_process(delta: float) -> void:
 			parts.append("%d@%s" % [id, str((_avatars[id] as Node3D).global_position.snapped(Vector3.ONE * 0.1))])
 	var me := get_tree().get_first_node_in_group("player") as Node3D
 	print("NETDBG me=%s state=%s avatars=[%s]" % [str(me.global_position.snapped(Vector3.ONE * 0.1)) if me else "-", str(me.get("move_state")) if me else "-", ", ".join(parts)])
+	var gmv := _gm()
+	if gmv:
+		var vparts: Array = []
+		for v in gmv.get("net_vehicles"):
+			if is_instance_valid(v) and int(v.get("net_owner")) != 0:
+				vparts.append("%d:%d@%s" % [int(v.get("net_vid")), int(v.get("net_owner")), str((v as Node3D).global_position.snapped(Vector3.ONE * 0.1))])
+		if not vparts.is_empty():
+			print("NETDBG driven=[%s]" % ", ".join(vparts))
