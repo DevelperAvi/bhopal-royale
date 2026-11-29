@@ -91,6 +91,9 @@ var _loading_active: bool = false
 
 # Login & rename
 var _name_edit: LineEdit
+var _acc_user_edit: LineEdit
+var _acc_pass_edit: LineEdit
+var _acc_status: Label
 var _rename_modal: Control = null
 var _rename_edit: LineEdit = null
 
@@ -324,7 +327,11 @@ func _process(delta: float) -> void:
 		var ready_to_leave: bool = frac >= 1.0 and (not _ext_loading or _ext_done) and _splash_elapsed >= SPLASH_DURATION
 		if ready_to_leave:
 			if _has_saved_permissions():
-				if _has_saved_player_name():
+				# PUBG-style: the account login is the gate. A restored session
+				# (stay-logged-in) skips straight into the lobby, online.
+				var O := get_node_or_null("/root/Online")
+				if O and O.logged_in():
+					_apply_account_profile()
 					_enter_lobby()
 				else:
 					_show_only(_login)
@@ -642,37 +649,106 @@ func _draw_perm_icon(cn: Control, kind: String) -> void:
 # ================= 3. guest / callsign login =================
 
 func _build_login() -> void:
-	var built := _panel_base("SOLDIER SIGN-IN", "BHOPAL ROYALE DEPLOYMENT")
+	var built := _panel_base("SIGN IN", "BHOPAL ROYALE")
 	_login = built["panel"]
-	# Sign-in has less content than the permission card: let it fit its content.
 	(built["box"] as Control).custom_minimum_size = Vector2(580, 0)
 	var vbox: VBoxContainer = built["vbox"]
 
 	var sub := Label.new()
-	sub.text = "Choose your battleground callsign (saved automatically for future launches)"
+	sub.text = "Sign in to play online — your friends, invites and stats follow your account."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92))
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(sub)
 
-	_name_edit = LineEdit.new()
-	_name_edit.text = player_name
-	_name_edit.placeholder_text = "Enter soldier callsign..."
-	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_name_edit.custom_minimum_size = Vector2(0, 46)
-	vbox.add_child(_name_edit)
+	_acc_user_edit = LineEdit.new()
+	_acc_user_edit.text = player_name if player_name != "" else ""
+	_acc_user_edit.placeholder_text = "Username"
+	_acc_user_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_acc_user_edit.custom_minimum_size = Vector2(0, 46)
+	vbox.add_child(_acc_user_edit)
 
+	_acc_pass_edit = LineEdit.new()
+	_acc_pass_edit.placeholder_text = "Password (8+ characters)"
+	_acc_pass_edit.secret = true
+	_acc_pass_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_acc_pass_edit.custom_minimum_size = Vector2(0, 46)
+	vbox.add_child(_acc_pass_edit)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	vbox.add_child(row)
 	var login_btn := Button.new()
-	login_btn.text = "ENTER BATTLEGROUNDS  ▸"
+	login_btn.text = "LOG IN  ▸"
 	login_btn.custom_minimum_size = Vector2(0, 48)
+	login_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.apply_action_button(login_btn, UITheme.COL_GOLD, 12, 16)
-	login_btn.pressed.connect(func():
-		if _name_edit.text.strip_edges() != "":
-			player_name = _name_edit.text.strip_edges()
+	login_btn.pressed.connect(func(): _account_auth(false))
+	row.add_child(login_btn)
+	var reg_btn := Button.new()
+	reg_btn.text = "REGISTER"
+	reg_btn.custom_minimum_size = Vector2(0, 48)
+	reg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(reg_btn, UITheme.COL_UTILITY, 12, 16)
+	reg_btn.pressed.connect(func(): _account_auth(true))
+	row.add_child(reg_btn)
+
+	_acc_status = Label.new()
+	_acc_status.text = "New here? Pick a username + password and tap REGISTER."
+	_acc_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_acc_status.add_theme_font_size_override("font_size", 11)
+	_acc_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
+	_acc_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_acc_status)
+
+	var offline_btn := Button.new()
+	offline_btn.text = "Play offline"
+	offline_btn.flat = true
+	offline_btn.focus_mode = Control.FOCUS_NONE
+	offline_btn.add_theme_font_size_override("font_size", 11)
+	offline_btn.pressed.connect(func():
+		if player_name.strip_edges() == "":
+			player_name = "Player"
 		_save_to_profile(true)
-		_enter_lobby()
-	)
-	vbox.add_child(login_btn)
+		_enter_lobby())
+	vbox.add_child(offline_btn)
+
+	var O := get_node_or_null("/root/Online")
+	if O:
+		if not O.notice.is_connected(_on_account_notice):
+			O.notice.connect(_on_account_notice)
+		if not O.auth_changed.is_connected(_on_account_auth):
+			O.auth_changed.connect(_on_account_auth)
+
+func _account_auth(create: bool) -> void:
+	var O := get_node_or_null("/root/Online")
+	if O == null:
+		_acc_status.text = "Online service unavailable — try Play offline"
+		return
+	_acc_status.text = "Connecting…"
+	await O.login(_acc_user_edit.text, _acc_pass_edit.text, create)
+
+func _on_account_notice(msg: String) -> void:
+	if _acc_status and is_instance_valid(_acc_status):
+		_acc_status.text = msg
+
+# Login succeeded (manual or restored) -> enter the game as that profile.
+# Logout -> back to the sign-in gate.
+func _on_account_auth(is_in: bool) -> void:
+	if is_in:
+		if _login != null and _login.visible:
+			_apply_account_profile()
+			_enter_lobby()
+	else:
+		if _lobby != null and _lobby.visible:
+			_show_only(_login)
+
+func _apply_account_profile() -> void:
+	var O := get_node_or_null("/root/Online")
+	if O and O.username != "":
+		player_name = O.username
+		_save_to_profile(true)
 
 
 # ================= 4. pubg-style lobby =================
