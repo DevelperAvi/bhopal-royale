@@ -10,7 +10,7 @@ const MAPS := [
 		"id": "bhopal_royale",
 		"name": "BHOPAL ROYALE",
 		"sub": "UPPER LAKE • OLD BHOPAL",
-		"desc": "Classic 1km sunlit warzone — Bhojtal Lake, heritage rooftops & markets.",
+		"desc": "Real Old Bhopal: Taj-ul-Masajid, Upper Lake shore, Moti Masjid & Chowk lanes.",
 		"mode": "CLASSIC • SOLO • TPP",
 		"accent": Color(0.96, 0.78, 0.22),
 		"locked": false

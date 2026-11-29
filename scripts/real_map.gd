@@ -76,9 +76,23 @@ static func draw_map(ci: CanvasItem, rect: Rect2, labels: bool = true, font_size
 		ci.draw_texture_rect(tex, rect, false)
 	else:
 		ci.draw_rect(rect, Color(0.33, 0.37, 0.27))
+	# ODbL attribution on every map big enough to read it.
+	if rect.size.x >= 200.0:
+		_draw_credit(ci, rect)
 	if not labels:
 		return
 	var font := ThemeDB.fallback_font
+	_draw_labels(ci, rect, font, font_size)
+
+static func _draw_credit(ci: CanvasItem, rect: Rect2) -> void:
+	var af := ThemeDB.fallback_font
+	var credit := "Map data © OpenStreetMap contributors"
+	var cfs := 9 if rect.size.x < 600.0 else 11
+	var cw := af.get_string_size(credit, HORIZONTAL_ALIGNMENT_LEFT, -1, cfs).x
+	ci.draw_rect(Rect2(rect.end - Vector2(cw + 8.0, cfs + 6.0), Vector2(cw + 8.0, cfs + 6.0)), Color(0, 0, 0, 0.45))
+	ci.draw_string(af, rect.end - Vector2(cw + 4.0, 4.0), credit, HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, Color(1, 1, 1, 0.85))
+
+static func _draw_labels(ci: CanvasItem, rect: Rect2, font: Font, font_size: int) -> void:
 	var sc := rect.size.x / (MapData.HALF * 2.0)
 	for l in MapData.LANDMARKS:
 		if l["kind"] == "iqbal_maidan":
