@@ -216,11 +216,15 @@ func leave() -> void:
 	peers_changed.emit(0)
 
 func local_ip() -> String:
+	# Prefer a real home LAN address; Docker/WSL virtual adapters use 172.x,
+	# so only fall back to those if nothing better exists.
+	var fallback := ""
 	for ip in IP.get_local_addresses():
-		if ip.begins_with("192.168.") or ip.begins_with("10.") or ip.begins_with("172."):
-			if not ip.begins_with("172.17.") and not ip.begins_with("172.21."):
-				return ip
-	return "?"
+		if ip.begins_with("192.168.") or ip.begins_with("10."):
+			return ip
+		if ip.begins_with("172.") and fallback == "":
+			fallback = ip
+	return fallback if fallback != "" else "?"
 
 func _my_info() -> Dictionary:
 	var prof := get_node_or_null("/root/PlayerProfile")

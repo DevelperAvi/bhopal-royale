@@ -330,7 +330,9 @@ func _process(delta: float) -> void:
 				# PUBG-style: the account login is the gate. A restored session
 				# (stay-logged-in) skips straight into the lobby, online.
 				var O := get_node_or_null("/root/Online")
-				if O and O.logged_in():
+				if _lan_test_flags():
+					_enter_lobby() # debug: --lan-host / --lan-join bypass the gate
+				elif O and O.logged_in():
 					_apply_account_profile()
 					_enter_lobby()
 				else:
@@ -743,6 +745,12 @@ func _on_account_auth(is_in: bool) -> void:
 	else:
 		if _lobby != null and _lobby.visible:
 			_show_only(_login)
+
+func _lan_test_flags() -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a == "--lan-host" or a.begins_with("--lan-join="):
+			return true
+	return false
 
 func _apply_account_profile() -> void:
 	var O := get_node_or_null("/root/Online")
