@@ -2183,9 +2183,9 @@ func _build_lan_panel() -> void:
 	_lan_mode_btns.clear()
 	for ts in [1, 2, 4]:
 		var mb := Button.new()
-		mb.text = "%dv%d" % [ts, ts]
+		mb.text = NetSession.mode_name(ts)
 		mb.toggle_mode = true
-		mb.custom_minimum_size = Vector2(58, 30)
+		mb.custom_minimum_size = Vector2(72, 30)
 		UITheme.apply_action_button(mb, UITheme.COL_GOLD, 8, 12)
 		mb.pressed.connect(func():
 			if NetSession.I:

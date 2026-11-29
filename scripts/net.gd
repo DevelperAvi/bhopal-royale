@@ -83,8 +83,16 @@ func is_host() -> bool:
 func peer_count() -> int:
 	return infos.size()
 
+const MATCH_SIZE := 20             # fighters per LAN match (people + bots)
+
+static func mode_name(ts: int) -> String:
+	return {1: "SOLO", 2: "DUO", 4: "SQUAD"}.get(ts, "SOLO")
+
 func mode_text() -> String:
-	return "%dv%d" % [team_size, team_size]
+	return mode_name(team_size)
+
+func team_count() -> int:
+	return ceili(float(MATCH_SIZE) / float(team_size))
 
 func set_team_size(ts: int) -> void:
 	if is_active() and not is_host():
@@ -261,28 +269,28 @@ func host_start_match() -> void:
 		return
 	var ids: Array = infos.keys()
 	ids.sort() # host (1) first, then in id order
-	if ids.size() > team_size * 2:
-		_set_status("Too many players for %s — pick a bigger mode" % mode_text())
-		return
-	# Fill team 0 first, then team 1 (empty slots get bots).
+	# Battle royale: MATCH_SIZE slots in teams of team_size. People who joined
+	# fill the first teams together; bots take every other slot.
 	var t: Dictionary = {}
 	for i in ids.size():
-		t[ids[i]] = 0 if i < team_size else 1
-	# Fill every empty slot with one of the lobby world's bots.
+		t[ids[i]] = i / team_size
 	bot_nodes.clear()
 	_veh_owners.clear()
+	var gm := _gm()
+	var want_bots: int = maxi(0, MATCH_SIZE - ids.size())
+	if gm and gm.has_method("net_ensure_bots"):
+		gm.net_ensure_bots(want_bots)
 	var roster_bots: Dictionary = {}
-	var pool: Array = get_tree().get_nodes_in_group("bot")
 	var slot := ids.size()
 	var bid := -1
-	for b in pool:
-		if slot >= team_size * 2:
+	for b in get_tree().get_nodes_in_group("bot"):
+		if slot >= MATCH_SIZE:
 			break
-		if not is_instance_valid(b):
+		if not is_instance_valid(b) or b.is_queued_for_deletion():
 			continue
 		var bot := b as BotAI
 		bot.net_id = bid
-		bot.net_team = 0 if slot < team_size else 1
+		bot.net_team = slot / team_size
 		t[bid] = bot.net_team
 		bot_nodes[bid] = bot
 		roster_bots[bid] = {"name": bot.display_name, "char": bot.character_id}

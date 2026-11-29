@@ -1076,7 +1076,7 @@ func _end_match(won: bool) -> void:
 	if _end_screen_shown:
 		return
 	if OS.is_debug_build() and NetSession.active():
-		print("NET match over: won=%s alive=%d" % [str(won), alive_count])
+		print("NET match over: won=%s alive=%d team_place=%d/%d" % [str(won), alive_count, net_team_placement, net_team_total])
 	_end_screen_shown = true
 	match_active = false
 	survival_bonus = int(match_elapsed * 0.5) + (100 if won else 0)
@@ -1090,6 +1090,10 @@ func _on_match_ended(won: bool) -> void:
 		player_kills = int(player.get("kills"))
 	var p_dmg: float = float(player.get("damage_dealt")) if player and is_instance_valid(player) and player.get("damage_dealt") != null else 0.0
 	var total: int = max(total_combatants, alive_count)
+	if NetSession.active() and net_team_total >= 2:
+		# LAN: rank teams, not fighters (e.g. #4 of 10 duos).
+		total = net_team_total
+		placement = 1 if won else (net_team_placement if net_team_placement > 0 else 2)
 
 	# XP before/after so the results screen can animate the level bar.
 	var d := {
@@ -1541,18 +1545,35 @@ func net_prepare_world(seed_v: int) -> void:
 # LAN: the alive count is the number of players still standing.
 # reset = match start (sets the roster size used for placement).
 var _net_two_teams := false
+var net_team_placement := 0   # LAN: our team's finishing place once it is out
+var net_team_total := 0
+
+# Host, before a LAN start: make sure the lobby world has `n` bots.
+func net_ensure_bots(n: int) -> void:
+	effective_max_players = maxi(effective_max_players, n + 1)
+	_ensure_bot_population()
 
 # The match ends for everyone when one team (or none) is left; that team wins,
-# including its members who already fell.
+# including its members who already fell. A team knocked out earlier gets its
+# placement then (the host keeps watching: it runs the bots for everyone).
 func net_alive_changed(n: int, reset: bool = false, enemies: int = 0, teams_left: Array = [], my_team: int = -1) -> void:
 	alive_count = n
 	if reset:
 		total_combatants = n
+		net_team_total = teams_left.size()
+		net_team_placement = 0
 		_net_two_teams = teams_left.size() >= 2
 	alive_count_changed.emit(n)
 	if OS.is_debug_build():
-		print("NET alive=%d of %d enemies=%d teams_left=%s" % [n, total_combatants, enemies, str(teams_left)])
+		print("NET alive=%d of %d enemies=%d teams_left=%d" % [n, total_combatants, enemies, teams_left.size()])
 	if not match_active or not _net_two_teams:
 		return # nobody to beat (e.g. host alone) -> never an instant win
 	if teams_left.size() <= 1:
 		_end_match(teams_left.has(my_team))
+		return
+	if not teams_left.has(my_team) and net_team_placement == 0:
+		net_team_placement = teams_left.size() + 1
+		if NetSession.hosting():
+			kill_feed.emit("YOUR TEAM IS OUT — #%d of %d. Stay: you're hosting the match" % [net_team_placement, net_team_total])
+		else:
+			_end_match(false)
