@@ -115,6 +115,11 @@ func setup(type: String, extras: Array = []) -> void:
 		var model := LootModels.build(type)
 		model.rotation.y = randf_range(0.0, TAU)
 		add_child(model)
+		# Mobile draw-call budget: small items cast no shadow and are not drawn
+		# beyond 60 m (80 pickups x several surfaces added ~300 draws).
+		for mi in model.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(mi as MeshInstance3D).visibility_range_end = 60.0
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()
 		tm.inner_radius = 0.30
@@ -134,6 +139,7 @@ func setup(type: String, extras: Array = []) -> void:
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		ring.material_override = rmat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.visibility_range_end = 60.0
 		add_child(ring)
 		set_process(false)
 

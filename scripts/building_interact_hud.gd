@@ -42,6 +42,12 @@ func _cell(p: Vector3) -> Vector2i:
 
 func register_window(w: BreakableWindow) -> void:
 	_windows.append(w)
+	var cell := _cell(w.global_position) if w.is_inside_tree() else _cell(w.position)
+	if not _win_grid.has(cell):
+		_win_grid[cell] = []
+	(_win_grid[cell] as Array).append(w)
+
+var _win_grid: Dictionary = {} # Vector2i -> Array[BreakableWindow]
 
 func door_count() -> int:
 	return _doors.size()
@@ -138,14 +144,24 @@ func _scan() -> void:
 	var best_d := INF
 	if allowed and _player.is_physics_processing():
 		var pp: Vector3 = _player.global_position
-		for d in _doors:
+		# Only the grid cells around the player (was: every door and window on
+		# the map, 3,150 checks 10x a second on the real Old Bhopal map).
+		var pc := _cell(pp)
+		var near_doors: Array = []
+		var near_wins: Array = []
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				var k := Vector2i(pc.x + dx, pc.y + dz)
+				near_doors.append_array(_door_grid.get(k, []))
+				near_wins.append_array(_win_grid.get(k, []))
+		for d in near_doors:
 			if not is_instance_valid(d):
 				continue
 			var dist: float = (_door_centres.get(d, Vector3.INF) as Vector3).distance_to(pp + Vector3(0, 1.0, 0))
 			if dist < DOOR_RANGE and dist < best_d:
 				best = d
 				best_d = dist
-		for w in _windows:
+		for w in near_wins:
 			if not is_instance_valid(w):
 				continue
 			var wp: Vector3 = (w as Node3D).global_position

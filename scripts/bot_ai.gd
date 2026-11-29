@@ -492,9 +492,13 @@ func _steer_raycast(desired_dir: Vector3) -> Vector3:
 
 func _do_roam(_delta: float) -> void:
 	var dist_outside := Vector2(global_position.x - safe_zone_center.x, global_position.z - safe_zone_center.z).length()
-	if _repath_timer <= 0.0 or dist_outside > safe_zone_radius * 0.9:
+	# Repath on a timer only. Outside the zone it used to repath EVERY physics
+	# tick (a full path search on the 34k-polygon real-map navmesh, x10 bots),
+	# which grew to ~17 ms/tick on PC as the zone shrank.
+	var outside := dist_outside > safe_zone_radius * 0.9
+	if _repath_timer <= 0.0:
 		_set_roam_target()
-		_repath_timer = repath_interval
+		_repath_timer = 0.6 if outside else repath_interval
 
 	var target_pos := _roam_goal
 	if not nav_agent.is_navigation_finished():
@@ -505,7 +509,9 @@ func _do_roam(_delta: float) -> void:
 	var dir := target_pos - global_position
 	dir.y = 0
 	if dir.length() < 2.5:
-		_set_roam_target()
+		if _repath_timer < repath_interval - 0.5: # not again within 0.5 s
+			_set_roam_target()
+			_repath_timer = repath_interval
 		velocity.x = 0
 		velocity.z = 0
 		return
