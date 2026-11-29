@@ -93,22 +93,43 @@ static func _draw_credit(ci: CanvasItem, rect: Rect2) -> void:
 	ci.draw_string(af, rect.end - Vector2(cw + 4.0, 4.0), credit, HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, Color(1, 1, 1, 0.85))
 
 static func _draw_labels(ci: CanvasItem, rect: Rect2, font: Font, font_size: int) -> void:
+	# Collision-aware: landmark names first (they may shift above/below their
+	# marker), then area names only where they fit. Kept inside the map.
 	var sc := rect.size.x / (MapData.HALF * 2.0)
+	var taken: Array = []
+	var place := func(txt: String, anchor: Vector2, fs: int, offsets: Array) -> Vector2:
+		var sz := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		for off in offsets:
+			var at: Vector2 = anchor + Vector2(-sz.x * 0.5, off)
+			at.x = clampf(at.x, rect.position.x + 2.0, rect.end.x - sz.x - 2.0)
+			var box := Rect2(at - Vector2(1, sz.y * 0.8), sz + Vector2(2, 2))
+			var clash := false
+			for t in taken:
+				if (t as Rect2).intersects(box):
+					clash = true
+					break
+			if not clash:
+				taken.append(box)
+				return at
+		return Vector2(INF, INF)
 	for l in MapData.LANDMARKS:
 		if l["kind"] == "iqbal_maidan":
 			continue
 		var p: Vector2 = rect.position + ((l["pos"] as Vector2) + Vector2(MapData.HALF, MapData.HALF)) * sc
 		var txt: String = String(l["name"]).to_upper()
-		var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-		var at := p + Vector2(-w * 0.5, -6.0)
+		var at: Vector2 = place.call(txt, p, font_size, [-6.0, float(font_size) + 8.0, -float(font_size) - 10.0, float(font_size) * 2.0 + 10.0])
+		if at.x == INF:
+			continue
 		ci.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color(0, 0, 0, 0.75))
 		ci.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(1.0, 0.90, 0.55))
 	for a in MapData.AREAS:
 		var p2: Vector2 = rect.position + ((a["pos"] as Vector2) + Vector2(MapData.HALF, MapData.HALF)) * sc
 		var t2: String = String(a["name"]).to_upper()
-		var w2 := font.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2).x
-		ci.draw_string_outline(font, p2 - Vector2(w2 * 0.5, 0), t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, 3, Color(0, 0, 0, 0.6))
-		ci.draw_string(font, p2 - Vector2(w2 * 0.5, 0), t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, Color(0.92, 0.95, 1.0, 0.8))
+		var at2: Vector2 = place.call(t2, p2, font_size - 2, [0.0, float(font_size) + 2.0, -float(font_size) - 2.0])
+		if at2.x == INF:
+			continue
+		ci.draw_string_outline(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, 3, Color(0, 0, 0, 0.6))
+		ci.draw_string(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, Color(0.92, 0.95, 1.0, 0.8))
 
 # ---------------- building chunks ----------------
 # Merged (non-enterable) buildings use the same facade/roof palette as the
