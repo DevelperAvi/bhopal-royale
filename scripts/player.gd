@@ -953,10 +953,7 @@ func _on_kill_feed(text: String) -> void:
 	if _kill_feed_vbox.get_child_count() > 5:
 		_kill_feed_vbox.get_child(0).queue_free()
 	var t := get_tree().create_timer(6.0)
-	t.timeout.connect(func():
-		if is_instance_valid(lbl):
-			lbl.queue_free()
-	)
+	t.timeout.connect(lbl.queue_free) # dropped automatically if the label is already gone
 
 func _refresh_hud(delta: float = 0.0) -> void:
 	if not _hp_bar:
@@ -2898,11 +2895,13 @@ func _fire() -> void:
 					headshot_any = true
 				damage_dealt += dmg
 				result.collider.take_damage(dmg, self, is_hs and current_weapon != "unarmed")
-				if result.collider.is_in_group("bot") or result.collider.is_in_group("player"):
+				if result.collider.is_in_group("bot") or result.collider.is_in_group("player") or result.collider.is_in_group("remote_hitbox"):
 					Characters.spawn_blood(scene_root, result.position, result.normal, is_hs and current_weapon != "unarmed")
 				hit_any = true
 		if current_weapon != "unarmed":
 			_spawn_tracer(_muzzle_world_position(), hit_point)
+			if _p == 0 and NetSession.active():
+				NetSession.I.local_shot(_muzzle_world_position(), hit_point, current_weapon, suppressed)
 
 	if current_weapon != "unarmed":
 		var rec_mult: float = stance_mult * (0.75 if is_scoped else 1.0)

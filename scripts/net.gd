@@ -27,8 +27,12 @@ var _avatars: Dictionary = {}       # peer_id -> RemotePlayer
 var _send_t := 0.0
 var _auto_start_t := -1.0
 var _started := false               # host has launched the match (late joiners are turned away)
+var alive: Dictionary = {}          # peer_id -> bool, this match's roster
+var _last_hitter := 0               # peer who last damaged us (kill credit)
 var _demo_walk := false
 var _demo_t := 0.0
+var _demo_attack := false           # test: --lan-demo-attack hits the other player every 0.5 s after landing
+var _demo_hit_t := 0.0
 
 static var I: NetSession = null
 
@@ -43,6 +47,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--lan-demo-walk":
 			_demo_walk = true
+		elif a == "--lan-demo-attack":
+			_demo_attack = true
 
 func is_active() -> bool:
 	return mode != Mode.OFFLINE
@@ -88,6 +94,8 @@ func leave() -> void:
 	in_match = false
 	_started = false
 	_auto_start_t = -1.0
+	alive.clear()
+	_last_hitter = 0
 	infos.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
@@ -133,6 +141,12 @@ func _on_peer_connected(id: int) -> void:
 			_auto_start_t = 6.0 # debug: hands-free LAN test, counted from the latest join
 
 func _on_peer_disconnected(id: int) -> void:
+	if in_match and alive.get(id, false):
+		alive[id] = false
+		var gm := _gm()
+		if gm:
+			gm.kill_feed.emit("%s left the match" % _name_of(id))
+		_push_alive()
 	infos.erase(id)
 	_remove_avatar(id)
 	peers_changed.emit(peer_count())
@@ -180,9 +194,106 @@ func _rpc_start(seed_v: int) -> void:
 # Called by GameManager when the local match has actually begun.
 func on_local_match_started() -> void:
 	in_match = true
+	_last_hitter = 0
+	alive.clear()
+	alive[multiplayer.get_unique_id()] = true
 	for id in infos:
+		alive[id] = true
 		if id != multiplayer.get_unique_id():
 			_ensure_avatar(id)
+	_push_alive(true)
+
+# Back in the lobby after a match: keep the connection, clear match state.
+func back_to_lobby() -> void:
+	in_match = false
+	_started = false
+	_auto_start_t = -1.0
+	_last_hitter = 0
+	alive.clear()
+	for id in _avatars.keys():
+		_remove_avatar(id)
+	if is_host():
+		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+	elif mode == Mode.CLIENT:
+		_set_status("JOINED host  •  waiting for host to start")
+
+# ---------------- combat ----------------
+func alive_count() -> int:
+	var n := 0
+	for id in alive:
+		if alive[id]:
+			n += 1
+	return n
+
+func _gm() -> Node:
+	return get_tree().get_first_node_in_group("game_manager")
+
+func _name_of(id: int) -> String:
+	return str((infos.get(id, {}) as Dictionary).get("name", "Player"))
+
+func _push_alive(reset := false) -> void:
+	var gm := _gm()
+	if gm and gm.has_method("net_alive_changed"):
+		gm.net_alive_changed(alive_count(), reset)
+
+# Our bullet / grenade hit another player's hitbox on this machine.
+func send_hit(target_id: int, amount: float, headshot: bool) -> void:
+	if in_match and alive.get(target_id, false):
+		_rpc_hit.rpc_id(target_id, amount, headshot)
+
+@rpc("any_peer", "reliable")
+func _rpc_hit(amount: float, headshot: bool) -> void:
+	if not in_match:
+		return
+	var from_id := multiplayer.get_remote_sender_id()
+	var player := get_tree().get_first_node_in_group("player")
+	if player == null or not player.has_method("take_damage"):
+		return
+	_last_hitter = from_id
+	var av: Variant = _avatars.get(from_id)
+	player.take_damage(amount, av if is_instance_valid(av) else null, headshot)
+
+# GameManager: our own fighter just died.
+func local_died() -> void:
+	var me := multiplayer.get_unique_id()
+	if not alive.get(me, false):
+		return
+	alive[me] = false
+	_rpc_died.rpc(_last_hitter)
+
+@rpc("any_peer", "reliable")
+func _rpc_died(killer_id: int) -> void:
+	var victim_id := multiplayer.get_remote_sender_id()
+	if not in_match or not alive.get(victim_id, false):
+		return
+	alive[victim_id] = false
+	var gm := _gm()
+	var me := multiplayer.get_unique_id()
+	if gm:
+		var killer: String = "The Safe Zone" if killer_id == 0 else ("You" if killer_id == me else _name_of(killer_id))
+		gm.kill_feed.emit("%s eliminated %s" % [killer, _name_of(victim_id)])
+		var av: Variant = _avatars.get(victim_id)
+		if is_instance_valid(av) and gm.has_method("spawn_death_crate"):
+			gm.spawn_death_crate((av as Node3D).global_position, (av as RemotePlayer).get_weapon())
+	_remove_avatar(victim_id)
+	if killer_id == me:
+		var player := get_tree().get_first_node_in_group("player")
+		if player and player.has_method("add_kill"):
+			player.add_kill()
+	_push_alive()
+
+# Our shot, so others see a tracer and hear it.
+func local_shot(from: Vector3, to: Vector3, weapon: String, suppressed: bool) -> void:
+	if in_match:
+		_rpc_shot.rpc(from, to, weapon, suppressed)
+
+@rpc("any_peer", "unreliable")
+func _rpc_shot(from: Vector3, to: Vector3, weapon: String, suppressed: bool) -> void:
+	if not in_match:
+		return
+	var av: Variant = _avatars.get(multiplayer.get_remote_sender_id())
+	if is_instance_valid(av):
+		(av as RemotePlayer).show_shot(from, to, weapon, suppressed)
 
 # ---------------- state sync ----------------
 func _process(delta: float) -> void:
@@ -199,6 +310,24 @@ func _process(delta: float) -> void:
 		_demo_t += delta
 		player.call("set_touch_move", Vector2(0.0, -0.7))
 		player.rotate_y(delta * 0.35)
+	if _demo_attack and int(player.get("move_state")) == 3:
+		_demo_hit_t -= delta
+		if _demo_hit_t <= 0.0:
+			_demo_hit_t = 0.5
+			for id in _avatars: # test only: hit the first other player through its hitbox
+				var av: RemotePlayer = _avatars[id]
+				if is_instance_valid(av) and av.hitbox:
+					# Real bullet ray from 3 m beside them, so the hitbox collision is exercised.
+					var tgt := av.global_position + Vector3(0, 1.2, 0)
+					var q := PhysicsRayQueryParameters3D.create(tgt + Vector3(3, 0, 0), tgt)
+					q.collision_mask = 1
+					q.hit_from_inside = true
+					var res := player.get_world_3d().direct_space_state.intersect_ray(q)
+					if not res.is_empty() and res.collider == av.hitbox:
+						av.hitbox.take_damage(20.0, player, false)
+					else:
+						print("NETDBG demo ray missed: ", res.get("collider"))
+					break
 	_send_t -= delta
 	if _send_t > 0.0:
 		return
@@ -219,6 +348,8 @@ func _rpc_state(pos: Vector3, yaw: float, pitch: float, speed: float, mstate: in
 	var id := multiplayer.get_remote_sender_id()
 	if not in_match:
 		return
+	if not alive.get(id, true):
+		return # dead players stay gone
 	var av := _ensure_avatar(id)
 	if av:
 		av.push_state(pos, yaw, pitch, speed, mstate, flags, weapon)
@@ -233,7 +364,7 @@ func _ensure_avatar(id: int) -> RemotePlayer:
 	var av := RemotePlayer.new()
 	av.name = "Remote_%d" % id
 	scene.add_child(av)
-	av.setup(str(info.get("name", "Player")), str(info.get("char", "nawab_e_bhopal")))
+	av.setup(str(info.get("name", "Player")), str(info.get("char", "nawab_e_bhopal")), id)
 	_avatars[id] = av
 	return av
 

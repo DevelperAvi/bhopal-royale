@@ -155,6 +155,8 @@ func _ready() -> void:
 	_build_loading()
 
 	_show_only(_splash)
+	if NetSession.I:
+		NetSession.I.back_to_lobby() # stay connected, ready for the next LAN match
 
 func _init_embers() -> void:
 	_embers.clear()
@@ -2189,8 +2191,8 @@ func _lan_auto_tick(_delta: float) -> void:
 	if _lan_auto_done:
 		return
 	_lan_auto_done = true
-	if NetSession.I == null:
-		return
+	if NetSession.I == null or NetSession.active():
+		return # already hosting / joined (e.g. back from a LAN match)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--lan-join="):
 			var ip: String = arg.trim_prefix("--lan-join=")

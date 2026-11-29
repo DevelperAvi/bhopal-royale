@@ -1026,6 +1026,10 @@ func report_death(node: Node3D) -> void:
 	if combatants.has(node):
 		combatants.erase(node)
 	alive_count = combatants.size()
+	if NetSession.active() and NetSession.I.in_match:
+		if node.is_in_group("player"):
+			NetSession.I.local_died()
+		alive_count = NetSession.I.alive_count() # players are the combatants in a LAN match
 	alive_count_changed.emit(alive_count)
 
 	if not match_active:
@@ -1045,6 +1049,8 @@ func report_kill() -> void:
 func _end_match(won: bool) -> void:
 	if _end_screen_shown:
 		return
+	if OS.is_debug_build() and NetSession.active():
+		print("NET match over: won=%s alive=%d" % [str(won), alive_count])
 	_end_screen_shown = true
 	match_active = false
 	survival_bonus = int(match_elapsed * 0.5) + (100 if won else 0)
@@ -1492,3 +1498,18 @@ func net_prepare_world(seed_v: int) -> void:
 	_refresh_caches()
 	if OS.is_debug_build():
 		print("NET world prepared: seed=%d loot=%d" % [seed_v, loot_crates.size()])
+
+# LAN: the alive count is the number of players still standing.
+# reset = match start (sets the roster size used for placement).
+func net_alive_changed(n: int, reset: bool = false) -> void:
+	alive_count = n
+	if reset:
+		total_combatants = n
+	alive_count_changed.emit(n)
+	if OS.is_debug_build():
+		print("NET alive=%d of %d" % [n, total_combatants])
+	if not match_active or total_combatants < 2:
+		return # a host playing alone never "wins" instantly
+	var player := get_tree().get_first_node_in_group("player")
+	if n <= 1 and player and is_instance_valid(player) and combatants.has(player):
+		_end_match(true)

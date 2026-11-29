@@ -122,7 +122,7 @@ func _explode_frag() -> void:
 				flash_vis.queue_free()
 		)
 
-	var combatants := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot")
+	var combatants := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot") + get_tree().get_nodes_in_group("remote_hitbox")
 	for c in combatants:
 		if not is_instance_valid(c):
 			continue
