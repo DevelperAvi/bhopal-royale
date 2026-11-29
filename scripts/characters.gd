@@ -165,6 +165,8 @@ static func _skin_mat(skin_col: Color) -> StandardMaterial3D:
 	m.normal_scale = 0.20
 	m.uv1_scale = Vector3(3.0, 3.0, 3.0)
 	m.rim_enabled = true
+	m.disable_receive_shadows = true # avoid jagged self-shadow acne on small parts
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 	m.rim = 0.22
 	m.rim_tint = 0.72
 	return m
@@ -192,7 +194,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var noise := FastNoiseLite.new()
 	noise.seed = id.hash() + 99
-	noise.frequency = 0.26
+	noise.frequency = 0.07 # was 0.26: high-frequency blotches read as dirt
 
 	var lip_col := skin_col.lerp(Color(0.46, 0.22, 0.20), 0.36)
 	var cheek_col := skin_col.lerp(Color(0.76, 0.42, 0.34), 0.14)
@@ -210,7 +212,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 			var du := u - 0.5 # [-0.5, 0.5], 0 = dead front
 			var adu := absf(du)
 			var nval := noise.get_noise_2d(float(px) * 1.4, float(py) * 1.4)
-			var col := skin_col.lightened(clampf(nval * 0.028, -0.03, 0.03))
+			var col := skin_col.lightened(clampf(nval * 0.016, -0.018, 0.018))
 
 			# Natural facial tonal variation: cheek warmth, under-jaw shadow, orbital tint, nose sculpting
 			var cheek_w := exp(-pow((v - 0.44) / 0.06, 2.0) - pow((adu - 0.085) / 0.045, 2.0))
@@ -224,7 +226,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 			col = col.lerp(skin_col.lightened(0.11), clampf(nose_hi * 0.45, 0.0, 0.45))
 			var nose_side := exp(-pow((v - 0.435) / 0.038, 2.0) - pow((adu - 0.022) / 0.010, 2.0))
 			var nose_sub := exp(-pow((v - 0.402) / 0.014, 2.0) - pow(adu / 0.022, 2.0))
-			col = col.lerp(shadow_col, clampf((nose_side * 0.42 + nose_sub * 0.58), 0.0, 0.60))
+			col = col.lerp(shadow_col, clampf((nose_side * 0.20 + nose_sub * 0.30), 0.0, 0.30)) # 3D nose now
 
 			var neck_shadow := exp(-pow((v - 0.17) / 0.048, 2.0)) * clampf(1.0 - adu * 1.8, 0.15, 1.0)
 			col = col.lerp(shadow_col, clampf(neck_shadow * 0.52, 0.0, 0.52))
@@ -237,7 +239,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 			col = col.lerp(skin_col.darkened(0.38), clampf(mouth_line * 0.70, 0.0, 0.70))
 
 			# Natural hairline wrapping cleanly around temples & down back of nape (v down to 0.14 at back!)
-			var base_hair_v := 0.695 if is_poet else 0.650
+			var base_hair_v := 0.775 if is_poet else 0.735 # real forehead above the brows
 			# Temple dip + low nape curve at back (adu -> 0.5)
 			var temple_dip := exp(-pow((adu - 0.165) / 0.048, 2.0)) * 0.06
 			var back_drop := smoothstep(0.18, 0.44, adu) * 0.47
@@ -254,7 +256,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 				var jaw_stubble := smoothstep(0.42, 0.37, v) * smoothstep(0.20, 0.25, v) * smoothstep(0.24, 0.17, adu)
 				var stache := exp(-pow((v - 0.384) / 0.011, 2.0) - pow(adu / 0.044, 2.0))
 				var goatee := exp(-pow((v - 0.285) / 0.036, 2.0) - pow(adu / 0.040, 2.0))
-				fh_alpha = clampf(maxf(jaw_stubble * 0.42, maxf(stache * 0.90, goatee * 0.82)), 0.0, 0.92)
+				fh_alpha = clampf(maxf(jaw_stubble * 0.24, maxf(stache * 0.90, goatee * 0.82)), 0.0, 0.92)
 			elif is_poet:
 				# Veteran salt-and-pepper trimmed chin/jaw beard & classic mustache
 				var chin_beard := smoothstep(0.34, 0.29, v) * smoothstep(0.20, 0.24, v) * smoothstep(0.20, 0.13, adu)
@@ -266,7 +268,7 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 			elif is_athlete:
 				# Crisp athletic 5-o'clock jaw stubble
 				var ath_stubble := smoothstep(0.38, 0.33, v) * smoothstep(0.21, 0.25, v) * smoothstep(0.22, 0.16, adu)
-				fh_alpha = ath_stubble * 0.22
+				fh_alpha = ath_stubble * 0.12
 
 			if hair_alpha > 0.01:
 				var h_var := hair_col.lightened(clampf(nval * 0.08, -0.05, 0.05))
@@ -284,10 +286,12 @@ static func _build_head_skin_mat(id: String, skin_col: Color, hair_col: Color) -
 	m.vertex_color_use_as_albedo = true
 	m.metallic = 0.0
 	m.roughness = 0.58
-	m.normal_enabled = true
-	m.normal_texture = _get_normal_tex("skin")
-	m.normal_scale = 0.18
+	# No skin normal map on the head: at UV scale 1 its bumps became
+	# centimetre-sized lumps that read as blotches across the face.
 	m.uv1_scale = Vector3(1.0, 1.0, 1.0)
+	# Small faces got jagged self-shadow acne from the sun shadow map.
+	m.disable_receive_shadows = true
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP # soft, skin-like light falloff
 	m.rim_enabled = true
 	m.rim = 0.20
 	m.rim_tint = 0.72
@@ -1252,11 +1256,22 @@ static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 		var ex: float = side * 0.029
 		var ey := 0.144
 		var ez := 0.074
-		head_pivot.add_child(_mesh_part(_sphere(0.0112, 14), Vector3(ex, ey, ez), sclera_m, Vector3.ZERO, Vector3(1.06, 0.86, 0.82)))
-		head_pivot.add_child(_mesh_part(_sphere(0.0062, 12), Vector3(ex, ey, ez + 0.0060), iris_m, Vector3.ZERO, Vector3(1.0, 1.0, 0.55)))
-		head_pivot.add_child(_mesh_part(_sphere(0.0030, 8), Vector3(ex, ey, ez + 0.0088), pupil_m))
+		head_pivot.add_child(_mesh_part(_sphere(0.0126, 14), Vector3(ex, ey, ez), sclera_m, Vector3.ZERO, Vector3(1.12, 0.84, 0.82)))
+		head_pivot.add_child(_mesh_part(_sphere(0.0068, 12), Vector3(ex, ey, ez + 0.0068), iris_m, Vector3.ZERO, Vector3(1.0, 1.0, 0.55)))
+		head_pivot.add_child(_mesh_part(_sphere(0.0032, 8), Vector3(ex, ey, ez + 0.0098), pupil_m))
 		head_pivot.add_child(_mesh_part(_capsule(0.0038, 0.022, 10), Vector3(ex, ey + 0.0064, ez + 0.0064), lid_m, Vector3(12, side * -14, 90 - side * 5)))
 		head_pivot.add_child(_mesh_part(_capsule(0.0036, 0.027, 10), Vector3(ex, ey + 0.0180, ez + 0.0122), brow_m, Vector3(0, side * -12, 90 - side * 7)))
+	# Sculpted nose (bridge, tip, nostril wings) and lips: real 3D features
+	# instead of painted shading.
+	var nose_m := _skin_mat(skin.lightened(0.02))
+	var nostril_m := _skin_mat(skin.darkened(0.10))
+	head_pivot.add_child(_mesh_part(_sphere(0.0105, 12), Vector3(0, 0.114, 0.083), nose_m, Vector3(-14, 0, 0), Vector3(0.78, 2.3, 0.95)))
+	head_pivot.add_child(_mesh_part(_sphere(0.0112, 12), Vector3(0, 0.094, 0.0905), nose_m, Vector3.ZERO, Vector3(1.0, 0.88, 0.95)))
+	for side2 in [-1.0, 1.0]:
+		head_pivot.add_child(_mesh_part(_sphere(0.0078, 10), Vector3(side2 * 0.0105, 0.0905, 0.084), nostril_m, Vector3.ZERO, Vector3(1.0, 0.8, 0.9)))
+	var lip_m := _skin_mat(skin.lerp(Color(0.52, 0.22, 0.21), 0.52))
+	head_pivot.add_child(_mesh_part(_capsule(0.0046, 0.032, 10), Vector3(0, 0.0735, 0.0845), lip_m, Vector3(0, 0, 90), Vector3(1.0, 1.0, 0.75)))
+	head_pivot.add_child(_mesh_part(_capsule(0.0052, 0.028, 10), Vector3(0, 0.0655, 0.083), lip_m, Vector3(0, 0, 90), Vector3(1.0, 1.0, 0.8)))
 
 	# Arms tucked neatly onto rounded clavicle/shoulder socket (x = +/- 0.175)
 	var sleeve_col := primary
@@ -1357,9 +1372,9 @@ static func _build_headwear(id: String, data: Dictionary, head_pivot: Node3D, ha
 		"mustache":
 			head_pivot.add_child(_mesh_part(_build_scalp_hair(id, false), Vector3.ZERO, hair_m))
 			# Signature curled handlebar mustache hugging upper lip cleanly
-			head_pivot.add_child(_mesh_part(_capsule(0.0065, 0.030, 10), Vector3(0, 0.103, 0.089), hair_m, Vector3(0, 0, 90)))
+			head_pivot.add_child(_mesh_part(_capsule(0.0065, 0.030, 10), Vector3(0, 0.081, 0.090), hair_m, Vector3(0, 0, 90)))
 			for side in [-1.0, 1.0]:
-				head_pivot.add_child(_mesh_part(_capsule(0.0048, 0.024, 10), Vector3(side * 0.022, 0.107, 0.083), hair_m, Vector3(0, side * -26, side * 50)))
+				head_pivot.add_child(_mesh_part(_capsule(0.0048, 0.024, 10), Vector3(side * 0.022, 0.084, 0.085), hair_m, Vector3(0, side * -26, side * 50)))
 			var topi_rings := [
 				{"y": 0.180, "rx": 0.079, "rz_f": 0.092, "rz_b": 0.105, "z_off": -0.005, "sq": 0.12},
 				{"y": 0.232, "rx": 0.074, "rz_f": 0.085, "rz_b": 0.098, "z_off": -0.005, "sq": 0.12},
@@ -1418,88 +1433,8 @@ static func _build_torso_extras(id: String, data: Dictionary, torso: Node3D) -> 
 			torso.add_child(_mesh_part(_sphere(0.0075, 8), Vector3(0, by, 0.106), brass_btn))
 
 static func build_weapon_mesh(weapon_id: String) -> Node3D:
-	var root := Node3D.new()
-	var gunmetal := _mat(Color(0.16, 0.17, 0.19), 0.75, 0.35)
-	var dark_steel := _mat(Color(0.08, 0.08, 0.10), 0.85, 0.25)
-	var wood := _mat(Color(0.40, 0.23, 0.12), 0.05, 0.55, 0.0, "leather", 0.2)
-	var optic_lens := _mat(Color(0.2, 0.75, 1.0), 0.8, 0.1, 0.6)
-
-	match weapon_id:
-		"assault_rifle":
-			root.add_child(_mesh_part(_box(Vector3(0.052, 0.075, 0.38)), Vector3(0, 0.0, 0.16), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.044, 0.058, 0.24)), Vector3(0, 0.0, 0.44), dark_steel))
-			root.add_child(_mesh_part(_cyl(0.014, 0.014, 0.22, 8), Vector3(0, 0.008, 0.64), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.040, 0.13, 0.18)), Vector3(0, -0.015, -0.08), dark_steel))
-			root.add_child(_mesh_part(_box(Vector3(0.036, 0.16, 0.060)), Vector3(0, -0.11, 0.24), dark_steel, Vector3(14, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.032, 0.095, 0.042)), Vector3(0, -0.075, 0.06), dark_steel, Vector3(-18, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.038, 0.042, 0.080)), Vector3(0, 0.058, 0.14), dark_steel))
-			root.add_child(_mesh_part(_sphere(0.009, 8), Vector3(0, 0.058, 0.15), _mat(Color(1.0, 0.2, 0.15), 0.0, 0.2, 2.0)))
-			var muzzle := Node3D.new()
-			muzzle.name = "MuzzlePoint"
-			muzzle.position = Vector3(0, 0.008, 0.76)
-			root.add_child(muzzle)
-		"sniper":
-			root.add_child(_mesh_part(_box(Vector3(0.048, 0.072, 0.50)), Vector3(0, -0.008, 0.20), wood))
-			root.add_child(_mesh_part(_box(Vector3(0.042, 0.105, 0.21)), Vector3(0, -0.025, -0.13), wood))
-			root.add_child(_mesh_part(_cyl(0.014, 0.018, 0.56, 10), Vector3(0, 0.016, 0.66), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.034, 0.034, 0.060)), Vector3(0, 0.016, 0.95), gunmetal))
-			root.add_child(_mesh_part(_cyl(0.024, 0.024, 0.30, 12), Vector3(0, 0.072, 0.22), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.028, 0.028, 0.035, 12), Vector3(0, 0.072, 0.38), optic_lens, Vector3(90, 0, 0)))
-			for side in [-1, 1]:
-				root.add_child(_mesh_part(_cyl(0.008, 0.008, 0.15, 6), Vector3(side * 0.05, -0.075, 0.50), dark_steel, Vector3(0, 0, side * 22)))
-			var muzzle := Node3D.new()
-			muzzle.name = "MuzzlePoint"
-			muzzle.position = Vector3(0, 0.016, 0.98)
-			root.add_child(muzzle)
-		"shotgun":
-			root.add_child(_mesh_part(_box(Vector3(0.054, 0.080, 0.28)), Vector3(0, 0.0, 0.10), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.042, 0.095, 0.20)), Vector3(0, -0.025, -0.10), wood, Vector3(-10, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.018, 0.018, 0.44, 10), Vector3(0, 0.020, 0.42), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.014, 0.014, 0.36, 8), Vector3(0, -0.012, 0.38), gunmetal, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.048, 0.046, 0.14)), Vector3(0, -0.016, 0.38), wood))
-			var muzzle := Node3D.new()
-			muzzle.name = "MuzzlePoint"
-			muzzle.position = Vector3(0, 0.020, 0.65)
-			root.add_child(muzzle)
-		"smg":
-			root.add_child(_mesh_part(_box(Vector3(0.048, 0.068, 0.24)), Vector3(0, 0.0, 0.09), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.038, 0.12, 0.075)), Vector3(0, -0.068, 0.04), dark_steel, Vector3(10, 0, 0)))
-			root.add_child(_mesh_part(_box(Vector3(0.034, 0.085, 0.15)), Vector3(0, -0.016, -0.12), dark_steel))
-			root.add_child(_mesh_part(_cyl(0.013, 0.013, 0.13, 8), Vector3(0, 0.0, 0.38), dark_steel, Vector3(90, 0, 0)))
-			var muzzle_smg := Node3D.new()
-			muzzle_smg.name = "MuzzlePoint"
-			muzzle_smg.position = Vector3(0, 0.0, 0.46)
-			root.add_child(muzzle_smg)
-		"dmr":
-			root.add_child(_mesh_part(_box(Vector3(0.050, 0.074, 0.44)), Vector3(0, 0.0, 0.18), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.042, 0.095, 0.20)), Vector3(0, -0.018, -0.11), wood))
-			root.add_child(_mesh_part(_cyl(0.015, 0.017, 0.46, 10), Vector3(0, 0.016, 0.54), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.020, 0.020, 0.20, 10), Vector3(0, 0.062, 0.27), dark_steel, Vector3(90, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.024, 0.024, 0.026, 10), Vector3(0, 0.062, 0.36), optic_lens, Vector3(90, 0, 0)))
-			var muzzle_dmr := Node3D.new()
-			muzzle_dmr.name = "MuzzlePoint"
-			muzzle_dmr.position = Vector3(0, 0.016, 0.78)
-			root.add_child(muzzle_dmr)
-		"pistol":
-			root.add_child(_mesh_part(_box(Vector3(0.038, 0.052, 0.18)), Vector3(0, 0.024, 0.05), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.032, 0.105, 0.058)), Vector3(0, -0.058, -0.03), dark_steel, Vector3(8, 0, 0)))
-			root.add_child(_mesh_part(_cyl(0.012, 0.012, 0.085, 8), Vector3(0, 0.024, 0.22), dark_steel, Vector3(90, 0, 0)))
-			var muzzle_pst := Node3D.new()
-			muzzle_pst.name = "MuzzlePoint"
-			muzzle_pst.position = Vector3(0, 0.024, 0.27)
-			root.add_child(muzzle_pst)
-		"lmg":
-			root.add_child(_mesh_part(_box(Vector3(0.058, 0.084, 0.44)), Vector3(0, 0.008, 0.18), gunmetal))
-			root.add_child(_mesh_part(_box(Vector3(0.046, 0.105, 0.20)), Vector3(0, -0.025, -0.14), dark_steel))
-			root.add_child(_mesh_part(_box(Vector3(0.052, 0.14, 0.085)), Vector3(0, -0.12, 0.09), dark_steel))
-			root.add_child(_mesh_part(_cyl(0.017, 0.019, 0.50, 10), Vector3(0, 0.016, 0.58), dark_steel, Vector3(90, 0, 0)))
-			for side in [-1, 1]:
-				root.add_child(_mesh_part(_cyl(0.008, 0.008, 0.16, 6), Vector3(side * 0.05, -0.075, 0.50), dark_steel, Vector3(0, 0, side * 22)))
-			var muzzle_lmg := Node3D.new()
-			muzzle_lmg.name = "MuzzlePoint"
-			muzzle_lmg.position = Vector3(0, 0.016, 0.85)
-			root.add_child(muzzle_lmg)
-	return root
+	# Detailed models live in weapon_models.gd (merged meshes, same MuzzlePoint).
+	return WeaponModels.build(weapon_id)
 
 static func build_weapon_set(mount: Node3D) -> Dictionary:
 	var nodes := {}
@@ -1526,105 +1461,9 @@ static func build_weapon_set(mount: Node3D) -> Dictionary:
 	return nodes
 
 static func build_parachute_rig(id: String) -> Node3D:
+	# Continuous ram-air wing in parachute_model.gd (same CanopyPivot contract).
 	var data := get_data(id)
-	var root := Node3D.new()
-	root.position = Vector3.ZERO
-
-	var canopy_pivot := Node3D.new()
-	canopy_pivot.name = "CanopyPivot"
-	canopy_pivot.position = Vector3(0.0, 1.42, 0.0)
-	root.add_child(canopy_pivot)
-
-	var pri_mat := _mat(data["color_primary"], 0.04, 0.56)
-	var sec_mat := _mat(data["color_secondary"], 0.04, 0.56)
-	var intake_mat := _mat(Color(0.05, 0.06, 0.08), 0.05, 0.85)
-	var cord_mat := _mat(Color(0.90, 0.92, 0.95), 0.08, 0.68)
-	var strap_mat := _mat(Color(0.14, 0.15, 0.17), 0.10, 0.72)
-	var toggle_mat := _mat(Color(0.96, 0.58, 0.12), 0.05, 0.40)
-
-	var canopy_y := 2.28
-	var cell_mesh := _sphere(0.5, 12)
-	var intake_mesh := BoxMesh.new()
-	intake_mesh.size = Vector3(0.42, 0.13, 0.10)
-	var seam_mesh := BoxMesh.new()
-	seam_mesh.size = Vector3(0.03, 0.18, 1.48)
-
-	for ci in range(-3, 4):
-		var fi := float(ci)
-		var cell_x := fi * 0.52
-		var cell_y := canopy_y + 0.30 - (fi * fi) * 0.045
-		var cell_roll := -fi * deg_to_rad(7.5)
-		var use_pri: bool = (ci == 0 or absi(ci) == 3)
-		var cell := _mesh_part(
-			cell_mesh,
-			Vector3(cell_x, cell_y, 0.0),
-			pri_mat if use_pri else sec_mat,
-			Vector3(0.0, 0.0, cell_roll),
-			Vector3(0.55, 0.24, 1.66)
-		)
-		canopy_pivot.add_child(cell)
-
-		var intake := MeshInstance3D.new()
-		intake.mesh = intake_mesh
-		intake.material_override = intake_mat
-		intake.position = Vector3(cell_x, cell_y - 0.02, -0.78)
-		intake.rotation.z = cell_roll
-		canopy_pivot.add_child(intake)
-
-		if ci < 3:
-			var seam_x := (fi + 0.5) * 0.52
-			var seam_y := canopy_y + 0.28 - pow(fi + 0.5, 2.0) * 0.045
-			var seam := MeshInstance3D.new()
-			seam.mesh = seam_mesh
-			seam.material_override = intake_mat
-			seam.position = Vector3(seam_x, seam_y - 0.02, 0.02)
-			seam.rotation.z = -(fi + 0.5) * deg_to_rad(7.5)
-			canopy_pivot.add_child(seam)
-
-	var stab_mesh := BoxMesh.new()
-	stab_mesh.size = Vector3(0.05, 0.44, 1.38)
-	for sx in [-1.0, 1.0]:
-		var stab := MeshInstance3D.new()
-		stab.mesh = stab_mesh
-		stab.material_override = pri_mat
-		stab.position = Vector3(sx * 1.88, canopy_y - 0.24, 0.06)
-		stab.rotation.z = deg_to_rad(-sx * 24.0)
-		canopy_pivot.add_child(stab)
-
-	var _add_cord := func(top_pt: Vector3, bot_pt: Vector3, rad: float, m: Material) -> void:
-		var mid := (top_pt + bot_pt) * 0.5
-		var clen := top_pt.distance_to(bot_pt)
-		if clen < 0.01:
-			return
-		var cord := MeshInstance3D.new()
-		cord.mesh = _cyl(rad, rad, clen, 6)
-		cord.material_override = m
-		cord.position = mid
-		var d := (top_pt - bot_pt).normalized()
-		cord.basis = Basis(Quaternion(Vector3.UP, d))
-		canopy_pivot.add_child(cord)
-
-	for sx in [-1.0, 1.0]:
-		var shoulder_pt := Vector3(sx * 0.14, 0.0, 0.0)
-		var split_pt := Vector3(sx * 0.36, 0.82, 0.0)
-		_add_cord.call(split_pt, shoulder_pt, 0.018, strap_mat)
-
-		for rib_x in [0.54, 1.46]:
-			for rib_z in [-0.48, 0.46]:
-				var rib_y := canopy_y + 0.22 - pow(rib_x / 0.52, 2.0) * 0.042
-				_add_cord.call(Vector3(sx * rib_x, rib_y, rib_z), split_pt, 0.010, cord_mat)
-
-		var brake_top := Vector3(sx * 1.15, canopy_y + 0.06, 0.68)
-		var hand_pt := Vector3(sx * 0.26, 0.40, 0.12)
-		_add_cord.call(brake_top, hand_pt, 0.008, cord_mat)
-		var toggle := MeshInstance3D.new()
-		toggle.mesh = _cyl(0.020, 0.020, 0.095, 6)
-		toggle.material_override = toggle_mat
-		toggle.position = hand_pt
-		canopy_pivot.add_child(toggle)
-
-	root.set_meta("canopy", canopy_pivot)
-	return root
+	return ParachuteModel.build(data["color_primary"], data["color_secondary"])
 
 static func animate(parts: Dictionary, phase: float, speed_ratio: float, moving: bool, skydiving: bool, armed: bool = false, crouching: bool = false, proning: bool = false, scoped: bool = false, equip_frac: float = 0.0, sitting: bool = false, driving: bool = false, lean: float = 0.0, aim_yaw_rel: float = 0.0, aim_pitch: float = 0.0, strafe_x: float = 0.0, turn_rate: float = 0.0, slope_pitch: float = 0.0, idle_time: float = 0.0, swimming: bool = false, knocked: bool = false, head_yaw_override: float = NAN, head_pitch_override: float = NAN, head_impulse_x: float = 0.0, reload_frac: float = 0.0, turn_vel: float = 0.0, airborne: bool = false, vel_y: float = 0.0, parachuting: bool = false) -> void:
 	if not parts.has("left_arm") or not is_instance_valid(parts["left_arm"]):

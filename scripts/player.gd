@@ -3034,6 +3034,11 @@ func set_starting_loadout(weapon_id: String) -> void:
 		_apply_loot(weapon_id)
 
 func _apply_loot(loot_type: String) -> void:
+	if LootModels.AMMO_FOR.has(loot_type):
+		# Ammo box: a reserve pack for every gun of that calibre.
+		for wid in LootModels.AMMO_FOR[loot_type]:
+			reserve_ammo[wid] = reserve_ammo.get(wid, 0) + int(WEAPON_TABLE[wid]["reserve_pack"])
+		return
 	match loot_type:
 		"medkit":
 			medkits += 1
@@ -3416,6 +3421,11 @@ func _auto_pickup_tick(delta: float) -> void:
 		return # one crate per scan keeps the feed readable
 
 func _auto_wants(item: String) -> bool:
+	if LootModels.AMMO_FOR.has(item):
+		for wid in LootModels.AMMO_FOR[item]:
+			if weapon_slots.has(wid):
+				return true
+		return false
 	match item:
 		"medkit", "bandage", "energy_drink", "painkiller", "grenade_frag", "grenade_smoke", "grenade_flash":
 			return true
@@ -3450,6 +3460,8 @@ func _auto_wants(item: String) -> bool:
 	return false
 
 func _loot_display_name(item: String) -> String:
+	if LootModels.AMMO_NAMES.has(item):
+		return LootModels.AMMO_NAMES[item]
 	var names := {
 		"armor1": "Level 1 Vest", "armor2": "Level 2 Vest", "armor3": "Level 3 Vest",
 		"helmet1": "Level 1 Helmet", "helmet2": "Level 2 Helmet", "helmet3": "Level 3 Helmet",

@@ -7,6 +7,7 @@ var _spin_speed: float = 1.2
 var _bob_phase: float = 0.0
 var _base_y: float = 0.0
 var _smoke_col: MeshInstance3D = null
+var _static_item := false
 
 const COLOR_BY_TYPE := {
 	"assault_rifle": Color(0.9, 0.7, 0.1),
@@ -108,22 +109,37 @@ func setup(type: String, extras: Array = []) -> void:
 		trim.material_override = tr_mat
 		add_child(trim)
 	else:
-		var mesh := MeshInstance3D.new()
-		var box_mesh := BoxMesh.new()
-		box_mesh.size = Vector3(0.8, 0.8, 0.8)
-		mesh.mesh = box_mesh
-		mesh.position = Vector3(0, 0.4, 0)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = col
-		mat.emission_enabled = true
-		mat.emission = col
-		mat.emission_energy_multiplier = 1.8
-		mesh.material_override = mat
-		add_child(mesh)
+		# Real item model lying on the ground (no float / spin), with a soft
+		# tier-coloured ring so it still reads from a distance.
+		_static_item = true
+		var model := LootModels.build(type)
+		model.rotation.y = randf_range(0.0, TAU)
+		add_child(model)
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.30
+		tm.outer_radius = 0.34
+		tm.rings = 24
+		tm.ring_segments = 4
+		ring.mesh = tm
+		ring.scale = Vector3(1, 0.05, 1)
+		ring.position = Vector3(0, 0.01, 0)
+		var rmat := StandardMaterial3D.new()
+		var tc: Color = LootModels.tier_color(type)
+		rmat.albedo_color = Color(tc.r, tc.g, tc.b, 0.55)
+		rmat.emission_enabled = true
+		rmat.emission = tc
+		rmat.emission_energy_multiplier = 1.2
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring.material_override = rmat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+		set_process(false)
 
 	var shape := CollisionShape3D.new()
 	var box_shape := BoxShape3D.new()
-	box_shape.size = Vector3(1.25, 1.05, 1.25) if type == "airdrop" else (Vector3(0.90, 0.50, 0.60) if type == "death_crate" else Vector3(0.8, 0.8, 0.8))
+	box_shape.size = Vector3(1.25, 1.05, 1.25) if type == "airdrop" else (Vector3(0.90, 0.50, 0.60) if type == "death_crate" else Vector3(0.7, 0.25, 0.7))
 	shape.shape = box_shape
 	shape.position = Vector3(0, box_shape.size.y * 0.5, 0)
 	add_child(shape)
@@ -132,6 +148,8 @@ func _process(delta: float) -> void:
 	_process_impl(delta)
 
 func _process_impl(delta: float) -> void:
+	if _static_item:
+		return
 	if loot_type == "airdrop" or loot_type == "death_crate":
 		if _smoke_col:
 			_bob_phase += delta * 2.0

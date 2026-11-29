@@ -86,7 +86,8 @@ const LOOT_TABLE := [
 	"armor1", "armor2", "armor3", "helmet1", "helmet2", "helmet3",
 	"scope_2x", "scope_4x", "scope_8x", "extended_mag",
 	"suppressor", "red_dot", "quickdraw_mag",
-	"grenade_frag", "grenade_smoke", "grenade_flash"
+	"grenade_frag", "grenade_smoke", "grenade_flash",
+	"ammo_556", "ammo_556", "ammo_762", "ammo_9mm", "ammo_9mm", "ammo_12g", "ammo_300"
 ]
 
 func _ready() -> void:
