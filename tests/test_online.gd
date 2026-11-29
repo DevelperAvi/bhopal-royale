@@ -21,6 +21,13 @@ func _run() -> void:
 
 	var sa = await client.authenticate_email_async(ua + "@bhopalroyale.local", "pass1234", ua, true)
 	_check("auth A", sa)
+	# Prove the realtime socket (wss) works through the tunnel too.
+	var sock = nak.create_socket_from(client)
+	var sr = await sock.connect_async(sa, true)
+	if sr != null and sr.has_method("is_exception") and sr.is_exception():
+		print("FAIL socket wss: ", sr.get_exception().message)
+	else:
+		print("OK socket wss connected=", sock.is_connected_to_host())
 	var sb = await client.authenticate_email_async(ub + "@bhopalroyale.local", "pass1234", ub, true)
 	_check("auth B", sb)
 

@@ -15,9 +15,12 @@ signal invite_received(from_name: String, address: String)
 signal notice(message: String)       # human-readable status / errors
 
 const SERVER_KEY := "bhopalroyale_serverkey_change_me"
-const HOST := "127.0.0.1"             # <-- your VPS host when you deploy
-const PORT := 7350
-const SCHEME := "http"                # "https" once the VPS has TLS
+# Cloudflare quick tunnel to the local Nakama (free HTTPS, no VPS). This URL
+# changes each time cloudflared restarts — update it here and rebuild, or make
+# it permanent later with a Cloudflare account + domain (see server/DEPLOY.md).
+const HOST := "walking-manchester-tooth-headset.trycloudflare.com"
+const PORT := 443
+const SCHEME := "https"
 const EMAIL_DOMAIN := "@bhopalroyale.local"  # username -> synthetic email
 const INVITE_CODE := 1001
 
