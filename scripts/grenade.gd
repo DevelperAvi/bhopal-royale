@@ -63,14 +63,7 @@ func _on_body_entered(_body: Node) -> void:
 	_bounce_cd = 0.14
 	var scene_root := _get_scene_root()
 	if scene_root:
-		var sfx := AudioSynth.spawn(scene_root)
-		sfx.global_position = global_position
-		sfx.play_clink()
-		var t := get_tree().create_timer(0.18)
-		t.timeout.connect(func():
-			if is_instance_valid(sfx):
-				sfx.queue_free()
-		)
+		Sfx.play_at("hit_tick", global_position, -6.0, 30.0, 0.2)
 
 func _physics_process(delta: float) -> void:
 	_bounce_cd = maxf(0.0, _bounce_cd - delta)
@@ -100,9 +93,7 @@ func _detonate() -> void:
 func _explode_frag() -> void:
 	var scene_root := _get_scene_root()
 	if scene_root:
-		var sfx := AudioSynth.spawn(scene_root)
-		sfx.global_position = global_position
-		sfx.play_impact(1.0)
+		Sfx.play_at("explosion", global_position, 3.0, 300.0, 0.05)
 		var light := OmniLight3D.new()
 		light.light_color = Color(1.0, 0.5, 0.1)
 		light.light_energy = 8.0
@@ -129,8 +120,6 @@ func _explode_frag() -> void:
 				light.queue_free()
 			if is_instance_valid(flash_vis):
 				flash_vis.queue_free()
-			if is_instance_valid(sfx):
-				sfx.queue_free()
 		)
 
 	var combatants := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot")

@@ -826,6 +826,8 @@ func _draw_radar() -> void:
 			else:
 				_radar.draw_circle(center + off * scale, 2.2, Color(1, 0.9, 0.2))
 
+	_draw_enemy_footprints(center, scale)
+
 	for v in get_tree().get_nodes_in_group("vehicle"):
 		if not is_instance_valid(v):
 			continue
@@ -1780,6 +1782,7 @@ func request_jump() -> void:
 				return
 			if is_on_floor():
 				velocity.y = jump_velocity
+				Sfx.play_ui("jump", -7.0)
 				_try_vault_ledge()
 
 func _try_vault_ledge() -> void:
@@ -1796,6 +1799,8 @@ func _try_vault_ledge() -> void:
 		_land_dip = maxf(_land_dip, 0.08)
 
 func _set_stance(new_stance: int) -> void:
+	if new_stance != stance and move_state == MoveState.GROUND:
+		Sfx.play_ui("stance", -10.0)
 	stance = new_stance
 	is_crouching = (stance == Stance.CROUCH)
 	is_sitting = (stance == Stance.SIT)
@@ -1843,7 +1848,7 @@ func request_lean_toggle(dir: float) -> void:
 func request_fire_mode_toggle() -> void:
 	if bool(WEAPON_TABLE.get(current_weapon, {}).get("auto", false)):
 		fire_mode_auto[current_weapon] = not fire_mode_auto.get(current_weapon, true)
-		_footstep_audio.burst(420.0, 0.05, 0.2, false)
+		Sfx.play_ui("switch_click", -6.0)
 
 func request_holster_toggle() -> void:
 	if active_slot == 2:
@@ -1867,7 +1872,7 @@ func request_reload() -> void:
 		base_rt *= 0.70
 	_reload_total = base_rt
 	_reload_timer = base_rt
-	_footstep_audio.burst(240.0, 0.08, 0.25, false)
+	Sfx.play_ui("shell_in" if current_weapon == "shotgun" else "mag_out", -5.0)
 
 func request_interact() -> void:
 	_interact()
@@ -1951,7 +1956,7 @@ func select_slot(n: int) -> void:
 	_set_scoped(false)
 	_update_weapon_visual()
 	_crosshair_dirty = true
-	_footstep_audio.burst(340.0, 0.05, 0.18, false)
+	Sfx.play_ui("draw", -6.0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _rebind_action != "" and event is InputEventKey and event.pressed and not event.echo:
@@ -2286,6 +2291,9 @@ func _physics_process_impl(delta: float) -> void:
 			var take: int = min(max_a - cur_a, res_a)
 			ammo[current_weapon] = cur_a + take
 			reserve_ammo[current_weapon] = res_a - take
+			if current_weapon != "shotgun" and current_weapon != "sniper":
+				Sfx.play_ui("mag_in", -5.0)
+			Sfx.play_ui({"sniper": "bolt", "shotgun": "pump", "pistol": "pistol_slide"}.get(current_weapon, "charge"), -4.0)
 
 	match move_state:
 		MoveState.DRIVING:
@@ -2599,7 +2607,7 @@ func _land() -> void:
 		_parachute_mesh.queue_free()
 		_parachute_mesh = null
 	_wind_audio.stop_continuous()
-	_footstep_audio.burst(100.0, 0.12, 0.35, true)
+	Sfx.play_ui("land", -3.0)
 
 func _ground_slope_pitch() -> float:
 	var space := get_world_3d().direct_space_state
@@ -2711,8 +2719,12 @@ func _process_ground(delta: float) -> void:
 		_anim_phase += delta * (4.2 + stride_spd * 4.0)
 		_footstep_timer -= delta
 		if _footstep_timer <= 0.0:
-			var step_vol: float = 0.08 if slow_walk else (0.13 if is_crouching or is_proning else 0.22)
-			_footstep_audio.burst(90.0, 0.06, step_vol, true)
+			# Gait + surface: upper floors / indoor slabs sound hollow (wood).
+			var soft: bool = slow_walk or is_crouching or is_proning
+			var step: String = "foot_crouch" if soft else ("foot_run" if sprinting else "foot_walk")
+			if not soft and global_position.y > 1.0:
+				step = "foot_wood"
+			Sfx.play_ui(Sfx.pick(step), -12.0 if soft else (-3.0 if sprinting else -6.0), 0.08)
 			_footstep_timer = 0.26 if sprinting else (0.58 if slow_walk else 0.42)
 	elif body_turn_rate > 0.65 and is_on_floor():
 		_anim_phase += delta * clampf(body_turn_rate * 2.5, 4.0, 11.0)
@@ -2800,7 +2812,7 @@ func _fire() -> void:
 			request_reload()
 		elif _dry_fire_ready:
 			_dry_fire_ready = false
-			_footstep_audio.burst(950.0, 0.025, 0.16, false)
+			Sfx.play_ui("dry_click", -4.0)
 		_single_shot_ready = false
 		return
 
@@ -2855,11 +2867,11 @@ func _fire() -> void:
 
 	var suppressed: bool = weapon_suppressor.get(current_weapon, false)
 	if current_weapon == "unarmed":
-		_gun_audio.burst(110.0, 0.06, 0.25, true)
+		Sfx.play_ui("punch", -6.0)
 	else:
 		if not suppressed:
 			_spawn_muzzle_flash()
-		_gun_audio.play_gun(220.0 if current_weapon == "sniper" else 160.0, 0.44, suppressed)
+		Sfx.play_ui(Sfx.gun_name(current_weapon, suppressed), -2.0 if not suppressed else -6.0, 0.04)
 		if not suppressed and game_manager and game_manager.has_method("report_shot"):
 			game_manager.report_shot(global_position)
 
@@ -2904,8 +2916,7 @@ func _fire() -> void:
 
 	if hit_any:
 		_show_hitmarker(headshot_any)
-		if headshot_any:
-			_footstep_audio.burst(880.0, 0.05, 0.25, false)
+		Sfx.play_ui("hit_head" if headshot_any else "hit_tick", -6.0 if headshot_any else -9.0, 0.02)
 
 func _get_scene_root() -> Node:
 	if get_tree().current_scene:
@@ -3022,7 +3033,7 @@ func pickup_crate(crate: Node) -> bool:
 		_apply_loot(str(item))
 		_show_pickup(str(item))
 	if items.size() > 0:
-		_footstep_audio.burst(420.0, 0.08, 0.25, false)
+		Sfx.play_ui("pickup", -6.0)
 	return items.size() > 0
 
 # Crates in reach that the touch HUD should list, nearest first.
@@ -3145,23 +3156,23 @@ func request_use_boost() -> void:
 	if painkillers > 0 and boost < 100.0:
 		painkillers -= 1
 		boost = minf(100.0, boost + 60.0)
-		_footstep_audio.burst(640.0, 0.09, 0.24, false)
+		Sfx.play_ui("pills", -6.0)
 	elif energy_drinks > 0 and boost < 100.0:
 		energy_drinks -= 1
 		boost = minf(100.0, boost + 40.0)
-		_footstep_audio.burst(560.0, 0.09, 0.24, false)
+		Sfx.play_ui("can_open", -6.0)
 
 func request_cycle_throwable() -> void:
 	var order := ["frag", "smoke", "flashbang"]
 	var cur_i: int = order.find(active_throwable)
 	active_throwable = order[(cur_i + 1) % order.size()]
-	_footstep_audio.burst(460.0, 0.05, 0.18, false)
+	Sfx.play_ui("switch_click", -6.0)
 
 func _use_medkit() -> void:
 	if medkits > 0 and hp < max_hp:
 		medkits -= 1
 		hp = min(max_hp, hp + 50.0)
-		_footstep_audio.burst(520.0, 0.12, 0.25, false)
+		Sfx.play_ui("medkit", -5.0)
 
 func request_bandage() -> void:
 	_use_bandage()
@@ -3179,7 +3190,7 @@ func _use_bandage() -> void:
 	if bandages > 0 and hp < max_hp * 0.8:
 		bandages -= 1
 		hp = min(max_hp * 0.8, hp + 15.0)
-		_footstep_audio.burst(480.0, 0.1, 0.2, false)
+		Sfx.play_ui("bandage", -5.0)
 
 func start_cook_grenade() -> void:
 	if move_state != MoveState.GROUND:
@@ -3194,7 +3205,7 @@ func start_cook_grenade() -> void:
 	_cooking_grenade = true
 	_cook_fuse_left = Grenade.FUSE_TIME
 	if _footstep_audio:
-		_footstep_audio.play_clink()
+		Sfx.play_ui("pin_pull", -5.0)
 
 func release_cook_grenade() -> void:
 	if not _cooking_grenade:
@@ -3220,7 +3231,7 @@ func request_throw_grenade(fuse_sec: float = Grenade.FUSE_TIME) -> void:
 	var dir := -camera.global_transform.basis.z
 	var vel := dir * 16.0 + Vector3(0, 4.5, 0) + velocity * 0.4
 	Grenade.spawn(scene_root, active_throwable, from_pos, vel, self, fuse_sec)
-	_footstep_audio.burst(300.0, 0.08, 0.2, false)
+	Sfx.play_ui("throw", -6.0)
 
 func apply_flashbang(intensity: float) -> void:
 	_flash_alpha = max(_flash_alpha, intensity)
@@ -3445,7 +3456,7 @@ func _auto_pickup_tick(delta: float) -> void:
 			_apply_loot(str(it))
 			_show_pickup(str(it))
 		if got.size() > 0:
-			_footstep_audio.burst(520.0, 0.06, 0.22, false)
+			Sfx.play_ui("pickup", -7.0)
 		return # one crate per scan keeps the feed readable
 
 func _auto_wants(item: String) -> bool:
@@ -3554,3 +3565,33 @@ func _show_pickup(item: String) -> void:
 func _vehicle_heading(v: Node3D) -> float:
 	var f: Vector3 = v.global_transform.basis.z
 	return atan2(f.x, f.z) + PI
+
+# PUBG-style footprints: red marks on the radar where enemies are moving
+# within FOOTSTEP_RADAR_RANGE (they must have stepped in the last 0.7 s).
+const FOOTSTEP_RADAR_RANGE := 50.0
+func _draw_enemy_footprints(center: Vector2, scale: float) -> void:
+	var now := Time.get_ticks_msec()
+	for b in get_tree().get_nodes_in_group("bot"):
+		if not is_instance_valid(b) or float(b.get("hp")) <= 0.0:
+			continue
+		if now - int(b.get("last_step_msec")) > 700:
+			continue
+		var bp: Vector3 = (b as Node3D).global_position
+		var off := Vector2(bp.x - global_position.x, bp.z - global_position.z)
+		var d := off.length()
+		if d > FOOTSTEP_RADAR_RANGE or d < 2.0:
+			continue
+		var bv: Vector3 = b.get("velocity")
+		var dir := Vector2(bv.x, bv.z)
+		dir = dir.normalized() if dir.length() > 0.1 else Vector2(0, -1)
+		var side := Vector2(-dir.y, dir.x)
+		var a := clampf(1.15 - d / FOOTSTEP_RADAR_RANGE, 0.35, 1.0)
+		var col := Color(1.0, 0.16, 0.12, a)
+		var p := center + off * scale
+		# Two staggered shoe prints pointing the way the enemy is moving.
+		for k in [-1.0, 1.0]:
+			var fp: Vector2 = p + side * k * 3.2 + dir * k * 2.6
+			_radar.draw_set_transform(fp, dir.angle() + PI * 0.5, Vector2(1.0, 1.6))
+			_radar.draw_circle(Vector2.ZERO, 2.6, col)
+			_radar.draw_circle(Vector2(0, 3.3), 1.7, col)
+		_radar.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -33,6 +33,8 @@ var safe_zone_center: Vector3 = Vector3.ZERO
 var safe_zone_radius: float = 500.0
 var _fire_timer: float = 0.0
 var _repath_timer: float = 0.0
+var _step_t: float = 0.0
+var last_step_msec: int = -100000 # read by Player radar (footprints)
 var _ai_tick_timer: float = 0.0
 const AI_TICK_INTERVAL := 0.15
 var _heal_timer: float = 0.0
@@ -83,7 +85,7 @@ func _ready() -> void:
 	rig_parts = Characters.build_character_rig(character_id, model_root)
 	_weapon_nodes = Characters.build_weapon_set(rig_parts["weapon_mount"])
 	_update_weapon_visual()
-	_gun_audio = AudioSynth.spawn(self)
+	# (gunshots now use the pooled baked SFX; no per-bot synth voice)
 
 	game_manager = get_tree().get_first_node_in_group("game_manager")
 	if game_manager:
@@ -225,6 +227,14 @@ func _physics_process_impl(delta: float) -> void:
 
 	var flat_speed: float = Vector2(velocity.x, velocity.z).length()
 	var moving := flat_speed > 0.3
+	# Audible footsteps (positional) + timestamp for the player's radar footprints.
+	if moving and is_on_floor():
+		_step_t -= delta
+		if _step_t <= 0.0:
+			var running := flat_speed > 4.5
+			_step_t = 0.30 if running else 0.46
+			last_step_msec = Time.get_ticks_msec()
+			Sfx.play_at(Sfx.pick("foot_run" if running else "foot_walk"), global_position, -1.0 if running else -5.0, 45.0, 0.1)
 	if moving:
 		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
 	var taking_cover: bool = (tac_state == TacState.TAKE_COVER)
@@ -602,7 +612,7 @@ func _fire_at(target: Node3D) -> void:
 	query.collision_mask = 1
 	query.exclude = [self]
 	var result := space_state.intersect_ray(query)
-	_gun_audio.play_gun(160.0, 0.34)
+	Sfx.play_at(Sfx.gun_name(current_weapon, false), global_position + Vector3(0, 1.4, 0), 0.0, 260.0, 0.05)
 	if game_manager and game_manager.has_method("report_shot"):
 		game_manager.report_shot(global_position)
 	var hit_pt := to

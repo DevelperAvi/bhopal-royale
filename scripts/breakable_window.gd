@@ -64,14 +64,7 @@ func shatter() -> void:
 	_shape.set_deferred("disabled", true)
 	_mesh.visible = false
 	_spawn_shards()
-	var s := AudioSynth.spawn(self)
-	# Bright noise crack followed by a high tinkle.
-	s.burst(3200.0, 0.28, 0.42, true)
-	get_tree().create_timer(0.12).timeout.connect(func():
-		if is_instance_valid(s):
-			s.burst(5200.0, 0.22, 0.22, false)
-	)
-	get_tree().create_timer(1.2).timeout.connect(s.queue_free)
+	Sfx.play_at("glass_break", global_position, 0.0, 60.0)
 
 func _spawn_shards() -> void:
 	var p := CPUParticles3D.new()

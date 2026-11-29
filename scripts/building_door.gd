@@ -82,13 +82,7 @@ func set_open(open: bool) -> void:
 	_play_sound(open)
 
 func _play_sound(open: bool) -> void:
-	var s := AudioSynth.spawn(self)
-	s.position = Vector3(width * 0.5, 1.2, 0)
-	# Low creak when opening, short thud when closing.
-	if open:
-		s.burst(140.0, 0.32, 0.22, false)
-	else:
-		s.burst(85.0, 0.12, 0.3, true)
-	get_tree().create_timer(0.8).timeout.connect(s.queue_free)
+	# Creak + latch when opening, thud + latch when closing (baked SFX).
+	Sfx.play_at("door_open" if open else "door_close", to_global(Vector3(width * 0.5, 1.2, 0)), -2.0, 40.0)
 # (Bot auto-open is done centrally by BuildingInteractHUD at 4 Hz so 160+
 # doors don't each run a per-tick callback.)

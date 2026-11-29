@@ -1,0 +1,330 @@
+extends SceneTree
+# Bakes the game's sound effects into res://assets/sfx/*.wav (mono, 16-bit,
+# 32 kHz). Everything is synthesised from layered noise / filtered thumps /
+# metallic partials, with several random variations per footstep so repeats
+# never sound identical. Run once:
+#   godot --headless --path . --script res://tools/sfx_build.gd
+
+const RATE := 32000
+var rng := RandomNumberGenerator.new()
+
+func _init() -> void:
+	rng.seed = 4242
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/sfx"))
+	var n := 0
+	# ---- footsteps ----
+	for i in 4:
+		_save("foot_walk_%d" % i, _footstep(0.75, 2600.0, false, 0.0)); n += 1
+		_save("foot_run_%d" % i, _footstep(1.0, 3800.0, true, 0.0)); n += 1
+		_save("foot_crouch_%d" % i, _footstep(0.45, 1500.0, false, 0.0)); n += 1
+		_save("foot_wood_%d" % i, _footstep(0.85, 2200.0, false, 1.0)); n += 1
+		_save("foot_water_%d" % i, _water_step()); n += 1
+	_save("jump", _jump()); n += 1
+	_save("land", _land()); n += 1
+	_save("stance", _cloth(0.22, 0.35)); n += 1
+	# ---- weapon handling ----
+	_save("draw", _mix([_cloth(0.18, 0.5), _delay(_click(2400.0, 0.9, 0.05), 0.12)])); n += 1
+	_save("switch_click", _click(3200.0, 0.6, 0.03)); n += 1
+	_save("dry_click", _click(4200.0, 0.55, 0.025)); n += 1
+	_save("mag_out", _mix([_click(1800.0, 0.8, 0.05), _delay(_slide(0.12, 0.35), 0.03)])); n += 1
+	_save("mag_in", _mix([_slide(0.08, 0.3), _delay(_clack(1400.0, 1.0), 0.07)])); n += 1
+	_save("charge", _mix([_slide(0.10, 0.45), _delay(_clack(1700.0, 1.0), 0.11), _delay(_click(2600.0, 0.6, 0.03), 0.16)])); n += 1
+	_save("bolt", _mix([_clack(1300.0, 0.8), _delay(_slide(0.14, 0.5), 0.05), _delay(_slide(0.12, 0.5), 0.26), _delay(_clack(1500.0, 1.0), 0.40)])); n += 1
+	_save("pump", _mix([_slide(0.11, 0.6), _delay(_clack(1100.0, 1.0), 0.12), _delay(_slide(0.10, 0.6), 0.2), _delay(_clack(1250.0, 1.0), 0.31)])); n += 1
+	_save("shell_in", _mix([_click(2100.0, 0.7, 0.04), _delay(_slide(0.05, 0.3), 0.02)])); n += 1
+	_save("pistol_slide", _mix([_slide(0.07, 0.4), _delay(_clack(2000.0, 0.9), 0.08)])); n += 1
+	# ---- gunshots (dry + tail) ----
+	_save("gun_ar", _gun(140.0, 0.9, 0.55, 0.45)); n += 1
+	_save("gun_smg", _gun(190.0, 0.75, 0.40, 0.35)); n += 1
+	_save("gun_pistol", _gun(230.0, 0.7, 0.35, 0.35)); n += 1
+	_save("gun_shotgun", _gun(85.0, 1.0, 0.75, 0.6)); n += 1
+	_save("gun_dmr", _gun(120.0, 1.0, 0.7, 0.6)); n += 1
+	_save("gun_sniper", _gun(95.0, 1.0, 1.1, 0.75)); n += 1
+	_save("gun_lmg", _gun(125.0, 0.95, 0.6, 0.5)); n += 1
+	_save("gun_suppressed", _suppressed()); n += 1
+	_save("punch", _mix([_cloth(0.12, 0.6), _delay(_thump(90.0, 0.08, 0.9), 0.06)])); n += 1
+	_save("hit_tick", _click(5200.0, 0.45, 0.02)); n += 1
+	_save("hit_head", _ding(1760.0, 0.35, 0.5)); n += 1
+	_save("bullet_impact", _mix([_noise_burst(0.05, 5000.0, 0.7), _thump(220.0, 0.04, 0.5)])); n += 1
+	# ---- items ----
+	_save("pickup", _mix([_cloth(0.14, 0.45), _delay(_click(2800.0, 0.5, 0.03), 0.08)])); n += 1
+	_save("medkit", _mix([_zipper(0.45), _delay(_cloth(0.3, 0.4), 0.45)])); n += 1
+	_save("bandage", _tear(0.5)); n += 1
+	_save("can_open", _mix([_click(3000.0, 0.8, 0.02), _delay(_hiss(0.35, 0.55), 0.01)])); n += 1
+	_save("pills", _rattle(0.45)); n += 1
+	_save("pin_pull", _mix([_ding(3400.0, 0.12, 0.35), _delay(_click(2500.0, 0.6, 0.03), 0.05)])); n += 1
+	_save("throw", _whoosh(0.35)); n += 1
+	_save("explosion", _explosion()); n += 1
+	# ---- world ----
+	_save("door_open", _mix([_click(1600.0, 0.8, 0.04), _delay(_creak(0.55, 0.45), 0.05)])); n += 1
+	_save("door_close", _mix([_thump(110.0, 0.12, 1.0), _delay(_click(1500.0, 0.8, 0.04), 0.03)])); n += 1
+	_save("glass_break", _glass()); n += 1
+	print("SFX baked %d sounds" % n)
+	quit()
+
+# ---------------- building blocks (arrays of floats, -1..1) ----------------
+func _buf(sec: float) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	b.resize(int(sec * RATE))
+	return b
+
+func _noise_burst(sec: float, lp_hz: float, vol: float, attack: float = 0.002, decay: float = 0.0) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var a := _lp_coef(lp_hz)
+	var s := 0.0
+	var dk := decay if decay > 0.0 else sec * 0.3
+	for i in b.size():
+		var t := float(i) / RATE
+		s += (rng.randf_range(-1.0, 1.0) - s) * a
+		b[i] = s * vol * minf(t / attack, 1.0) * exp(-t / dk)
+	return b
+
+func _thump(f0: float, sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := f0 * (1.0 + 1.2 * exp(-t * 40.0))
+		ph += TAU * f / RATE
+		b[i] = sin(ph) * vol * exp(-t / (sec * 0.35)) * minf(t / 0.002, 1.0)
+	return b
+
+func _click(f: float, vol: float, sec: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	for i in b.size():
+		var t := float(i) / RATE
+		var v := sin(TAU * f * t) * 0.5 + sin(TAU * f * 2.37 * t) * 0.3 + rng.randf_range(-1.0, 1.0) * 0.35
+		b[i] = v * vol * exp(-t / (sec * 0.25))
+	return b
+
+func _clack(f: float, vol: float) -> PackedFloat32Array:
+	# Heavier metal-on-metal impact with inharmonic ring.
+	var sec := 0.12
+	var b := _buf(sec)
+	for i in b.size():
+		var t := float(i) / RATE
+		var ring := sin(TAU * f * t) * 0.35 + sin(TAU * f * 1.73 * t) * 0.25 + sin(TAU * f * 2.91 * t) * 0.15
+		var hit := rng.randf_range(-1.0, 1.0) * exp(-t * 180.0)
+		b[i] = (ring * exp(-t * 38.0) + hit * 0.8) * vol
+	return b
+
+func _slide(sec: float, vol: float) -> PackedFloat32Array:
+	# Metal sliding on metal: band-limited noise with a rising pitch grain.
+	var b := _buf(sec)
+	var a := _lp_coef(6000.0)
+	var s := 0.0
+	var hp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		s += (rng.randf_range(-1.0, 1.0) - s) * a
+		hp += (s - hp) * 0.08
+		var env := sin(PI * t / sec)
+		b[i] = (s - hp) * vol * env * (1.0 + 0.4 * sin(TAU * (300.0 + 900.0 * t / sec) * t))
+	return b
+
+func _cloth(sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var a := _lp_coef(2200.0)
+	var s := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		s += (rng.randf_range(-1.0, 1.0) - s) * a
+		var flutter := 0.7 + 0.3 * sin(TAU * 23.0 * t + rng.randf() * 0.2)
+		b[i] = s * vol * sin(PI * t / sec) * flutter
+	return b
+
+func _footstep(strength: float, grit_hz: float, run: bool, wood: float) -> PackedFloat32Array:
+	var sec := 0.22
+	var heel := _thump(rng.randf_range(65.0, 90.0) + wood * 90.0, 0.09, 0.55 * strength)
+	var grit := _noise_burst(0.07, grit_hz * rng.randf_range(0.85, 1.15), 0.45 * strength, 0.003, 0.018)
+	var parts: Array = [heel, _delay(grit, 0.004)]
+	if run:
+		parts.append(_delay(_noise_burst(0.05, 5200.0, 0.22 * strength, 0.004, 0.012), 0.05 + rng.randf() * 0.02)) # toe scuff
+	if wood > 0.0:
+		parts.append(_delay(_ring(rng.randf_range(170.0, 230.0), 0.14, 0.18 * wood), 0.003)) # hollow floor
+	var out := _mix(parts)
+	out.resize(int(sec * RATE))
+	return out
+
+func _water_step() -> PackedFloat32Array:
+	return _mix([_noise_burst(0.25, 2600.0, 0.5, 0.01, 0.07), _delay(_noise_burst(0.15, 1400.0, 0.3, 0.02, 0.05), 0.06)])
+
+func _ring(f: float, sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	for i in b.size():
+		var t := float(i) / RATE
+		b[i] = (sin(TAU * f * t) + 0.4 * sin(TAU * f * 2.1 * t)) * vol * exp(-t * 30.0)
+	return b
+
+func _jump() -> PackedFloat32Array:
+	return _mix([_cloth(0.25, 0.4), _delay(_rattle(0.12, 0.25), 0.03)])
+
+func _land() -> PackedFloat32Array:
+	return _mix([_thump(60.0, 0.22, 0.9), _noise_burst(0.12, 2000.0, 0.5, 0.002, 0.03), _delay(_rattle(0.18, 0.35), 0.02)])
+
+func _rattle(sec: float, vol: float = 0.5) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var k := 0
+	while k < int(sec * 60.0):
+		var at := rng.randf_range(0.0, sec * 0.85)
+		var c := _click(rng.randf_range(2500.0, 4800.0), vol * rng.randf_range(0.4, 1.0), 0.015)
+		b = _add(b, c, at)
+		k += 1
+	return b
+
+func _gun(f0: float, crack: float, tail: float, boom: float) -> PackedFloat32Array:
+	var sec := 0.15 + tail
+	var b := _buf(sec)
+	var ph := 0.0
+	var a_body := _lp_coef(2400.0)
+	var a_tail := _lp_coef(900.0)
+	var s_body := 0.0
+	var s_tail := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := rng.randf_range(-1.0, 1.0)
+		var crack_v := n * crack * exp(-t * 120.0)                       # supersonic crack
+		s_body += (n - s_body) * a_body
+		var body := s_body * 0.9 * exp(-t * 22.0)                         # muzzle blast
+		var f := f0 * (1.0 + 2.0 * exp(-t * 30.0))
+		ph += TAU * f / RATE
+		var punch := sin(ph) * boom * exp(-t * 14.0)                     # low-end punch
+		s_tail += (n - s_tail) * a_tail
+		var tail_v := s_tail * 0.55 * exp(-t / maxf(tail * 0.35, 0.05)) * minf(t / 0.03, 1.0) # street echo
+		b[i] = clampf(crack_v + body + punch + tail_v, -1.0, 1.0)
+	return b
+
+func _suppressed() -> PackedFloat32Array:
+	var b := _buf(0.25)
+	var a := _lp_coef(1100.0)
+	var s := 0.0
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		s += (rng.randf_range(-1.0, 1.0) - s) * a
+		ph += TAU * 160.0 * (1.0 + exp(-t * 40.0)) / RATE
+		b[i] = (s * 0.8 * exp(-t * 18.0) + sin(ph) * 0.4 * exp(-t * 25.0)) + _click(2400.0, 0.25, 0.03)[mini(i, int(0.03 * RATE) - 1)] * float(i < int(0.03 * RATE))
+	return b
+
+func _ding(f: float, sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	for i in b.size():
+		var t := float(i) / RATE
+		b[i] = (sin(TAU * f * t) * 0.6 + sin(TAU * f * 2.0 * t) * 0.25 + sin(TAU * f * 3.01 * t) * 0.1) * vol * exp(-t * 9.0)
+	return b
+
+func _zipper(sec: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var t0 := 0.0
+	while t0 < sec - 0.01:
+		b = _add(b, _click(rng.randf_range(2600.0, 3400.0), 0.35, 0.01), t0)
+		t0 += rng.randf_range(0.008, 0.014)
+	return b
+
+func _tear(sec: float) -> PackedFloat32Array:
+	var b := _noise_burst(sec, 4500.0, 0.45, 0.02, sec * 0.6)
+	var t0 := 0.0
+	while t0 < sec - 0.02:
+		b = _add(b, _click(rng.randf_range(1800.0, 3000.0), 0.25, 0.008), t0)
+		t0 += rng.randf_range(0.01, 0.03)
+	return b
+
+func _hiss(sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var s := 0.0
+	var hp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		s += (rng.randf_range(-1.0, 1.0) - s) * 0.8
+		hp += (s - hp) * 0.3
+		b[i] = (s - hp) * vol * exp(-t * 7.0) * minf(t / 0.005, 1.0)
+	return b
+
+func _whoosh(sec: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var s := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var a := _lp_coef(600.0 + 3000.0 * sin(PI * t / sec))
+		s += (rng.randf_range(-1.0, 1.0) - s) * a
+		b[i] = s * 0.6 * sin(PI * t / sec)
+	return b
+
+func _creak(sec: float, vol: float) -> PackedFloat32Array:
+	var b := _buf(sec)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 260.0 + 140.0 * sin(TAU * 1.3 * t) + 40.0 * sin(TAU * 9.0 * t)
+		ph += TAU * f / RATE
+		var saw := fmod(ph / TAU, 1.0) * 2.0 - 1.0
+		var grain := 0.6 + 0.4 * sin(TAU * 37.0 * t)
+		b[i] = saw * vol * 0.35 * grain * sin(PI * t / sec)
+	return b
+
+func _glass() -> PackedFloat32Array:
+	var b := _mix([_noise_burst(0.5, 9000.0, 0.6, 0.001, 0.08), _thump(180.0, 0.06, 0.4)])
+	var k := 0
+	while k < 60:
+		b = _add(b, _ding(rng.randf_range(2500.0, 7000.0), 0.08, rng.randf_range(0.08, 0.25)), rng.randf_range(0.0, 0.45))
+		k += 1
+	return b
+
+func _explosion() -> PackedFloat32Array:
+	var sec := 1.6
+	var b := _buf(sec)
+	var a := _lp_coef(700.0)
+	var s := 0.0
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := rng.randf_range(-1.0, 1.0)
+		s += (n - s) * a
+		ph += TAU * (45.0 * (1.0 + 2.0 * exp(-t * 8.0))) / RATE
+		b[i] = clampf(n * exp(-t * 40.0) * 0.9 + s * 1.4 * exp(-t * 2.2) + sin(ph) * 0.8 * exp(-t * 4.0), -1.0, 1.0)
+	return b
+
+# ---------------- mixing helpers ----------------
+func _lp_coef(hz: float) -> float:
+	return clampf(1.0 - exp(-TAU * hz / RATE), 0.001, 1.0)
+
+func _delay(b: PackedFloat32Array, sec: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int(sec * RATE))
+	out.append_array(b)
+	return out
+
+func _add(base: PackedFloat32Array, add: PackedFloat32Array, at_sec: float) -> PackedFloat32Array:
+	var off := int(at_sec * RATE)
+	if base.size() < off + add.size():
+		base.resize(off + add.size())
+	for i in add.size():
+		base[off + i] += add[i]
+	return base
+
+func _mix(parts: Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for p in parts:
+		out = _add(out, p, 0.0)
+	return out
+
+func _save(name: String, b: PackedFloat32Array) -> void:
+	# Normalise to -1 dBFS peak, short fade-out, write 16-bit mono WAV.
+	var peak := 0.0001
+	for v in b:
+		peak = maxf(peak, absf(v))
+	var g := 0.89 / peak
+	var fade := mini(int(0.01 * RATE), b.size())
+	var data := PackedByteArray()
+	data.resize(b.size() * 2)
+	for i in b.size():
+		var v := b[i] * g
+		if i >= b.size() - fade:
+			v *= float(b.size() - i) / float(fade)
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 32767.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = RATE
+	w.stereo = false
+	w.data = data
+	w.save_to_wav("res://assets/sfx/%s.wav" % name)
