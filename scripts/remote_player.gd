@@ -35,6 +35,20 @@ class Hitbox extends StaticBody3D:
 
 static var _tracer_mat: StandardMaterial3D
 
+var is_teammate := false
+
+# Teammates: green tag visible through walls. Enemies: red tag, hidden by walls.
+func set_team(mate: bool) -> void:
+	is_teammate = mate
+	if hitbox:
+		if mate:
+			hitbox.add_to_group("teammate_hitbox")
+		elif hitbox.is_in_group("teammate_hitbox"):
+			hitbox.remove_from_group("teammate_hitbox")
+	if _label:
+		_label.modulate = Color(0.45, 1.0, 0.55) if mate else Color(1.0, 0.45, 0.4)
+		_label.no_depth_test = mate
+
 func get_weapon() -> String:
 	return _cur_weapon
 

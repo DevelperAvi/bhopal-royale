@@ -1501,15 +1501,18 @@ func net_prepare_world(seed_v: int) -> void:
 
 # LAN: the alive count is the number of players still standing.
 # reset = match start (sets the roster size used for placement).
-func net_alive_changed(n: int, reset: bool = false) -> void:
+var _net_had_enemies := false
+
+func net_alive_changed(n: int, reset: bool = false, enemies: int = 0) -> void:
 	alive_count = n
 	if reset:
 		total_combatants = n
+		_net_had_enemies = enemies > 0
 	alive_count_changed.emit(n)
 	if OS.is_debug_build():
-		print("NET alive=%d of %d" % [n, total_combatants])
-	if not match_active or total_combatants < 2:
-		return # a host playing alone never "wins" instantly
+		print("NET alive=%d of %d enemies=%d" % [n, total_combatants, enemies])
+	if not match_active or not _net_had_enemies:
+		return # nobody to beat (e.g. host alone) -> never an instant win
 	var player := get_tree().get_first_node_in_group("player")
-	if n <= 1 and player and is_instance_valid(player) and combatants.has(player):
-		_end_match(true)
+	if enemies <= 0 and player and is_instance_valid(player) and combatants.has(player):
+		_end_match(true) # last team standing

@@ -13,6 +13,12 @@ class_name NetSession
 
 signal status_changed(text: String)
 signal peers_changed(count: int)
+signal mode_changed
+
+# Team mode: two teams of `team_size` (1v1 / 2v2 / 4v4). The host assigns
+# teams at match start; bullets ignore teammates, grenades don't.
+var team_size := 1
+var teams: Dictionary = {}          # peer_id -> team (0 / 1) for this match
 
 const PORT := 7777
 const MAX_CLIENTS := 15
@@ -49,6 +55,8 @@ func _ready() -> void:
 			_demo_walk = true
 		elif a == "--lan-demo-attack":
 			_demo_attack = true
+		elif a.begins_with("--lan-mode="):
+			team_size = clampi(int(a.trim_prefix("--lan-mode=")), 1, 4) # test: 1 / 2 / 4
 
 func is_active() -> bool:
 	return mode != Mode.OFFLINE
@@ -58,6 +66,45 @@ func is_host() -> bool:
 
 func peer_count() -> int:
 	return infos.size()
+
+func mode_text() -> String:
+	return "%dv%d" % [team_size, team_size]
+
+func set_team_size(ts: int) -> void:
+	if is_active() and not is_host():
+		return # only the host chooses
+	team_size = clampi(ts, 1, 4)
+	mode_changed.emit()
+	if is_host():
+		_rpc_mode.rpc(team_size)
+		_set_status(_host_status())
+
+@rpc("authority", "reliable")
+func _rpc_mode(ts: int) -> void:
+	team_size = ts
+	mode_changed.emit()
+	if not in_match:
+		_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
+
+func _host_status() -> String:
+	return "HOSTING  %s  •  %s  •  players: %d" % [local_ip(), mode_text(), peer_count()]
+
+func team_of(id: int) -> int:
+	return int(teams.get(id, -1))
+
+func my_team() -> int:
+	return team_of(multiplayer.get_unique_id())
+
+func is_teammate(id: int) -> bool:
+	return in_match and team_of(id) >= 0 and team_of(id) == my_team()
+
+# Players still alive who are NOT on my team.
+func enemies_alive() -> int:
+	var n := 0
+	for id in alive:
+		if alive[id] and not is_teammate(id) and id != multiplayer.get_unique_id():
+			n += 1
+	return n
 
 # ---------------- session ----------------
 func host() -> bool:
@@ -70,7 +117,7 @@ func host() -> bool:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	infos[1] = _my_info()
-	_set_status("HOSTING  %s  •  players: 1" % local_ip())
+	_set_status(_host_status())
 	peers_changed.emit(peer_count())
 	return true
 
@@ -96,6 +143,7 @@ func leave() -> void:
 	_auto_start_t = -1.0
 	alive.clear()
 	_last_hitter = 0
+	teams.clear()
 	infos.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
@@ -122,8 +170,8 @@ func _set_status(t: String) -> void:
 # ---------------- connection events ----------------
 func _on_connected() -> void:
 	infos[multiplayer.get_unique_id()] = _my_info()
-	_rpc_hello.rpc(_my_info())
-	_set_status("JOINED host  •  waiting for host to start")
+	_rpc_hello.rpc_id(1, _my_info())
+	_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
 
 func _on_peer_connected(id: int) -> void:
 	if is_host():
@@ -134,9 +182,10 @@ func _on_peer_connected(id: int) -> void:
 				if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 					(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
 			return
-		# Tell the newcomer who is already here.
+		# Tell the newcomer who is already here, and the mode.
 		for pid in infos:
 			_rpc_hello.rpc_id(id, infos[pid], pid)
+		_rpc_mode.rpc_id(id, team_size)
 		if _auto_host_flag():
 			_auto_start_t = 6.0 # debug: hands-free LAN test, counted from the latest join
 
@@ -151,7 +200,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_remove_avatar(id)
 	peers_changed.emit(peer_count())
 	if is_host():
-		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+		_set_status(_host_status())
 		if peer_count() <= 1 and not _started:
 			_auto_start_t = -1.0 # nobody left to play with
 
@@ -163,13 +212,19 @@ func _rpc_reject(reason: String) -> void:
 
 @rpc("any_peer", "reliable")
 func _rpc_hello(info: Dictionary, about_id: int = 0) -> void:
-	var id: int = about_id if about_id != 0 else multiplayer.get_remote_sender_id()
+	var sender := multiplayer.get_remote_sender_id()
+	# Only the host may speak about other peers; clients introduce themselves.
+	var id: int = about_id if (about_id != 0 and sender == 1) else sender
 	if id == multiplayer.get_unique_id():
 		return
 	infos[id] = info
 	peers_changed.emit(peer_count())
 	if is_host():
-		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+		_set_status(_host_status())
+		# The host is the roster: pass the newcomer on to everyone else.
+		for pid in multiplayer.get_peers():
+			if pid != id:
+				_rpc_hello.rpc_id(pid, info, id)
 	if in_match:
 		_ensure_avatar(id)
 
@@ -177,13 +232,28 @@ func _rpc_hello(info: Dictionary, about_id: int = 0) -> void:
 func host_start_match() -> void:
 	if not is_host() or _started:
 		return
+	var ids: Array = infos.keys()
+	ids.sort() # host (1) first, then in id order
+	if ids.size() > team_size * 2:
+		_set_status("Too many players for %s — pick a bigger mode" % mode_text())
+		return
+	# Fill team 0 first, then team 1 (empty slots get bots).
+	var t: Dictionary = {}
+	for i in ids.size():
+		t[ids[i]] = 0 if i < team_size else 1
 	_started = true
 	_auto_start_t = -1.0
-	_rpc_start.rpc(randi())
+	_rpc_start.rpc(randi(), t, team_size, infos)
 
 @rpc("authority", "call_local", "reliable")
-func _rpc_start(seed_v: int) -> void:
+func _rpc_start(seed_v: int, team_map: Dictionary = {}, ts: int = 1, roster: Dictionary = {}) -> void:
 	match_seed = seed_v
+	teams = team_map
+	team_size = ts
+	for id in roster: # everyone starts from the host's exact player list
+		infos[id] = roster[id]
+	if OS.is_debug_build():
+		print("NET start %s teams=%s me=%d" % [mode_text(), str(teams), multiplayer.get_unique_id()])
 	var flow: Node = null
 	for n in get_tree().root.find_children("*", "CanvasLayer", true, false):
 		if n is AppFlow:
@@ -210,12 +280,13 @@ func back_to_lobby() -> void:
 	_auto_start_t = -1.0
 	_last_hitter = 0
 	alive.clear()
+	teams.clear()
 	for id in _avatars.keys():
 		_remove_avatar(id)
 	if is_host():
-		_set_status("HOSTING  %s  •  players: %d" % [local_ip(), peer_count()])
+		_set_status(_host_status())
 	elif mode == Mode.CLIENT:
-		_set_status("JOINED host  •  waiting for host to start")
+		_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
 
 # ---------------- combat ----------------
 func alive_count() -> int:
@@ -234,7 +305,7 @@ func _name_of(id: int) -> String:
 func _push_alive(reset := false) -> void:
 	var gm := _gm()
 	if gm and gm.has_method("net_alive_changed"):
-		gm.net_alive_changed(alive_count(), reset)
+		gm.net_alive_changed(alive_count(), reset, enemies_alive())
 
 # Our bullet / grenade hit another player's hitbox on this machine.
 func send_hit(target_id: int, amount: float, headshot: bool) -> void:
@@ -314,14 +385,15 @@ func _process(delta: float) -> void:
 		_demo_hit_t -= delta
 		if _demo_hit_t <= 0.0:
 			_demo_hit_t = 0.5
-			for id in _avatars: # test only: hit the first other player through its hitbox
+			for id in _avatars: # test only: hit the first ENEMY player through its hitbox
 				var av: RemotePlayer = _avatars[id]
-				if is_instance_valid(av) and av.hitbox:
+				if is_instance_valid(av) and av.hitbox and not av.is_teammate:
 					# Real bullet ray from 3 m beside them, so the hitbox collision is exercised.
 					var tgt := av.global_position + Vector3(0, 1.2, 0)
 					var q := PhysicsRayQueryParameters3D.create(tgt + Vector3(3, 0, 0), tgt)
 					q.collision_mask = 1
 					q.hit_from_inside = true
+					q.exclude = [(player as CollisionObject3D).get_rid()]
 					var res := player.get_world_3d().direct_space_state.intersect_ray(q)
 					if not res.is_empty() and res.collider == av.hitbox:
 						av.hitbox.take_damage(20.0, player, false)
@@ -365,6 +437,7 @@ func _ensure_avatar(id: int) -> RemotePlayer:
 	av.name = "Remote_%d" % id
 	scene.add_child(av)
 	av.setup(str(info.get("name", "Player")), str(info.get("char", "nawab_e_bhopal")), id)
+	av.set_team(is_teammate(id))
 	_avatars[id] = av
 	return av
 

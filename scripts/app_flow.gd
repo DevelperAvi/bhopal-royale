@@ -2171,8 +2171,49 @@ func _build_lan_panel() -> void:
 	_lan_status.add_theme_font_size_override("font_size", 11)
 	_lan_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
 	col.add_child(_lan_status)
+	# Team mode: host picks, everyone sees it.
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 6)
+	col.add_child(mode_row)
+	var mode_lbl := Label.new()
+	mode_lbl.text = "MODE"
+	mode_lbl.add_theme_font_size_override("font_size", 11)
+	mode_lbl.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
+	mode_row.add_child(mode_lbl)
+	_lan_mode_btns.clear()
+	for ts in [1, 2, 4]:
+		var mb := Button.new()
+		mb.text = "%dv%d" % [ts, ts]
+		mb.toggle_mode = true
+		mb.custom_minimum_size = Vector2(58, 30)
+		UITheme.apply_action_button(mb, UITheme.COL_GOLD, 8, 12)
+		mb.pressed.connect(func():
+			if NetSession.I:
+				NetSession.I.set_team_size(ts)
+			_refresh_lan_mode())
+		mode_row.add_child(mb)
+		_lan_mode_btns[ts] = mb
+	_refresh_lan_mode()
 	if NetSession.I and not NetSession.I.status_changed.is_connected(_on_net_status):
 		NetSession.I.status_changed.connect(_on_net_status)
+	if NetSession.I and not NetSession.I.mode_changed.is_connected(_refresh_lan_mode):
+		NetSession.I.mode_changed.connect(_refresh_lan_mode)
+
+var _lan_mode_btns: Dictionary = {}
+
+# Highlight the current mode; only the host (or nobody, offline) may change it.
+func _refresh_lan_mode() -> void:
+	if NetSession.I == null:
+		return
+	var cur: int = NetSession.I.team_size
+	var locked := NetSession.active() and not NetSession.hosting()
+	for ts in _lan_mode_btns:
+		var b: Button = _lan_mode_btns[ts]
+		if not is_instance_valid(b):
+			continue
+		b.set_pressed_no_signal(ts == cur)
+		b.disabled = locked
+		b.modulate = Color(1, 1, 1, 1.0 if ts == cur else 0.55)
 
 func _on_net_status(t: String) -> void:
 	if _lan_status and is_instance_valid(_lan_status):
