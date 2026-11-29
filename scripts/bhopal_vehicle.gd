@@ -26,9 +26,9 @@ var _steer_pivots: Array = []
 var _headlights: Array = []
 var _brake_mats: Array = []
 var _boat_propeller: Node3D
-var _engine_audio: AudioSynth
-var _horn_audio: AudioSynth
-var _fx_audio: AudioSynth
+var _engine_audio: VehicleAudio
+var _horn_audio: VehicleAudio
+var _fx_audio: VehicleAudio
 var _impact_cooldowns: Dictionary = {}
 var _splash_timer: float = 0.0
 var _skid_timer: float = 0.0
@@ -123,9 +123,9 @@ func _ready() -> void:
 		_last_water_pos = global_position
 		global_position.y = WATER_LEVEL
 
-	_engine_audio = AudioSynth.spawn(self)
-	_horn_audio = AudioSynth.spawn(self)
-	_fx_audio = AudioSynth.spawn(self)
+	_engine_audio = VehicleAudio.spawn(self, vehicle_variant) # one voice set: engine loop + one-shots
+	_horn_audio = _engine_audio
+	_fx_audio = _engine_audio
 	for light in _headlights:
 		if light is SpotLight3D:
 			light.shadow_enabled = false
@@ -708,6 +708,8 @@ func net_set_owner(owner_id: int) -> void:
 		return
 	_net_remote = remote
 	_net_snaps.clear()
+	if not remote and _engine_audio:
+		_engine_audio.stop_continuous() # parked again (or we took over)
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	freeze = remote
 	if not remote:
@@ -732,6 +734,14 @@ func _net_follow(_delta: float) -> void:
 			break
 	var k: float = clampf((t - float(a[0])) / maxf(float(b[0]) - float(a[0]), 0.001), 0.0, 1.0)
 	global_transform = Transform3D(Basis((a[2] as Quaternion).slerp(b[2], k)), (a[1] as Vector3).lerp(b[1], k))
+	# Engine note for a vehicle someone else is driving, from its snapshot speed.
+	if _engine_audio and _net_snaps.size() >= 2:
+		var s0: Array = _net_snaps[_net_snaps.size() - 2]
+		var s1: Array = _net_snaps[_net_snaps.size() - 1]
+		var spd: float = (s1[1] as Vector3).distance_to(s0[1]) / maxf(float(s1[0]) - float(s0[0]), 0.02)
+		var top: float = BOAT_MAX_SPEED if vehicle_variant == "boat" else max_speed_mps
+		var idle: float = float(VehicleAudio.IDLE_HZ.get(vehicle_variant, 34.0))
+		_engine_audio.start_engine(idle + clampf(spd / maxf(top, 1.0), 0.0, 1.2) * 70.0, 0.16 + minf(spd * 0.008, 0.14))
 
 # Shooting from the seat: while the driver holds the trigger (VehicleCombatHUD
 # fire pad / left click), fire their weapon through the normal Player._fire()

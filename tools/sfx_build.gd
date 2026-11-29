@@ -59,6 +59,20 @@ func _init() -> void:
 	_save("door_open", _mix([_click(1600.0, 0.8, 0.04), _delay(_creak(0.55, 0.45), 0.05)])); n += 1
 	_save("door_close", _mix([_thump(110.0, 0.12, 1.0), _delay(_click(1500.0, 0.8, 0.04), 0.03)])); n += 1
 	_save("glass_break", _glass()); n += 1
+	# ---- vehicles (appended last so the sounds above stay identical) ----
+	# Engine loops are exactly periodic over 1 s -> seamless when looped; the
+	# game raises pitch_scale with RPM. Energy sits at 150 Hz-3 kHz so phone
+	# speakers (no real bass) still carry the engine note.
+	for prof in ENGINES:
+		_save("engine_%s" % prof, _engine_loop(ENGINES[prof]), false); n += 1
+		_save("engine_start_%s" % prof, _engine_start(ENGINES[prof])); n += 1
+	_save("horn_auto_rickshaw", _horn([520.0], 0.17, 2, 0.09)); n += 1
+	_save("horn_bhopal_jeep", _horn([420.0, 525.0], 0.55, 1, 0.0)); n += 1
+	_save("horn_motorcycle", _horn([610.0, 770.0], 0.32, 1, 0.0)); n += 1
+	_save("horn_boat", _horn([196.0, 247.0], 0.95, 1, 0.0)); n += 1
+	_save("tyre_skid", _skid(0.7)); n += 1
+	_save("car_crash", _crash()); n += 1
+	_save("boat_splash", _splash(0.6)); n += 1
 	print("SFX baked %d sounds" % n)
 	quit()
 
@@ -284,6 +298,145 @@ func _explosion() -> PackedFloat32Array:
 		b[i] = clampf(n * exp(-t * 40.0) * 0.9 + s * 1.4 * exp(-t * 2.2) + sin(ph) * 0.8 * exp(-t * 4.0), -1.0, 1.0)
 	return b
 
+# ---------------- vehicles ----------------
+# fire: power pulses per second at idle; res: exhaust/body resonances
+# [hz, decay s, amp]; noise: [lowpass hz, amp]; uneven: V-twin offset;
+# knock: diesel clatter amp; wash: continuous water noise amp (boat).
+const ENGINES := {
+	"auto_rickshaw": {"fire": 42, "res": [[180.0, 0.010, 1.0], [540.0, 0.006, 0.6], [1300.0, 0.003, 0.35], [3200.0, 0.0015, 0.15]], "noise": [2500.0, 0.5], "uneven": 0.0, "knock": 0.0, "wash": 0.0},
+	"bhopal_jeep": {"fire": 56, "res": [[110.0, 0.014, 1.0], [330.0, 0.008, 0.7], [760.0, 0.004, 0.45]], "noise": [1800.0, 0.35], "uneven": 0.0, "knock": 0.25, "wash": 0.0},
+	"motorcycle": {"fire": 52, "res": [[140.0, 0.012, 1.0], [420.0, 0.007, 0.7], [950.0, 0.004, 0.4]], "noise": [3500.0, 0.6], "uneven": 0.35, "knock": 0.0, "wash": 0.0},
+	"boat": {"fire": 75, "res": [[260.0, 0.006, 1.0], [780.0, 0.004, 0.6], [1900.0, 0.002, 0.3]], "noise": [3000.0, 0.5], "uneven": 0.0, "knock": 0.0, "wash": 0.25},
+}
+
+# One combustion pulse: decaying resonances + a puff of filtered noise.
+func _pulse(e: Dictionary, n: int, gain: float) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	b.resize(n)
+	var lp := _lp_coef(float(e["noise"][0]))
+	var nz := 0.0
+	for j in n:
+		var t := float(j) / RATE
+		var v := 0.0
+		for r in e["res"]:
+			v += float(r[2]) * sin(TAU * float(r[0]) * t) * exp(-t / float(r[1]))
+		nz += (rng.randf_range(-1.0, 1.0) - nz) * lp
+		v += nz * float(e["noise"][1]) * exp(-t / 0.004)
+		if float(e["knock"]) > 0.0:
+			v += float(e["knock"]) * sin(TAU * 2600.0 * t) * exp(-t / 0.0015)
+		b[j] = v * gain
+	return b
+
+# Adds `add` into `base` starting at sample `at`, wrapping around the end.
+func _add_wrap(base: PackedFloat32Array, add: PackedFloat32Array, at: int) -> void:
+	var n := base.size()
+	for j in add.size():
+		base[(at + j) % n] += add[j]
+
+func _engine_loop(e: Dictionary) -> PackedFloat32Array:
+	var n := RATE # exactly 1 s
+	var b := PackedFloat32Array()
+	b.resize(n)
+	var pulses: int = e["fire"]
+	var period := float(n) / pulses
+	for k in pulses:
+		var at := int(k * period + (period * float(e["uneven"]) if k % 2 == 1 else 0.0))
+		_add_wrap(b, _pulse(e, int(period * 1.6), rng.randf_range(0.85, 1.15)), at)
+	if float(e["wash"]) > 0.0:
+		var lp := _lp_coef(900.0)
+		var nz := 0.0
+		for i in n:
+			nz += (rng.randf_range(-1.0, 1.0) - nz) * lp
+			b[i] += nz * float(e["wash"]) * 3.0
+	return _shape(b)
+
+# Remove sub-bass (phones can't play it) and add a little grit.
+func _shape(b: PackedFloat32Array) -> PackedFloat32Array:
+	var lp := _lp_coef(110.0)
+	var low := 0.0
+	for k in 2: # two passes so the loop's start sees a settled filter
+		for i in b.size():
+			low += (b[i] - low) * lp
+			if k == 1:
+				b[i] = tanh((b[i] - low) * 1.6)
+	return b
+
+# Starter crank (accelerating whirr) then the engine catching.
+func _engine_start(e: Dictionary) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	b.resize(int(1.0 * RATE))
+	var t := 0.02
+	var rate := 7.0
+	while t < 0.45: # cranking
+		_add_wrap(b, _pulse(e, int(0.05 * RATE), 0.45), int(t * RATE))
+		_add_wrap(b, _noise_burst(0.03, 4000.0, 0.15), int(t * RATE))
+		t += 1.0 / rate
+		rate += 1.2
+	var f := 14.0
+	while t < 0.98: # catches and revs up to idle
+		_add_wrap(b, _pulse(e, int(0.04 * RATE), 1.0), int(t * RATE))
+		t += 1.0 / f
+		f = minf(float(e["fire"]) * 1.3, f * 1.12)
+	return _shape(b)
+
+# Horn: square-ish tones (odd harmonics), `beeps` notes of `sec`.
+func _horn(freqs: Array, sec: float, beeps: int, gap: float) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	for k in beeps:
+		var n := int(sec * RATE)
+		var note := PackedFloat32Array()
+		note.resize(n)
+		for i in n:
+			var t := float(i) / RATE
+			var env := minf(1.0, t / 0.015) * minf(1.0, (sec - t) / 0.03)
+			var v := 0.0
+			for f in freqs:
+				var h := 1
+				while float(f) * h < 4000.0:
+					v += sin(TAU * float(f) * h * t) / h
+					h += 2
+			note[i] = v * env
+		b = _add(b, note, k * (sec + gap))
+	return b
+
+func _skid(sec: float) -> PackedFloat32Array:
+	var n := int(sec * RATE)
+	var b := PackedFloat32Array()
+	b.resize(n)
+	var lp1 := _lp_coef(3000.0)
+	var lp2 := _lp_coef(900.0)
+	var a := 0.0
+	var c := 0.0
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var env := minf(1.0, t / 0.05) * exp(-maxf(0.0, t - 0.2) / 0.25)
+		var r := rng.randf_range(-1.0, 1.0)
+		a += (r - a) * lp1
+		c += (r - c) * lp2
+		ph += TAU * (950.0 + 40.0 * sin(TAU * 9.0 * t)) / RATE
+		b[i] = (0.55 * sin(ph) + 0.8 * (a - c)) * env
+	return b
+
+func _crash() -> PackedFloat32Array:
+	var b := _mix([_noise_burst(0.45, 4000.0, 0.9, 0.001, 0.12), _thump(70.0, 0.25, 1.0)])
+	for f in [1180.0, 1730.0, 2610.0, 3390.0]:
+		b = _add(b, _ring(f, 0.35, 0.18), rng.randf_range(0.0, 0.05))
+	return b
+
+func _splash(sec: float) -> PackedFloat32Array:
+	var b := _noise_burst(sec, 1500.0, 0.9, 0.04, sec * 0.35)
+	for k in 6: # bubbles
+		var bub := PackedFloat32Array()
+		var bn := int(0.05 * RATE)
+		bub.resize(bn)
+		var f0 := rng.randf_range(500.0, 1100.0)
+		for i in bn:
+			var t := float(i) / RATE
+			bub[i] = sin(TAU * (f0 + 3000.0 * t) * t) * exp(-t / 0.015) * 0.3
+		b = _add(b, bub, rng.randf_range(0.05, sec * 0.7))
+	return b
+
 # ---------------- mixing helpers ----------------
 func _lp_coef(hz: float) -> float:
 	return clampf(1.0 - exp(-TAU * hz / RATE), 0.001, 1.0)
@@ -308,13 +461,13 @@ func _mix(parts: Array) -> PackedFloat32Array:
 		out = _add(out, p, 0.0)
 	return out
 
-func _save(name: String, b: PackedFloat32Array) -> void:
-	# Normalise to -1 dBFS peak, short fade-out, write 16-bit mono WAV.
+func _save(name: String, b: PackedFloat32Array, fade_out: bool = true) -> void:
+	# Normalise to -1 dBFS peak, short fade-out (not for loops), write 16-bit mono WAV.
 	var peak := 0.0001
 	for v in b:
 		peak = maxf(peak, absf(v))
 	var g := 0.89 / peak
-	var fade := mini(int(0.01 * RATE), b.size())
+	var fade := mini(int(0.01 * RATE), b.size()) if fade_out else 0
 	var data := PackedByteArray()
 	data.resize(b.size() * 2)
 	for i in b.size():
