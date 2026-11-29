@@ -96,7 +96,7 @@ func _ready() -> void:
 	is_mobile = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 	if is_mobile:
 		effective_max_players = 12
-		effective_loot_count = 45
+		effective_loot_count = 70 # bigger real Old Bhopal map (was 45)
 		effective_vehicle_count = 3
 		effective_max_props = 40
 		effective_max_hero_interiors = 10

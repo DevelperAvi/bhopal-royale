@@ -46,12 +46,18 @@ func _init() -> void:
 		player.set_touch_move(Vector2(0, -0.6)) # throttle, no boost
 		var t_to_10 := -1.0
 		var max_spd := 0.0
+		var str_yaw := 0.0
+		var str_roll := 0.0
 		for i in 360:
 			await physics_frame
 			var s: float = v.linear_velocity.length()
 			max_spd = maxf(max_spd, s)
+			if i > 60:
+				str_yaw = maxf(str_yaw, absf(v.angular_velocity.y))
+				str_roll = maxf(str_roll, absf(asin(clampf(v.global_transform.basis.x.y, -1.0, 1.0))))
 			if t_to_10 < 0.0 and s >= 10.0:
 				t_to_10 = i / 60.0
+		print("STRAIGHT %-14s yaw_wobble_max=%.1f deg/s roll_max=%.1f deg (no steering input)" % [variant, rad_to_deg(str_yaw), rad_to_deg(str_roll)])
 		var roll_max := 0.0
 		var spd_in: float = v.linear_velocity.length()
 		player.set_touch_move(Vector2(0.5, -0.6)) # half right steer at speed
@@ -76,6 +82,12 @@ func _init() -> void:
 				stop_t = i / 60.0
 				break
 		player.set("brake_held", false)
+		v.global_position = spots[(seen.size() - 1) % spots.size()]
+		v.global_rotation = Vector3(0.0, PI * 0.5, 0.0)
+		v.linear_velocity = Vector3.ZERO
+		v.angular_velocity = Vector3.ZERO
+		for i in 30:
+			await physics_frame
 		# --- spin check: full throttle, then FULL steering lock under throttle ---
 		player.set_touch_move(Vector2(0, -1.0))
 		for i in 180:
@@ -179,7 +191,7 @@ func _init() -> void:
 			tgt.set_collision_mask_value(1, true)
 			tgt.global_position = v.global_position + fw.normalized() * 10.0
 			# Aim the orbit camera at the target's chest, as a player drags to aim.
-			for i in 3:
+			for i in 90:
 				await physics_frame
 			var cam3: Camera3D = main.get_viewport().get_camera_3d()
 			var aim_pt: Vector3 = tgt.global_position + Vector3(0, 1.1, 0)

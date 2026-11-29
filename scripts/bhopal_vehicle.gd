@@ -80,7 +80,7 @@ func _ready() -> void:
 			center_of_mass = Vector3(0.0, -0.28, -0.05)
 			engine_power = 860.0
 			brake_power = 13.0 # was 26: 20 -> 0 m/s in 0.8 s
-			max_steer = 0.52
+			max_steer = 0.36 # was 0.52: snapped 90 deg in 0.8 s at 72 km/h (~4 g)
 			max_hp = 420.0
 			max_speed_mps = 29.0
 			axis_lock_angular_z = true
@@ -1125,12 +1125,12 @@ func _stability_control(delta: float, forward_speed: float, speed: float, handbr
 		return
 	# Target yaw rate from steering geometry, limited by cornering grip.
 	var ideal: float = forward_speed * tan(steering) / _wheelbase()
-	var corner_g: float = {"auto_rickshaw": 5.5, "bhopal_jeep": 7.0, "motorcycle": 9.0}.get(vehicle_variant, MAX_CORNER_G)
+	var corner_g: float = {"auto_rickshaw": 5.5, "bhopal_jeep": 7.0, "motorcycle": 14.0}.get(vehicle_variant, MAX_CORNER_G)
 	var cap: float = corner_g / maxf(speed, 1.0)
 	ideal = clampf(ideal, -cap, cap)
 	# Applied as torque / force (writing velocities directly fought the
 	# wheel simulation and stalled the vehicles).
-	var yaw_k: float = 1.5 if handbrake else (13.0 if vehicle_variant == "auto_rickshaw" else 8.0)
+	var yaw_k: float = 1.5 if handbrake else {"auto_rickshaw": 13.0, "motorcycle": 22.0}.get(vehicle_variant, 8.0)
 	var inertia_y: float = mass * 0.9 # rough yaw inertia (kg m^2 per kg)
 	apply_torque(Vector3(0.0, (ideal - angular_velocity.y) * inertia_y * yaw_k, 0.0))
 	# Lateral grip: bleed off sideways velocity (keeps vertical untouched).

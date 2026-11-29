@@ -164,6 +164,8 @@ var _parachute_stalled_time: float = 0.0
 var _max_fall_speed_seen: float = 0.0
 
 var current_vehicle: Node3D = null
+var _chase_pivot: Node3D = null
+var _chase_yaw: float = 0.0
 var brake_held: bool = false
 
 func set_brake_held(held: bool) -> void:
@@ -2383,6 +2385,18 @@ func _process_driving(delta: float) -> void:
 		exit_vehicle(global_position + Vector3(0, 1.0, 0))
 		return
 	global_position = current_vehicle.global_position
+	if _chase_pivot and is_instance_valid(_chase_pivot):
+		var mount: Node3D = current_vehicle.get("camera_mount")
+		var target_pos: Vector3 = mount.global_position if mount else current_vehicle.global_position
+		# Position: tight follow (slight vertical smoothing over bumps).
+		var cp: Vector3 = _chase_pivot.global_position
+		cp.x = target_pos.x
+		cp.z = target_pos.z
+		cp.y = lerpf(cp.y, target_pos.y, clampf(10.0 * delta, 0.0, 1.0))
+		_chase_pivot.global_position = cp
+		# Heading: ease toward the vehicle yaw; stay level (no roll/pitch).
+		_chase_yaw = lerp_angle(_chase_yaw, _vehicle_heading(current_vehicle), 1.0 - exp(-5.0 * delta))
+		_chase_pivot.global_rotation = Vector3(0.0, _chase_yaw, 0.0)
 	var v_spd: float = current_vehicle.linear_velocity.length() if current_vehicle is RigidBody3D else 0.0
 	var v_var: String = str(current_vehicle.get("vehicle_variant")) if current_vehicle.get("vehicle_variant") != null else ""
 	_target_spring_length = 5.2 if (v_var == "bhopal_jeep" or v_var == "boat") else 4.5
@@ -3237,7 +3251,18 @@ func enter_vehicle(vehicle: Node3D, seat: Node3D) -> void:
 	_cam_orbit_pitch = -0.15
 	_drive_look_idle = 0.0
 	spring_arm.get_parent().remove_child(spring_arm)
-	vehicle.camera_mount.add_child(spring_arm)
+	# Smooth chase camera: a level pivot that follows the vehicle and eases
+	# toward its heading (was parented rigidly to the vehicle, so every yaw,
+	# wobble and body roll swung the whole view).
+	if _chase_pivot == null or not is_instance_valid(_chase_pivot):
+		_chase_pivot = Node3D.new()
+		_chase_pivot.name = "ChasePivot"
+		_chase_pivot.top_level = true
+		add_child(_chase_pivot)
+	_chase_pivot.global_position = vehicle.camera_mount.global_position
+	_chase_yaw = _vehicle_heading(vehicle)
+	_chase_pivot.global_rotation = Vector3(0.0, _chase_yaw, 0.0)
+	_chase_pivot.add_child(spring_arm)
 	if vehicle is CollisionObject3D:
 		spring_arm.add_excluded_object((vehicle as CollisionObject3D).get_rid())
 	spring_arm.position = Vector3.ZERO
@@ -3270,6 +3295,9 @@ func exit_vehicle(drop_pos: Vector3) -> void:
 	spring_arm.get_parent().remove_child(spring_arm)
 	add_child(spring_arm)
 	spring_arm.position = Vector3(0.55, 1.92, 0.0)
+	if _chase_pivot and is_instance_valid(_chase_pivot):
+		_chase_pivot.queue_free()
+	_chase_pivot = null
 	spring_arm.rotation = Vector3.ZERO
 	spring_arm.spring_length = 4.0
 	_target_spring_length = 4.0
@@ -3520,3 +3548,9 @@ func _show_pickup(item: String) -> void:
 	tw.tween_interval(1.8)
 	tw.tween_property(panel, "modulate:a", 0.0, 0.5)
 	tw.tween_callback(panel.queue_free)
+
+# Chase-camera yaw for a vehicle: its forward (+Z) axis on the ground plane,
+# turned 180 deg like CameraMount, since a camera looks down its pivot's -Z.
+func _vehicle_heading(v: Node3D) -> float:
+	var f: Vector3 = v.global_transform.basis.z
+	return atan2(f.x, f.z) + PI

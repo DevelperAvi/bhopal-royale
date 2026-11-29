@@ -114,16 +114,20 @@ func setup(type: String, extras: Array = []) -> void:
 		_static_item = true
 		var model := LootModels.build(type)
 		model.rotation.y = randf_range(0.0, TAU)
+		# Readable size: small items (cans, pills, attachments) were 10-15 cm
+		# dots on big floors; guns and vests a touch larger too.
+		var big: bool = type in ["assault_rifle", "sniper", "shotgun", "smg", "dmr", "lmg", "armor1", "armor2", "armor3"]
+		model.scale = Vector3.ONE * (1.15 if big else 1.7)
 		add_child(model)
 		# Mobile draw-call budget: small items cast no shadow and are not drawn
 		# beyond 60 m (80 pickups x several surfaces added ~300 draws).
 		for mi in model.find_children("*", "MeshInstance3D", true, false):
 			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			(mi as MeshInstance3D).visibility_range_end = 60.0
+			(mi as MeshInstance3D).visibility_range_end = 80.0
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()
-		tm.inner_radius = 0.30
-		tm.outer_radius = 0.34
+		tm.inner_radius = 0.42
+		tm.outer_radius = 0.50
 		tm.rings = 24
 		tm.ring_segments = 4
 		ring.mesh = tm
@@ -131,7 +135,7 @@ func setup(type: String, extras: Array = []) -> void:
 		ring.position = Vector3(0, 0.01, 0)
 		var rmat := StandardMaterial3D.new()
 		var tc: Color = LootModels.tier_color(type)
-		rmat.albedo_color = Color(tc.r, tc.g, tc.b, 0.55)
+		rmat.albedo_color = Color(tc.r, tc.g, tc.b, 0.85)
 		rmat.emission_enabled = true
 		rmat.emission = tc
 		rmat.emission_energy_multiplier = 1.2
@@ -139,8 +143,30 @@ func setup(type: String, extras: Array = []) -> void:
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		ring.material_override = rmat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ring.visibility_range_end = 60.0
+		ring.visibility_range_end = 80.0
 		add_child(ring)
+		# Soft light column so loot can be spotted from across a street.
+		var beam := MeshInstance3D.new()
+		var bc := CylinderMesh.new()
+		bc.top_radius = 0.02
+		bc.bottom_radius = 0.16
+		bc.height = 1.6
+		bc.radial_segments = 8
+		bc.rings = 1
+		bc.cap_top = false
+		bc.cap_bottom = false
+		beam.mesh = bc
+		beam.position = Vector3(0, 0.8, 0)
+		var bmat2 := StandardMaterial3D.new()
+		bmat2.albedo_color = Color(tc.r, tc.g, tc.b, 0.22)
+		bmat2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat2.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bmat2.cull_mode = BaseMaterial3D.CULL_DISABLED
+		beam.material_override = bmat2
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.visibility_range_end = 80.0
+		add_child(beam)
 		set_process(false)
 
 	var shape := CollisionShape3D.new()
