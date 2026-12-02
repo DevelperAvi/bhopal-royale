@@ -48,6 +48,18 @@ const LANDMARKS := {
 # Shaukat Mahal: the white Indo-French palace of the royal quadrangle round
 # Iqbal Maidan, at the Chowk entrance with Gauhar Mahal just behind it.
 # Its exact footprint is not in OSM, so this position is approximate.
+# Open ground kept free of buildings (world rects): forecourts real
+# landmarks have that OSM building footprints or infill would otherwise fill.
+const CLEAR_RECTS := [
+	Rect2(-318.0, -296.0, 40.0, 46.0), # Taj-ul-Masajid east gateway steps -> road
+]
+
+func _in_clear_rect(p: Vector2) -> bool:
+	for r in CLEAR_RECTS:
+		if (r as Rect2).has_point(p):
+			return true
+	return false
+
 const MANUAL_LANDMARKS := [
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
 ]
@@ -356,6 +368,9 @@ func _build() -> void:
 		var area := _area(poly4)
 		if area < 12.0:
 			continue
+		if _in_clear_rect(c):
+			skipped_landmark += 1
+			continue
 		var in_lm := false
 		for l in landmarks:
 			var lc: Vector2 = (c - l["pos"]).rotated(l["angle"])
@@ -520,7 +535,7 @@ func _build() -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	_add_roof_props(root, blds)
-	_add_street_props(root, blds, roads)
+	_add_street_props(root, blds, roads, water)
 
 	var scene := PackedScene.new()
 	scene.pack(root)
@@ -718,7 +733,10 @@ func _add_roof_props(root: Node3D, blds: Array) -> void:
 # ---------------- street life (zone by zone) ----------------
 # Areas that have had their street-detail pass (world x, z rects).
 # Zone 6 = royal quadrangle round Iqbal Maidan.
-const STREET_DETAIL_RECTS := [Rect2(-160.0, 290.0, 570.0, 370.0)]
+const STREET_DETAIL_RECTS := [
+	Rect2(-160.0, 290.0, 570.0, 370.0),  # zone 6: royal quadrangle
+	Rect2(-650.0, -650.0, 500.0, 500.0), # zone 1: Taj-ul-Masajid + talabs
+]
 const STREET_CELL := 65.0 # small groups so street props cull tightly (~140 m)
 const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85, 0.42, 0.12), Color(0.72, 0.16, 0.14), Color(0.90, 0.75, 0.20), Color(0.55, 0.25, 0.55)]
 const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
@@ -733,7 +751,7 @@ func _in_detail_zone(p: Vector2) -> bool:
 # Per instance: [x, y, z, yaw, pitch, sx, sy, sz, r, g, b] (11 floats),
 # stored per 260 m cell and kind as node meta; RealMap.build_street_props()
 # turns them into MultiMeshes at load (headless builds can't keep them).
-func _add_street_props(root: Node3D, blds: Array, roads: Array) -> void:
+func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) -> void:
 	var props := Node3D.new()
 	props.name = "StreetProps"
 	props.set_meta("no_col", true)
@@ -757,11 +775,36 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array) -> void:
 	for b in blds:
 		if _in_detail_zone(b["c"]):
 			zone_blds.append(b)
-	var inside_bld := func(p: Vector2) -> bool:
+	var inside_bld := func(p: Vector2) -> bool: # (or in a lake)
 		for b in zone_blds:
 			if (b["c"] as Vector2).distance_to(p) < 40.0 and Geometry2D.is_point_in_polygon(p, b["poly"]):
 				return true
+		for wp in water:
+			if Geometry2D.is_point_in_polygon(p, wp):
+				return true
 		return false
+	# --- Stone embankments + lakeside walk round the talabs ---
+	var shore := 0
+	for wp in water:
+		var wpoly: PackedVector2Array = wp
+		for i in wpoly.size():
+			var a: Vector2 = wpoly[i]
+			var c: Vector2 = wpoly[(i + 1) % wpoly.size()]
+			var L := a.distance_to(c)
+			if L < 0.5 or not (_in_detail_zone(a) and _in_detail_zone(c)):
+				continue
+			if absf(a.x) > HALF - 2.0 or absf(a.y) > HALF - 2.0 or absf(c.x) > HALF - 2.0 or absf(c.y) > HALF - 2.0:
+				continue # clipped map edge, not a real shore
+			var dvec := (c - a) / L
+			var nrm := Vector2(-dvec.y, dvec.x)
+			var mid := (a + c) * 0.5
+			if Geometry2D.is_point_in_polygon(mid + nrm * 0.6, wpoly):
+				nrm = -nrm # nrm now points inland
+			var yaw := atan2(-dvec.y, dvec.x) # local X along the shore
+			put.call("box", Vector3(mid.x, 0.22, mid.y), yaw, 0.0, Vector3(L + 0.35, 0.44, 0.45), Color(0.66, 0.60, 0.52))
+			var wk := mid + nrm * 1.45
+			put.call("box", Vector3(wk.x, 0.04, wk.y), yaw, 0.0, Vector3(L + 0.35, 0.08, 2.5), Color(0.74, 0.70, 0.63))
+			shore += 1
 	var road_gap := func(p: Vector2) -> float: # distance past the kerb of the nearest road
 		var best := 999.0
 		for s in segs:
@@ -874,7 +917,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array) -> void:
 		node.set_meta("xf", xs)
 		props.add_child(node)
 		node.owner = root
-	print("STREET props shops=%d poles=%d bikes=%d carts=%d" % [shops, poles, bikes, carts])
+	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d" % [shops, poles, bikes, carts, shore])
 
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)
@@ -1042,6 +1085,9 @@ func _infill_ok(poly: PackedVector2Array, c: Vector2, bgrid: Dictionary, rgrid: 
 			return false
 	var probe := PackedVector2Array(poly)
 	probe.append(c)
+	for p in probe:
+		if _in_clear_rect(p):
+			return false
 	for p in probe:
 		for wp in water:
 			if Geometry2D.is_point_in_polygon(p, wp):

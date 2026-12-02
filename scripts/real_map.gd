@@ -599,6 +599,7 @@ static func _landmark_mats() -> Dictionary:
 			"bark": _mat(Color(0.33, 0.24, 0.16), 0.95),
 			"leaf": _mat(Color(0.20, 0.38, 0.15), 0.9),
 			"iron": _mat(Color(0.12, 0.12, 0.13), 0.5, 0.6),
+			"water": _water_mat(),
 			"lamp": _lamp_mat(),
 		}
 		# Close-up surface detail (tools/make_facades.gd; 1 tile = 1 m, world
@@ -674,38 +675,91 @@ static func build_landmarks(parent: Node3D) -> void:
 			"iqbal_maidan": _iqbal_maidan(kit, size)
 		kit.build(root, String(l["kind"]))
 
-# Taj-ul-Masajid: walled courtyard, prayer hall on the west with three white
-# domes, two very tall pink octagonal minarets, gate on the east.
+# Taj-ul-Masajid (begun by Shah Jahan Begum; among Asia's largest mosques),
+# beside Motia Talab: a pink-sandstone prayer hall on the west with a long
+# arcaded facade, tall central pishtaq and three white egg-shaped domes;
+# two ~18-storey octagonal pink minarets with four balconies and white marble
+# cupolas; a vast courtyard ringed by arcaded cloisters with a large square
+# pool; and an ornamental east gateway reached by semicircular steps.
 static func _taj(k: Kit, s: Vector2) -> void:
-	var w := clampf(s.x, 70.0, 130.0)  # east-west
-	var d := clampf(s.y, 60.0, 110.0)  # north-south
-	var hall_d := 16.0
-	var hx := -w * 0.5 + hall_d * 0.5
-	k.box(Vector3(hall_d, 16.0, d * 0.62), Vector3(hx, 8.0, 0), "pink")
-	k.box(Vector3(hall_d + 0.8, 1.0, d * 0.62 + 0.8), Vector3(hx, 16.5, 0), "pink_dark", false)
-	for i in 7: # arcade arches suggested by darker panels on the courtyard face
-		var z := (float(i) - 3.0) * d * 0.62 / 7.5
-		k.box(Vector3(0.3, 7.0, 4.0), Vector3(hx + hall_d * 0.5 + 0.1, 4.5, z), "pink_dark", false)
-	k.cyl(6.4, 6.6, 3.0, Vector3(hx, 18.5, 0), "pink")
-	k.dome(6.6, Vector3(hx, 20.0, 0), "white")
-	k.finial(Vector3(hx, 27.6, 0), 3.0)
+	var w := clampf(s.x, 90.0, 130.0)  # east-west (-x = west, the qibla wall)
+	var d := clampf(s.y, 80.0, 110.0)  # north-south
+	var py := 1.2                      # raised courtyard plinth
+	k.box(Vector3(w, py, d), Vector3(0, py * 0.5, 0), "pink_dark")
+	k.box(Vector3(w - 2.0, 0.06, d - 2.0), Vector3(0, py + 0.03, 0), "paving", false)
+	# Prayer hall.
+	var hd := 18.0
+	var hl := d * 0.62
+	var hx := -w * 0.5 + hd * 0.5
+	var hh := 15.0
+	k.box(Vector3(hd, hh, hl), Vector3(hx, py + hh * 0.5, 0), "pink")
+	k.box(Vector3(hd + 0.8, 0.8, hl + 0.8), Vector3(hx, py + hh, 0), "pink_dark", false)
+	var fx := hx + hd * 0.5
+	k.arcade(Vector3(fx, py, 0), PI * 0.5, hl - 4.0, 11, 0.0, 3.4, 7.2)             # cusped arcade
+	k.arcade(Vector3(fx, py, 0), PI * 0.5, hl - 4.0, 11, 9.0, 1.4, 2.6)             # upper openings
+	k.box(Vector3(1.6, hh + 7.0, 13.0), Vector3(fx + 0.6, py + (hh + 7.0) * 0.5, 0), "pink")   # pishtaq
+	k.box(Vector3(2.0, 0.6, 14.0), Vector3(fx + 0.6, py + hh + 7.0, 0), "pink_dark", false)
+	k.arch(Vector3(fx + 1.45, py, 0), 8.0, 15.5, PI * 0.5)
 	for side in [-1.0, 1.0]:
-		k.cyl(4.6, 4.8, 2.5, Vector3(hx, 18.2, side * d * 0.17), "pink")
-		k.dome(4.8, Vector3(hx, 19.4, side * d * 0.17), "white")
-		k.finial(Vector3(hx, 25.0, side * d * 0.17), 2.4)
-		k.minaret(Vector3(hx, 0, side * (d * 0.31 + 3.5)), 50.0, 3.2, "pink", "white")
-	# Courtyard walls with an east gate
-	var wall_h := 5.0
-	k.box(Vector3(w, wall_h, 1.4), Vector3(0, wall_h * 0.5, -d * 0.5), "pink")
-	k.box(Vector3(w, wall_h, 1.4), Vector3(0, wall_h * 0.5, d * 0.5), "pink")
-	var gate := 10.0
-	var seg := (d - gate) * 0.5
-	k.box(Vector3(1.4, wall_h, seg), Vector3(w * 0.5, wall_h * 0.5, -gate * 0.5 - seg * 0.5), "pink")
-	k.box(Vector3(1.4, wall_h, seg), Vector3(w * 0.5, wall_h * 0.5, gate * 0.5 + seg * 0.5), "pink")
-	k.box(Vector3(3.0, 11.0, 3.0), Vector3(w * 0.5, 5.5, -gate * 0.5 - 1.5), "pink_dark")
-	k.box(Vector3(3.0, 11.0, 3.0), Vector3(w * 0.5, 5.5, gate * 0.5 + 1.5), "pink_dark")
-	k.box(Vector3(3.0, 2.0, gate + 6.0), Vector3(w * 0.5, 10.0, 0), "pink_dark", false)
-	k.box(Vector3(14.0, 0.5, 9.0), Vector3(w * 0.1, 0.2, 0), "white") # ablution tank rim
+		k.chhatri(Vector3(fx + 0.6, py + hh + 7.3, side * 5.6), 1.0, "pink", "white")
+	# Three white egg-shaped domes on drums, with gilded finials.
+	k.cyl(7.0, 7.2, 3.6, Vector3(hx, py + hh + 1.8, 0), "pink", 20)
+	k.dome(7.4, Vector3(hx, py + hh + 3.6, 0), "white", 1.35)
+	k.finial(Vector3(hx, py + hh + 3.6 + 10.0, 0), 3.4)
+	for side in [-1.0, 1.0]:
+		var dz: float = side * hl * 0.3
+		k.cyl(5.0, 5.2, 2.8, Vector3(hx, py + hh + 1.4, dz), "pink", 18)
+		k.dome(5.4, Vector3(hx, py + hh + 2.8, dz), "white", 1.35)
+		k.finial(Vector3(hx, py + hh + 2.8 + 7.3, dz), 2.6)
+	# Two very tall octagonal minarets with four balconies each.
+	for side in [-1.0, 1.0]:
+		var mp := Vector3(hx, 0, side * (hl * 0.5 + 4.5))
+		var mh := 56.0
+		k.cyl(3.0, 3.6, mh, mp + Vector3(0, mh * 0.5, 0), "pink", 8, true)
+		for f in [0.30, 0.52, 0.72, 0.90]:
+			k.cyl(4.6, 4.0, 0.9, mp + Vector3(0, mh * f, 0), "pink_dark", 8)
+			k.cyl(4.7, 4.7, 0.9, mp + Vector3(0, mh * f + 0.9, 0), "pink", 8)     # balcony parapet
+		k.cyl(2.6, 2.6, 3.2, mp + Vector3(0, mh + 1.6, 0), "pink", 8)            # kiosk
+		k.cyl(3.4, 3.4, 0.4, mp + Vector3(0, mh + 3.4, 0), "pink_dark", 8)       # chhajja
+		k.dome(2.9, mp + Vector3(0, mh + 3.6, 0), "white", 1.4)
+		k.finial(mp + Vector3(0, mh + 3.6 + 4.1, 0), 2.6)
+	# Courtyard cloisters (north, south, east) — arcades facing inward.
+	var cd := 7.0
+	var ch := 7.5
+	for side in [-1.0, 1.0]:
+		var cz: float = side * (d * 0.5 - cd * 0.5)
+		k.box(Vector3(w - hd, ch, cd), Vector3(hd * 0.5, py + ch * 0.5, cz), "pink")
+		k.arcade(Vector3(hd * 0.5, py, cz - side * cd * 0.5), PI if side > 0.0 else 0.0, w - hd - 6.0, 14, 0.0, 2.6, 4.6) # inner (courtyard) face
+		k.arcade(Vector3(hd * 0.5, py, cz + side * cd * 0.5), PI if side < 0.0 else 0.0, w - hd - 6.0, 14, 1.2, 1.2, 2.2)
+		k.parapet(w - hd, cd, py + ch, "pink_dark")
+		for q in [-0.25, 0.25]:
+			k.chhatri(Vector3((w - hd) * q + hd * 0.5, py + ch + 0.9, cz), 1.2, "pink", "white")
+	var ew := 7.0
+	var gate := 16.0
+	for side in [-1.0, 1.0]:
+		var seg := (d - cd * 2.0 - gate) * 0.5
+		var gz: float = side * (gate * 0.5 + seg * 0.5)
+		k.box(Vector3(ew, ch, seg), Vector3(w * 0.5 - ew * 0.5, py + ch * 0.5, gz), "pink")
+		k.arcade(Vector3(w * 0.5 - ew, py, gz), -PI * 0.5, seg - 3.0, 5, 0.0, 2.6, 4.6)
+	# Ornamental east gateway with semicircular steps.
+	var gh := 16.0
+	k.box(Vector3(9.0, gh, gate + 6.0), Vector3(w * 0.5 - 2.5, py + gh * 0.5, 0), "pink")
+	k.box(Vector3(9.6, 0.6, gate + 6.6), Vector3(w * 0.5 - 2.5, py + gh, 0), "pink_dark", false)
+	k.arch(Vector3(w * 0.5 + 2.05, py, 0), 7.0, 12.5, PI * 0.5)
+	k.arch(Vector3(w * 0.5 - 7.05, py, 0), 7.0, 12.5, -PI * 0.5)
+	for side in [-1.0, 1.0]:
+		k.chhatri(Vector3(w * 0.5 - 2.5, py + gh + 0.3, side * (gate * 0.5 + 1.5)), 1.4, "pink", "white")
+	k.dome(2.6, Vector3(w * 0.5 - 2.5, py + gh + 0.3, 0), "white", 1.35)
+	k.finial(Vector3(w * 0.5 - 2.5, py + gh + 0.3 + 3.5, 0), 2.0)
+	k.box(Vector3(36.0, 0.05, 44.0), Vector3(w * 0.5 + 18.0, 0.02, 0), "paving", false) # forecourt to the road
+	for i in 4: # semicircular steps down to the street
+		var r := 12.0 - float(i) * 2.2
+		k.cyl(r, r, py * float(4 - i) / 4.0, Vector3(w * 0.5 + 2.0, py * float(4 - i) / 8.0, 0), "pink_dark", 20, i == 0)
+	# Large square pool (hauz) in the courtyard.
+	var pool := minf(26.0, (d - cd * 2.0) * 0.5)
+	var pcx := hd * 0.5 + (w - hd) * 0.05
+	k.box(Vector3(pool + 2.4, 0.5, pool + 2.4), Vector3(pcx, py + 0.25, 0), "white")
+	k.box(Vector3(pool, 0.06, pool), Vector3(pcx, py + 0.52, 0), "water", false)
 
 # Moti Masjid ("Pearl Mosque", Sikandar Jahan Begum, 1860): modelled on
 # Delhi's Jama Masjid at a smaller scale — a raised red-sandstone courtyard
@@ -987,3 +1041,8 @@ static func add_water_nav_obstacles(parent: Node3D) -> void:
 		ob.avoidance_enabled = false
 		parent.add_child(ob)
 		ob.position = Vector3(0, -1.0, 0)
+
+static func _water_mat() -> StandardMaterial3D:
+	var m := _mat(Color(0.16, 0.36, 0.42), 0.08, 0.2)
+	m.metallic_specular = 0.8
+	return m
