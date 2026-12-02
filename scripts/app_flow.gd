@@ -377,10 +377,6 @@ func _process(delta: float) -> void:
 	if _lobby.visible:
 		_idle_time += delta
 		_update_start_button(delta)
-		if _preview_vehicle_root and is_instance_valid(_preview_vehicle_root):
-			var spin := _preview_vehicle_root.get_node_or_null("Spin") as Node3D
-			if spin:
-				spin.rotation.y += delta * 0.22 # slow showroom turntable
 		if _party_ui and is_instance_valid(_party_ui):
 			_party_ui.tick(delta, _idle_time, _preview_viewport)
 		if _preview_model_root and is_instance_valid(_preview_model_root):
@@ -1217,22 +1213,28 @@ func _build_lobby() -> void:
 
 	_build_rename_modal()
 
-const LOBBY_BACKDROP := "res://assets/lobby/hangar_backdrop.jpg"
+const LOBBY_BACKDROP := "res://assets/lobby/dronachal_backdrop.jpg"
 # The backdrop photo was baked (tools/make_lobby_backdrop.gd) for exactly this
-# camera: same pitch + vertical FOV, ~1.6 m above the hangar floor. Keep them
+# camera: same pitch + vertical FOV, ~1.6 m above the ground. Keep them
 # in sync or the fighter stops "standing" on the photographed floor.
-const STAGE_CAM_POS := Vector3(0.0, 1.4, 4.2)
-const STAGE_CAM_PITCH := -9.0
+const STAGE_CAM_POS := Vector3(0.0, 1.6, 4.2)
+const STAGE_CAM_PITCH := -5.5
 const STAGE_CAM_FOV := 44.0
-const STAGE_FLOOR_Y := -0.21 # the hangar floor (bottom of the podium)
+const STAGE_FLOOR_Y := 0.0 # the photographed floor; feet and wheels sit on it
 
 var _hero_stage: Node3D = null # podium + fighter; slides aside for the drawer
 
 func _build_3d_lobby_stage() -> void:
-	# Real photographed hangar (Poly Haven "Hangar Interior", CC0) behind a
-	# transparent 3D layer: the fighter and the ride are composited onto it.
+	# Real photographed scrubland at golden hour (Poly Haven "Dikhololo Sunset",
+	# CC0) behind a transparent 3D layer: the Dronachal army gate, its memorial
+	# tank, the fighter and the ride are composited onto it.
 	var backdrop := TextureRect.new()
 	backdrop.texture = load(LOBBY_BACKDROP) as Texture2D
+	for a in OS.get_cmdline_user_args(): # dev: preview another baked backdrop
+		if a.begins_with("--lobby-backdrop="):
+			var img := Image.load_from_file(a.trim_prefix("--lobby-backdrop="))
+			if img and not img.is_empty():
+				backdrop.texture = ImageTexture.create_from_image(img)
 	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -1285,81 +1287,53 @@ func _build_3d_lobby_stage() -> void:
 	_preview_viewport.positional_shadow_atlas_size = 0
 	_preview_container.add_child(_preview_viewport)
 
-	# Light matched to the photo: soft daylight from the skylights and the
-	# open bay, neutral-warm, low contrast.
+	# Light matched to the photo: low golden-hour sun from behind the camera
+	# (left), cool sky fill, a faint backlight from the bright horizon.
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.74, 0.72, 0.68)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_color = Color(0.56, 0.6, 0.72)
+	env.ambient_light_energy = 0.7
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.05
 	we.environment = env
 	_preview_viewport.add_child(we)
 
-	var key_light := DirectionalLight3D.new() # skylights, high and slightly front-left
-	key_light.rotation_degrees = Vector3(-58.0, 24.0, 0.0)
-	key_light.light_energy = 1.25
-	key_light.light_color = Color(1.0, 0.96, 0.9)
-	key_light.light_specular = 0.35
+	var key_light := DirectionalLight3D.new() # the setting sun
+	key_light.rotation_degrees = Vector3(-14.0, -32.0, 0.0)
+	key_light.light_energy = 1.45
+	key_light.light_color = Color(1.0, 0.79, 0.56)
+	key_light.light_specular = 0.4
 	key_light.shadow_enabled = false
 	_preview_viewport.add_child(key_light)
 
-	var bay_rim := DirectionalLight3D.new() # bright bay / back wall: separating rim light
-	bay_rim.rotation_degrees = Vector3(-18.0, 160.0, 0.0)
-	bay_rim.light_energy = 0.9
-	bay_rim.light_color = Color(1.0, 0.97, 0.92)
+	var bay_rim := DirectionalLight3D.new() # bright western sky behind the set
+	bay_rim.rotation_degrees = Vector3(-10.0, 165.0, 0.0)
+	bay_rim.light_energy = 0.4
+	bay_rim.light_color = Color(0.85, 0.82, 0.95)
 	bay_rim.shadow_enabled = false
-	bay_rim.light_specular = 0.0 # it faces the camera: specular would glare off the podium tops
+	bay_rim.light_specular = 0.0 # faces the camera: no glare
 	_preview_viewport.add_child(bay_rim)
 
 	var fill := OmniLight3D.new() # soft front fill so faces aren't flat
 	fill.position = Vector3(-1.2, 1.8, 3.0)
 	fill.light_color = Color(0.92, 0.94, 1.0)
-	fill.light_energy = 0.55
+	fill.light_energy = 0.4
 	fill.omni_range = 8.0
 	_preview_viewport.add_child(fill)
 
-	# Fighter podium: a low satin-black display plinth with a fine brass edge.
+	_build_dronachal_set(_preview_viewport)
+
+	# The fighter stands straight on the photographed floor (no podium).
 	_hero_stage = Node3D.new()
 	_preview_viewport.add_child(_hero_stage)
-	_add_contact_shadow(_hero_stage, 1.9)
-	var base_dais := MeshInstance3D.new()
-	var bd_m := CylinderMesh.new()
-	bd_m.top_radius = 1.12
-	bd_m.bottom_radius = 1.16
-	bd_m.height = 0.14
-	bd_m.radial_segments = 48
-	base_dais.mesh = bd_m
-	base_dais.position = Vector3(0.0, -0.14, 0.0)
-	base_dais.material_override = Characters._mat(Color(0.05, 0.052, 0.058), 0.08, 0.62)
-	_hero_stage.add_child(base_dais)
-	var top_dais := MeshInstance3D.new()
-	var td_m := CylinderMesh.new()
-	td_m.top_radius = 1.0
-	td_m.bottom_radius = 1.02
-	td_m.height = 0.07
-	td_m.radial_segments = 48
-	top_dais.mesh = td_m
-	top_dais.position = Vector3(0.0, -0.035, 0.0)
-	top_dais.material_override = Characters._mat(Color(0.075, 0.078, 0.085), 0.05, 0.72)
-	_hero_stage.add_child(top_dais)
-	var gold_ring := MeshInstance3D.new()
-	var gr_m := TorusMesh.new()
-	gr_m.inner_radius = 1.0
-	gr_m.outer_radius = 1.018
-	gr_m.rings = 64
-	gr_m.ring_segments = 6
-	gold_ring.mesh = gr_m
-	gold_ring.position = Vector3(0.0, -0.002, 0.0)
-	gold_ring.material_override = Characters._mat(Color(0.78, 0.6, 0.28), 0.8, 0.3)
-	_hero_stage.add_child(gold_ring)
+	_add_contact_shadow(_hero_stage, 0.85, 0.7)
 
-	# The garage ride, parked on the hangar floor to the right.
+	# The garage ride, parked on the ground to the right.
 	_preview_vehicle_root = Node3D.new()
-	_preview_vehicle_root.position = Vector3(3.4, 0.0, -3.6)
-	_preview_vehicle_root.rotation.y = -0.6
+	_preview_vehicle_root.position = Vector3(-3.5, 0.0, -3.4)
+	_preview_vehicle_root.rotation.y = 0.65
 	_preview_viewport.add_child(_preview_vehicle_root)
 	_rebuild_preview_vehicle()
 
@@ -1372,6 +1346,198 @@ func _build_3d_lobby_stage() -> void:
 	_preview_cam.rotation_degrees = Vector3(STAGE_CAM_PITCH, 0.0, 0.0)
 	_preview_cam.fov = STAGE_CAM_FOV
 	_preview_viewport.add_child(_preview_cam)
+
+# ---------------- Dronachal set (lobby backdrop props) ----------------
+# Bhopal's army cantonment at Neori Hills: an entrance gate in the classic
+# Indian Army style (cream + maroon, gold lettering) and a T-55-style battle
+# tank on a memorial plinth. Built from primitives with matte, weathered
+# materials so it sits naturally in the photographed scrubland.
+static func _set_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+static func _set_cyl(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO, segs := 16) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = r
+	c.bottom_radius = r
+	c.height = h
+	c.radial_segments = segs
+	mi.mesh = c
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+static func _flag(parent: Node3D, pos: Vector3, pole_h: float) -> void:
+	var steel := Characters._mat(Color(0.75, 0.75, 0.74), 0.6, 0.35)
+	_set_cyl(parent, 0.05, pole_h, pos + Vector3(0, pole_h * 0.5, 0), steel, Vector3.ZERO, 8)
+	_set_cyl(parent, 0.09, 0.12, pos + Vector3(0, pole_h + 0.06, 0), Characters._mat(Color(0.8, 0.65, 0.3), 0.7, 0.3), Vector3.ZERO, 10)
+	# Tricolour, 3:2, gently kinked as if in a breeze.
+	var w := 1.8
+	var band := w / 3.0 * 2.0 / 3.0 * 1.5
+	var cols := [Color(1.0, 0.6, 0.2), Color(0.96, 0.96, 0.94), Color(0.07, 0.53, 0.03)]
+	for i in 3:
+		var y: float = pos.y + pole_h - 0.25 - band * (float(i) + 0.5)
+		for seg in 2:
+			var sx: float = pos.x + 0.05 + w * 0.25 + w * 0.5 * float(seg)
+			var zk: float = 0.06 if seg == 1 else 0.0
+			_set_box(parent, Vector3(w * 0.5, band, 0.02), Vector3(sx, y, pos.z + zk), Characters._mat(cols[i], 0.0, 0.85), Vector3(0, -8.0 if seg == 1 else 4.0, 0))
+	var chakra := MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 0.11
+	t.outer_radius = 0.135
+	t.rings = 24
+	t.ring_segments = 6
+	chakra.mesh = t
+	chakra.rotation_degrees = Vector3(90, 0, 0)
+	chakra.position = Vector3(pos.x + 0.05 + w * 0.5, pos.y + pole_h - 0.25 - band * 1.5, pos.z + 0.03)
+	chakra.material_override = Characters._mat(Color(0.0, 0.0, 0.5), 0.0, 0.8)
+	parent.add_child(chakra)
+
+func _build_dronachal_set(vp: Node) -> void:
+	var cream := Characters._mat(Color(0.86, 0.80, 0.68), 0.0, 0.9)
+	var maroon := Characters._mat(Color(0.42, 0.09, 0.08), 0.0, 0.8)
+	var gold := Characters._mat(Color(0.86, 0.66, 0.26), 0.75, 0.35)
+	var concrete := Characters._mat(Color(0.60, 0.58, 0.54), 0.0, 0.95)
+	var white := Characters._mat(Color(0.93, 0.93, 0.9), 0.0, 0.85)
+	var red := Characters._mat(Color(0.78, 0.1, 0.08), 0.0, 0.7)
+
+	# --- Entrance gate (left of the fighter, across the red-earth track) ---
+	var gate := Node3D.new()
+	gate.position = Vector3(-1.2, 0.0, -24.0)
+	gate.rotation_degrees = Vector3(0, 3, 0)
+	vp.add_child(gate)
+	var shadow_g := Node3D.new()
+	shadow_g.scale = Vector3(6.5, 1.0, 1.6)
+	gate.add_child(shadow_g)
+	_add_contact_shadow(shadow_g, 1.0, 0.55)
+	var span := 8.4
+	for side in [-1.0, 1.0]:
+		var px: float = side * span * 0.5
+		_set_box(gate, Vector3(1.4, 0.6, 1.4), Vector3(px, 0.3, 0), maroon)          # plinth band
+		_set_box(gate, Vector3(1.2, 4.6, 1.2), Vector3(px, 2.9, 0), cream)           # pillar
+		_set_box(gate, Vector3(1.4, 0.25, 1.4), Vector3(px, 5.3, 0), maroon)         # cap
+		_set_box(gate, Vector3(0.7, 0.45, 0.7), Vector3(px, 5.65, 0), cream)         # finial base
+		_set_cyl(gate, 0.2, 0.5, Vector3(px, 6.1, 0), gold, Vector3.ZERO, 12)        # brass finial
+		# Boundary wall running off to each side.
+		_set_box(gate, Vector3(14.0, 1.9, 0.4), Vector3(px + side * 7.6, 0.95, 0.2), cream)
+		_set_box(gate, Vector3(14.0, 0.18, 0.5), Vector3(px + side * 7.6, 1.95, 0.2), maroon)
+	# Overhead beam with the name board.
+	_set_box(gate, Vector3(span + 1.2, 1.0, 1.0), Vector3(0, 4.55, 0), cream)
+	_set_box(gate, Vector3(span + 1.3, 0.14, 1.1), Vector3(0, 4.0, 0), maroon)
+	_set_box(gate, Vector3(span + 1.3, 0.14, 1.1), Vector3(0, 5.1, 0), maroon)
+	_set_box(gate, Vector3(span - 1.0, 0.72, 0.08), Vector3(0, 4.55, 0.52), maroon)
+	var name_lbl := Label3D.new()
+	name_lbl.text = "DRONACHAL"
+	name_lbl.font_size = 120
+	name_lbl.outline_size = 0
+	name_lbl.pixel_size = 0.0045
+	name_lbl.modulate = Color(0.95, 0.76, 0.32)
+	name_lbl.position = Vector3(0, 4.55, 0.57)
+	name_lbl.shaded = true
+	gate.add_child(name_lbl)
+	# Chakra emblem over the arch.
+	var emb := Node3D.new()
+	emb.position = Vector3(0, 5.75, 0.1)
+	gate.add_child(emb)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.52
+	tm.outer_radius = 0.64
+	tm.rings = 32
+	tm.ring_segments = 8
+	ring.mesh = tm
+	ring.rotation_degrees = Vector3(90, 0, 0)
+	ring.material_override = gold
+	emb.add_child(ring)
+	for k in 8:
+		_set_box(emb, Vector3(0.06, 1.04, 0.06), Vector3.ZERO, gold, Vector3(0, 0, k * 22.5))
+	_set_box(emb, Vector3(0.5, 0.4, 0.5), Vector3(0, -0.62, 0), cream)
+	# Red-white boom barrier across the opening + sentry post.
+	_set_box(gate, Vector3(0.35, 1.1, 0.35), Vector3(-span * 0.5 + 1.0, 0.55, 1.2), white)
+	for s in 12:
+		_set_box(gate, Vector3(0.55, 0.12, 0.12), Vector3(-span * 0.5 + 1.25 + s * 0.55, 1.05, 1.2), red if s % 2 == 0 else white)
+	var post := Node3D.new()
+	post.position = Vector3(span * 0.5 + 1.6, 0, 1.6)
+	gate.add_child(post)
+	_add_contact_shadow(post, 1.1, 0.5)
+	_set_box(post, Vector3(1.3, 2.3, 1.3), Vector3(0, 1.15, 0), white)
+	_set_box(post, Vector3(1.6, 0.16, 1.6), Vector3(0, 2.38, 0), maroon)
+	_set_box(post, Vector3(0.7, 0.6, 0.05), Vector3(0, 1.5, 0.66), Characters._mat(Color(0.08, 0.09, 0.1), 0.2, 0.3))
+	for side in [-1.0, 1.0]:
+		_flag(gate, Vector3(side * (span * 0.5 + 2.6) - 0.9, 0.0, 0.6), 8.0)
+
+	# --- Memorial tank on its plinth (right of the gate) ---
+	var plinth := Node3D.new()
+	plinth.position = Vector3(7.2, 0.0, -13.5)
+	plinth.rotation_degrees = Vector3(0, -38, 0)
+	vp.add_child(plinth)
+	var shadow_p := Node3D.new()
+	shadow_p.scale = Vector3(4.6, 1.0, 3.0)
+	plinth.add_child(shadow_p)
+	_add_contact_shadow(shadow_p, 1.0, 0.6)
+	_set_box(plinth, Vector3(7.4, 0.9, 4.4), Vector3(0, 0.45, 0), concrete)
+	_set_box(plinth, Vector3(7.6, 0.12, 4.6), Vector3(0, 0.96, 0), maroon)
+	_set_box(plinth, Vector3(1.6, 0.5, 0.05), Vector3(0, 0.45, 2.23), Characters._mat(Color(0.62, 0.48, 0.2), 0.8, 0.35))
+	var tank := Node3D.new()
+	tank.position = Vector3(0, 1.02, 0)
+	tank.rotation_degrees = Vector3(0, 162, 0) # three-quarter view, gun across the frame
+	plinth.add_child(tank)
+	_build_tank(tank)
+
+# T-55-style main battle tank, ~6.2 m hull, olive drab. Front = -Z.
+static func _build_tank(t: Node3D) -> void:
+	var olive := Characters._mat(Color(0.27, 0.29, 0.19), 0.12, 0.78)
+	var olive_dk := Characters._mat(Color(0.19, 0.2, 0.14), 0.1, 0.82)
+	var track := Characters._mat(Color(0.11, 0.105, 0.1), 0.35, 0.7)
+	var steel := Characters._mat(Color(0.3, 0.31, 0.29), 0.5, 0.5)
+	for side in [-1.0, 1.0]:
+		var x: float = side * 1.32
+		_set_box(t, Vector3(0.62, 0.78, 5.9), Vector3(x, 0.42, 0), track)              # track run
+		for k in 5:
+			_set_cyl(t, 0.4, 0.56, Vector3(x + side * 0.04, 0.42, -2.0 + k * 1.0), olive_dk, Vector3(0, 0, 90), 14)
+			_set_cyl(t, 0.13, 0.6, Vector3(x + side * 0.05, 0.42, -2.0 + k * 1.0), steel, Vector3(0, 0, 90), 8)
+		_set_cyl(t, 0.3, 0.5, Vector3(x, 0.55, -2.85), olive_dk, Vector3(0, 0, 90), 12)   # idler
+		_set_cyl(t, 0.32, 0.5, Vector3(x, 0.55, 2.85), steel, Vector3(0, 0, 90), 12)      # drive sprocket
+		_set_box(t, Vector3(0.66, 0.06, 6.1), Vector3(x, 0.86, 0), olive)               # fender
+		# Stowage boxes and fuel drums on the fenders.
+		_set_box(t, Vector3(0.5, 0.32, 1.1), Vector3(x, 1.05, 0.9), olive_dk)
+		_set_cyl(t, 0.22, 0.75, Vector3(x, 1.12, 2.3), olive, Vector3(90, 0, 0), 12)
+	_set_box(t, Vector3(2.05, 0.55, 5.8), Vector3(0, 0.62, 0), olive)                  # lower hull
+	_set_box(t, Vector3(3.2, 0.3, 4.6), Vector3(0, 1.0, 0.35), olive)                  # deck
+	_set_box(t, Vector3(3.2, 0.3, 1.5), Vector3(0, 0.78, -2.55), olive, Vector3(-24, 0, 0)) # glacis
+	_set_box(t, Vector3(2.6, 0.1, 1.2), Vector3(0, 1.18, 2.0), olive_dk)               # engine deck grille
+	# Dome turret, gun and fittings.
+	var turret := MeshInstance3D.new()
+	var dome := SphereMesh.new()
+	dome.radius = 1.12
+	dome.height = 1.05
+	dome.radial_segments = 28
+	dome.rings = 12
+	dome.is_hemisphere = true
+	turret.mesh = dome
+	turret.position = Vector3(0, 1.15, -0.25)
+	turret.scale = Vector3(1.0, 1.0, 1.08)
+	turret.material_override = olive
+	t.add_child(turret)
+	_set_cyl(t, 0.42, 0.3, Vector3(0, 1.22, -1.15), olive_dk, Vector3(80, 0, 0), 14)   # mantlet
+	_set_cyl(t, 0.075, 4.3, Vector3(0, 1.5, -3.45), olive, Vector3(84, 0, 0), 12)     # 100 mm barrel
+	_set_cyl(t, 0.12, 0.5, Vector3(0, 1.38, -2.3), olive_dk, Vector3(84, 0, 0), 12)   # fume extractor
+	_set_cyl(t, 0.27, 0.22, Vector3(0.45, 1.78, 0.05), olive_dk, Vector3.ZERO, 12)    # commander cupola
+	_set_cyl(t, 0.22, 0.16, Vector3(-0.45, 1.74, 0.15), olive_dk, Vector3.ZERO, 12)   # loader hatch
+	_set_cyl(t, 0.025, 1.6, Vector3(-0.7, 2.4, 0.6), steel, Vector3(10, 0, 0), 6)     # antenna
+	_set_box(t, Vector3(0.22, 0.2, 0.3), Vector3(0.35, 1.6, -0.95), steel)            # searchlight
 
 # Soft contact shadow on the photographed floor, so 3D objects sit in it.
 static func _add_contact_shadow(parent: Node3D, radius: float, strength: float = 0.62) -> void:
@@ -1404,35 +1570,15 @@ func _rebuild_preview_vehicle() -> void:
 	for ch in _preview_vehicle_root.get_children():
 		_preview_vehicle_root.remove_child(ch)
 		ch.queue_free()
-	var dais := MeshInstance3D.new()
-	var dm := CylinderMesh.new()
-	dm.top_radius = 2.15
-	dm.bottom_radius = 2.3
-	dm.height = 0.12
-	dm.radial_segments = 40
-	dais.mesh = dm
-	dais.position = Vector3(0.0, -0.14, 0.0)
-	dais.material_override = Characters._mat(Color(0.05, 0.052, 0.058), 0.08, 0.62)
-	_preview_vehicle_root.add_child(dais)
-	_add_contact_shadow(_preview_vehicle_root, 3.2, 0.55)
-	var rim := MeshInstance3D.new()
-	var rm := TorusMesh.new()
-	rm.inner_radius = 2.15
-	rm.outer_radius = 2.17
-	rm.rings = 64
-	rm.ring_segments = 6
-	rim.mesh = rm
-	rim.position = Vector3(0.0, -0.08, 0.0)
-	rim.material_override = Characters._mat(Color(0.78, 0.6, 0.28), 0.8, 0.3)
-	_preview_vehicle_root.add_child(rim)
-	var spin := Node3D.new() # turns slowly (see _process)
+	_add_contact_shadow(_preview_vehicle_root, 2.6, 0.6)
+	var spin := Node3D.new() # parked; kept as a node so the ride can be re-posed
 	spin.name = "Spin"
 	_preview_vehicle_root.add_child(spin)
 	var veh := BhopalVehicle.new()
 	veh.vehicle_variant = selected_vehicle_id
 	veh.showcase = true
 	if selected_vehicle_id == "boat":
-		veh.position.y = 0.2 # hull rests on the dais, not in it
+		veh.position.y = 0.2 # hull rests on the floor, not in it
 	spin.add_child(veh)
 
 func _rebuild_preview_character() -> void:

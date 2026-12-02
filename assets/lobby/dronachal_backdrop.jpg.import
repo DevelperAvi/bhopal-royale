@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://jpmtpek8ajh4"
-path="res://.godot/imported/hangar_backdrop.jpg-519ed601ebd0abe051dc76167d814b58.ctex"
+uid="uid://bpbb6cxy1yf2j"
+path="res://.godot/imported/dronachal_backdrop.jpg-95bf1741be013599e1544175f436bf4e.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/lobby/hangar_backdrop.jpg"
-dest_files=["res://.godot/imported/hangar_backdrop.jpg-519ed601ebd0abe051dc76167d814b58.ctex"]
+source_file="res://assets/lobby/dronachal_backdrop.jpg"
+dest_files=["res://.godot/imported/dronachal_backdrop.jpg-95bf1741be013599e1544175f436bf4e.ctex"]
 
 [params]
 
