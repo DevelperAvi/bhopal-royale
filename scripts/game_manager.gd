@@ -1468,13 +1468,21 @@ func _run_benchmark() -> void:
 	if p.has_method("force_eject_from_plane"):
 		p.force_eject_from_plane()
 	# Stand on open ground (a street) nearest BENCH_SPOT, not inside a block.
-	var spot := get_safe_spawn_position(BENCH_SPOT.x, BENCH_SPOT.z, true)
+	# user://bench_spot ("x z yaw") benches another area, e.g. a map zone.
+	var bench_spot := BENCH_SPOT
+	var bench_yaw := BENCH_YAW
+	if FileAccess.file_exists("user://bench_spot"):
+		var parts := FileAccess.get_file_as_string("user://bench_spot").strip_edges().split(" ", false)
+		if parts.size() >= 3:
+			bench_spot = Vector3(float(parts[0]), 0.0, float(parts[1]))
+			bench_yaw = float(parts[2])
+	var spot := get_safe_spawn_position(bench_spot.x, bench_spot.z, true)
 	var ss := get_viewport().world_3d.direct_space_state
 	for r in range(0, 60, 3):
 		var found := false
 		for k in 12:
 			var a := TAU * float(k) / 12.0
-			var q := Vector3(BENCH_SPOT.x + cos(a) * r, 0, BENCH_SPOT.z + sin(a) * r)
+			var q := Vector3(bench_spot.x + cos(a) * r, 0, bench_spot.z + sin(a) * r)
 			var hit := ss.intersect_ray(PhysicsRayQueryParameters3D.create(q + Vector3(0, 60, 0), q - Vector3(0, 2, 0)))
 			if not hit.is_empty() and (hit["position"] as Vector3).y < 0.3:
 				spot = (hit["position"] as Vector3) + Vector3(0, 0.25, 0)
@@ -1484,7 +1492,7 @@ func _run_benchmark() -> void:
 			break
 	p.global_position = spot + Vector3(0, 0.3, 0)
 	p.velocity = Vector3.ZERO
-	p.rotation.y = BENCH_YAW
+	p.rotation.y = bench_yaw
 	# Keep the run steady: no zone damage, bots hold their current behaviour.
 	shrink_interval = 9999.0
 	safe_zone_radius = 99999.0
