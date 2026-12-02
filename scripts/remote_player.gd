@@ -48,7 +48,9 @@ func set_team(mate: bool) -> void:
 		elif hitbox.is_in_group("teammate_hitbox"):
 			hitbox.remove_from_group("teammate_hitbox")
 	if _label:
-		_label.modulate = Color(0.45, 1.0, 0.55) if mate else Color(1.0, 0.45, 0.4)
+		# Only teammates get a name tag; an enemy tag gives their position away.
+		_label.visible = mate
+		_label.modulate = Color(0.45, 1.0, 0.55)
 		_label.no_depth_test = mate
 
 func get_weapon() -> String:
@@ -85,6 +87,7 @@ func setup(p_name: String, char_id: String, p_id: int = 0) -> void:
 	_label.no_depth_test = true
 	_label.fixed_size = true
 	_label.pixel_size = 0.0009
+	_label.visible = false # shown by set_team() for teammates only
 	add_child(_label)
 	visible = false
 
@@ -122,7 +125,7 @@ func _process(delta: float) -> void:
 	var mstate: int = int(b[5])
 	var flags: int = int(b[6])
 	_model.visible = mstate != 0 # still inside the drop plane
-	_label.visible = mstate != 0
+	_label.visible = mstate != 0 and is_teammate
 	if _hit_shape.disabled != (mstate == 0):
 		_hit_shape.disabled = mstate == 0
 	_set_stance(2 if (flags & 2) != 0 else (1 if (flags & 1) != 0 else 0))
