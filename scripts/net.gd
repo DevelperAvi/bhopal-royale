@@ -1,15 +1,16 @@
 extends Node
 class_name NetSession
-# LAN multiplayer, phase 1 (autoload "Net" — same node path on every peer).
+# Multiplayer session (autoload "Net" — same node path on every peer).
 #
-#   Host (listen server): Net.host()      -> ENet server on PORT
-#   Client:               Net.join(ip)    -> connects to the host
+#   Same Wi-Fi:  Net.host() / Net.join(ip)          -> ENet on PORT
+#   Internet:    Net.host_online() / join_online(id) -> relayed by the Nakama
+#                server (NakamaMultiplayerBridge); friends use a short code.
+# Both give the same Godot multiplayer API, so everything below is shared.
 #
-# Each peer simulates its OWN player and sends a compact state 20x/s
-# (unreliable); everyone shows the others as RemotePlayer avatars with
-# interpolation. The host starts the match for all with a shared seed, so
-# zone, drop plane and loot positions match. Bots and vehicles are not
-# synced yet (phase 2), so LAN matches run without them.
+# Each peer simulates its OWN player and sends a compact state 20x/s;
+# everyone shows the others as RemotePlayer avatars with interpolation. The
+# host starts the match for all with a shared seed, so zone, drop plane and
+# loot positions match, and runs the bots for everyone.
 
 signal status_changed(text: String)
 signal peers_changed(count: int)
@@ -111,13 +112,15 @@ func _rpc_mode(ts: int) -> void:
 		_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
 
 func _host_status() -> String:
+	if is_online_session():
+		var c := ("code %s" % online_code) if online_code != "" else "making invite code…"
+		return "HOSTING ONLINE  •  %s  •  %s  •  players: %d" % [c, mode_text(), peer_count()]
 	var where := "local %s" % local_ip()
 	if public_ip != "":
 		where += "  •  ONLINE %s" % public_ip
 	return "HOSTING  %s  •  %s  •  players: %d" % [where, mode_text(), peer_count()]
 
-# Internet play: friends outside the Wi-Fi join with the host's public IP.
-# The host's router must forward UDP PORT to this device for that to work.
+# Shown in the LAN host status; internet play goes through host_online().
 var public_ip := ""
 var _ip_req: HTTPRequest = null
 
@@ -172,11 +175,108 @@ func host() -> bool:
 	_fetch_public_ip()
 	return true
 
+# ---------------- online (relayed through Nakama) ----------------
+# Internet matches don't need any tunnel on the host: every packet travels
+# over each player's Nakama websocket and the server relays it. The host
+# creates a Nakama match; friends join it by match id (via invite / code).
+var _bridge = null                  # NakamaMultiplayerBridge while online
+var online_match_id := ""
+var online_code := ""               # short code friends type to join
+var _join_timeout := -1.0
+const ONLINE_JOIN_TIMEOUT := 12.0
+
+func is_online_session() -> bool:
+	return _bridge != null
+
+func _online_node() -> Node:
+	return get_node_or_null("/root/Online")
+
+func _new_bridge() -> bool:
+	var O := _online_node()
+	if O == null or not O.logged_in():
+		_set_status("Sign in first to play online")
+		return false
+	if not O.online():
+		await O.ensure_socket()
+	if not O.online():
+		_set_status("Can't reach the game server — check your internet")
+		return false
+	_bridge = NakamaMultiplayerBridge.new(O.socket)
+	_bridge.match_join_error.connect(func(ex):
+		_set_status("Online: %s" % str(ex.message if ex else "error"))
+		leave())
+	multiplayer.multiplayer_peer = _bridge.multiplayer_peer
+	return true
+
+func host_online() -> bool:
+	leave()
+	_set_status("Creating online match…")
+	if not await _new_bridge():
+		return false
+	var br = _bridge
+	await br.create_match()
+	if _bridge != br or br.match_state != NakamaMultiplayerBridge.MatchState.CONNECTED:
+		if _bridge == br:
+			_set_status("Could not create online match")
+			leave()
+		return false
+	mode = Mode.HOST
+	online_match_id = br.match_id
+	infos[1] = _my_info()
+	peers_changed.emit(peer_count())
+	_set_status(_host_status())
+	var O := _online_node()
+	if O:
+		var code: String = await O.create_invite_code(online_match_id)
+		if _bridge == br and code != "":
+			online_code = code
+			_set_status(_host_status())
+	return true
+
+func join_online(match_id: String) -> bool:
+	leave()
+	if match_id.strip_edges() == "":
+		_set_status("Match not found")
+		return false
+	_set_status("Connecting to online match…")
+	if not await _new_bridge():
+		return false
+	mode = Mode.CLIENT
+	online_match_id = match_id
+	_join_timeout = ONLINE_JOIN_TIMEOUT
+	_bridge.join_match(match_id) # finishes via connected_to_server
+	return true
+
+# Join by short invite code (online) — or by IP / host:port (same Wi-Fi).
+func join_any(text: String) -> void:
+	var t := text.strip_edges()
+	if t == "":
+		return
+	if _looks_like_code(t):
+		var O := _online_node()
+		if O == null:
+			return
+		_set_status("Looking up code %s…" % t.to_upper())
+		var mid: String = await O.resolve_invite_code(t)
+		if mid == "":
+			_set_status("Code %s not found — ask your friend for a new one" % t.to_upper())
+			return
+		await join_online(mid)
+	else:
+		join(t)
+
+static func _looks_like_code(t: String) -> bool:
+	if t.length() < 4 or t.length() > 8:
+		return false
+	for ch in t:
+		if not ((ch >= "0" and ch <= "9") or (ch.to_upper() >= "A" and ch.to_upper() <= "Z")):
+			return false
+	return not t.is_valid_int() # a bare number is never a code
+
 func join(ip: String) -> bool:
 	leave()
-	# Accept "host", "host:port" or "host port". A tunnel (e.g. playit.gg)
-	# hands out a public host and its own port, so friends outside the LAN
-	# paste the whole address; a bare host keeps the default PORT.
+	# Same-Wi-Fi join. Accepts "host", "host:port" or "host port"; a bare
+	# host keeps the default PORT. (Internet matches use join_online.)
 	var addr := ip.strip_edges().replace(" ", ":")
 	var host_part := addr
 	var port_part := PORT
@@ -197,10 +297,18 @@ func join(ip: String) -> bool:
 	return true
 
 func leave() -> void:
-	if multiplayer.multiplayer_peer and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
+	mode = Mode.OFFLINE # first, so disconnect events during teardown are ignored
+	_join_timeout = -1.0
+	var br = _bridge
+	_bridge = null
+	online_match_id = ""
+	online_code = ""
+	if br:
+		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new() # detach before its cleanup fires
+		br.leave()
+	elif multiplayer.multiplayer_peer and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	mode = Mode.OFFLINE
 	in_match = false
 	_started = false
 	_auto_start_t = -1.0
@@ -239,6 +347,9 @@ func _set_status(t: String) -> void:
 
 # ---------------- connection events ----------------
 func _on_connected() -> void:
+	if mode != Mode.CLIENT:
+		return # a relayed host also flips to "connected"; only joiners say hello
+	_join_timeout = -1.0
 	infos[multiplayer.get_unique_id()] = _my_info()
 	_rpc_hello.rpc_id(1, _my_info())
 	_set_status("JOINED host  •  %s  •  waiting for host to start" % mode_text())
@@ -260,6 +371,17 @@ func _on_peer_connected(id: int) -> void:
 			_auto_start_t = 6.0 # debug: hands-free LAN test, counted from the latest join
 
 func _on_peer_disconnected(id: int) -> void:
+	if mode == Mode.OFFLINE:
+		return
+	if id == 1 and mode == Mode.CLIENT and is_online_session():
+		# Relayed matches have no "server" connection to drop: the host
+		# leaving the Nakama match is how we learn they are gone.
+		(func():
+			if in_match:
+				_rpc_abort()
+			leave()
+			_set_status("Host left the game")).call_deferred()
+		return
 	if is_host():
 		for vid in _veh_owners.keys(): # free anything they were driving
 			if int(_veh_owners[vid]) == id:
@@ -627,6 +749,11 @@ func _rpc_bot_states(batch: Array) -> void:
 
 # ---------------- state sync ----------------
 func _process(delta: float) -> void:
+	if _join_timeout > 0.0:
+		_join_timeout -= delta
+		if _join_timeout <= 0.0:
+			leave()
+			_set_status("Could not reach host — match ended or code is old")
 	if _auto_start_t > 0.0:
 		_auto_start_t -= delta
 		if _auto_start_t <= 0.0:

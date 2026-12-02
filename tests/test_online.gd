@@ -21,7 +21,7 @@ func _run() -> void:
 
 	var sa = await client.authenticate_email_async(ua + "@bhopalroyale.local", "pass1234", ua, true)
 	_check("auth A", sa)
-	# Prove the realtime socket (wss) works through the tunnel too.
+	# Prove the realtime socket connects.
 	var sock = nak.create_socket_from(client)
 	var sr = await sock.connect_async(sa, true)
 	if sr != null and sr.has_method("is_exception") and sr.is_exception():
@@ -48,15 +48,15 @@ func _run() -> void:
 
 	# A invites B via the server RPC (needs B's user id).
 	var bid := str(sb.user_id)
-	var payload := JSON.stringify({"user_id": bid, "address": "woody-unfold.tun.ply.gg:65142", "from": ua})
+	var payload := JSON.stringify({"user_id": bid, "match_id": "test-match-id.", "from": ua})
 	var rpc = await client.rpc_async(sa, "invite_send", payload)
 	if rpc.is_exception():
 		print("FAIL invite rpc: ", rpc.get_exception().message)
 	else:
 		print("OK invite rpc -> ", rpc.payload)
 
-	# Short invite code: create then resolve back to the address.
-	var cc = await client.rpc_async(sa, "code_create", JSON.stringify({"address": "woody-unfold.tun.ply.gg:65142"}))
+	# Short invite code: create then resolve back to the match id.
+	var cc = await client.rpc_async(sa, "code_create", JSON.stringify({"match_id": "test-match-id."}))
 	if cc.is_exception():
 		print("FAIL code_create: ", cc.get_exception().message)
 	else:
@@ -66,7 +66,7 @@ func _run() -> void:
 		if cr.is_exception():
 			print("FAIL code_resolve: ", cr.get_exception().message)
 		else:
-			print("OK code_resolve -> ", str(JSON.parse_string(cr.payload).get("address", "")))
+			print("OK code_resolve -> ", str(JSON.parse_string(cr.payload).get("match_id", "")))
 
 	print("INTEGRATION DONE")
 	quit()

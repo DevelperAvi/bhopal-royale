@@ -2,9 +2,9 @@
 #
 #   cd server && docker compose up -d
 #
-# Nakama gives us accounts, friends, presence and party invites. The game's
-# actual gunfire still flows peer-to-peer through the host's playit tunnel;
-# Nakama only handles who-is-who, friendships and "join my match" invites.
+# Nakama gives us accounts, friends, presence and party invites, and it
+# relays every online match (any phone can host). Reached from the internet
+# through a fixed playit.gg TCP tunnel -> 127.0.0.1:7350 on this PC.
 #
 # Dev runs here on your PC. To let friends play when this PC is off, run the
 # same compose on a cheap VPS and point the game's NAKAMA_HOST at it.
@@ -43,6 +43,10 @@ services:
         --database.address nakama:localdev_change_me@postgres:5432/nakama
         --socket.server_key "bhopalroyale_serverkey_change_me"
         --session.token_expiry_sec 604800
+        --socket.max_message_size_bytes 65536
+        --socket.outgoing_queue_size 1024
+        --socket.read_buffer_size_bytes 65536
+        --socket.write_buffer_size_bytes 65536
         --console.username admin
         --console.password localdev_change_me
     ports:

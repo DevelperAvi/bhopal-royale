@@ -44,6 +44,8 @@ services:
         --name bhopal_nakama
         --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama
         --socket.server_key "${NAKAMA_SERVER_KEY}"
+        --socket.max_message_size_bytes 65536
+        --socket.outgoing_queue_size 1024
         --session.token_expiry_sec 604800
         --console.username "${NAKAMA_CONSOLE_USER}"
         --console.password "${NAKAMA_CONSOLE_PASSWORD}"

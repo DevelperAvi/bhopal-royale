@@ -2,25 +2,24 @@ extends Node
 # Online account + friends backend (Nakama), autoload "Online".
 #
 # Handles identity only: register / login, a friends list with online
-# presence, and "join my match" invites. The actual gameplay still flows
-# peer-to-peer through the host's playit tunnel — an invite simply carries
-# that tunnel address to a friend, who connects to it like any other join.
+# presence, and "join my match" invites. Online matches are also relayed
+# through this server (NetSession + NakamaMultiplayerBridge), so any phone
+# can host: an invite / short code just carries the Nakama match id.
 #
-# Dev server runs on your PC (HOST below). To let friends play when your PC
-# is off, run server/docker-compose.yml on a VPS and set HOST to its address.
+# The server runs in Docker on the PC and is reached through a fixed playit
+# TCP tunnel (HOST/PORT below). Test against a local server with the
+# command-line flag  --nakama=127.0.0.1:7350
 
 signal auth_changed(logged_in: bool)
 signal friends_changed()
-signal invite_received(from_name: String, address: String)
+signal invite_received(from_name: String, match_id: String)
 signal notice(message: String)       # human-readable status / errors
 
 const SERVER_KEY := "bhopalroyale_serverkey_change_me"
-# Cloudflare quick tunnel to the local Nakama (free HTTPS, no VPS). This URL
-# changes each time cloudflared restarts — update it here and rebuild, or make
-# it permanent later with a Cloudflare account + domain (see server/DEPLOY.md).
-const HOST := "walking-manchester-tooth-headset.trycloudflare.com"
-const PORT := 443
-const SCHEME := "https"
+# playit.gg TCP tunnel -> 127.0.0.1:7350 on the PC (address never changes).
+const HOST := "PLAYIT_HOST_HERE"
+const PORT := 0
+const SCHEME := "http"
 const EMAIL_DOMAIN := "@bhopalroyale.local"  # username -> synthetic email
 const INVITE_CODE := 1001
 const SESSION_PATH := "user://session.dat"
@@ -30,12 +29,20 @@ var client = null                     # NakamaClient
 var session = null                    # NakamaSession
 var socket = null                     # NakamaSocket
 var username := ""
-var my_tunnel := ""                   # host address I share when inviting
 
 func _ready() -> void:
 	var nak := get_node_or_null("/root/Nakama")
 	if nak:
-		client = nak.create_client(SERVER_KEY, HOST, PORT, SCHEME)
+		var h := HOST
+		var p := PORT
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--nakama="): # test: point at another server
+				var hp := a.trim_prefix("--nakama=").split(":")
+				h = hp[0]
+				if hp.size() > 1:
+					p = int(hp[1])
+		# Log errors only: debug level prints login tokens to the device log.
+		client = nak.create_client(SERVER_KEY, h, p, SCHEME, 10, NakamaLogger.LOG_LEVEL.ERROR)
 	_try_restore_session.call_deferred()
 
 # Stay logged in: reload the saved token on launch, refreshing it if the
@@ -110,10 +117,17 @@ func login(user: String, password: String, create: bool) -> bool:
 	await _open_socket()
 	return true
 
+# Reconnect the realtime socket if it dropped (Wi-Fi blip, app resumed).
+func ensure_socket() -> void:
+	if logged_in() and not online():
+		await _open_socket()
+
 func _open_socket() -> void:
 	var nak := get_node_or_null("/root/Nakama")
 	if nak == null:
 		return
+	if socket and socket.is_connected_to_host():
+		socket.close()
 	socket = nak.create_socket_from(client)
 	socket.received_notification.connect(_on_notification)
 	socket.received_status_presence.connect(func(_e): friends_changed.emit())
@@ -170,14 +184,15 @@ func list_friends() -> Array:
 	return out
 
 # ---------------- invites ----------------
-# Share my current host tunnel address with a friend as a live invite.
+# Invite a friend into the online match I'm hosting (or have joined).
 func invite(user_id: String) -> void:
 	if not logged_in():
 		return
-	if my_tunnel == "":
-		notice.emit("Start hosting first, then invite")
+	var mid: String = NetSession.I.online_match_id if NetSession.I else ""
+	if mid == "":
+		notice.emit("Press HOST first, then invite")
 		return
-	var payload := JSON.stringify({"user_id": user_id, "address": my_tunnel, "from": username})
+	var payload := JSON.stringify({"user_id": user_id, "match_id": mid, "from": username})
 	var r = await client.rpc_async(session, "invite_send", payload)
 	if r.is_exception():
 		notice.emit("Invite: " + _short(r.get_exception()))
@@ -185,21 +200,18 @@ func invite(user_id: String) -> void:
 		notice.emit("Invite sent")
 
 # ---------------- short invite codes ----------------
-# Host: turn my tunnel address into a short shareable code (e.g. "7K9Q2A").
-func create_invite_code() -> String:
-	if not logged_in():
+# Host: turn my match id into a short shareable code (e.g. "7K9Q2A").
+func create_invite_code(match_id: String) -> String:
+	if not logged_in() or match_id == "":
 		return ""
-	if my_tunnel == "":
-		notice.emit("Set your invite address first")
-		return ""
-	var r = await client.rpc_async(session, "code_create", JSON.stringify({"address": my_tunnel}))
+	var r = await client.rpc_async(session, "code_create", JSON.stringify({"match_id": match_id}))
 	if r.is_exception():
 		notice.emit("Code: " + _short(r.get_exception()))
 		return ""
 	var d = JSON.parse_string(r.payload)
 	return str(d.get("code", "")) if typeof(d) == TYPE_DICTIONARY else ""
 
-# Friend: look up the address behind a code so we can join it.
+# Friend: look up the match behind a code so we can join it.
 func resolve_invite_code(code: String) -> String:
 	if not logged_in():
 		return ""
@@ -210,7 +222,7 @@ func resolve_invite_code(code: String) -> String:
 	var d = JSON.parse_string(r.payload)
 	if typeof(d) != TYPE_DICTIONARY:
 		return ""
-	return str(d.get("address", ""))
+	return str(d.get("match_id", ""))
 
 func _on_notification(n) -> void:
 	if int(n.code) != INVITE_CODE:
@@ -220,7 +232,7 @@ func _on_notification(n) -> void:
 		c = JSON.parse_string(c)
 	if typeof(c) != TYPE_DICTIONARY:
 		return
-	invite_received.emit(str(c.get("from", "Friend")), str(c.get("address", "")))
+	invite_received.emit(str(c.get("from", "Friend")), str(c.get("match_id", "")))
 
 func _short(ex) -> String:
 	if ex == null:

@@ -2239,7 +2239,7 @@ func _build_lan_panel() -> void:
 	col.add_theme_constant_override("separation", 6)
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "ONLINE PLAY  •  port %d" % NetSession.PORT
+	title.text = "PLAY WITH FRIENDS"
 	title.add_theme_font_size_override("font_size", 12)
 	UITheme.apply_gold_text(title)
 	col.add_child(title)
@@ -2247,7 +2247,7 @@ func _build_lan_panel() -> void:
 	row.add_theme_constant_override("separation", 6)
 	col.add_child(row)
 	_lan_ip_edit = LineEdit.new()
-	_lan_ip_edit.placeholder_text = "Host address or invite code"
+	_lan_ip_edit.placeholder_text = "Friend's code (or Wi-Fi IP)"
 	_lan_ip_edit.custom_minimum_size = Vector2(170, 34)
 	_lan_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lan_ip_edit.add_theme_font_size_override("font_size", 13)
@@ -2256,9 +2256,7 @@ func _build_lan_panel() -> void:
 	host_btn.text = "HOST"
 	host_btn.custom_minimum_size = Vector2(66, 34)
 	UITheme.apply_action_button(host_btn, UITheme.COL_GOLD, 8, 12)
-	host_btn.pressed.connect(func():
-		if NetSession.I:
-			NetSession.I.host())
+	host_btn.pressed.connect(_host_pressed)
 	row.add_child(host_btn)
 	var join_btn := Button.new()
 	join_btn.text = "JOIN"
@@ -2266,7 +2264,7 @@ func _build_lan_panel() -> void:
 	UITheme.apply_action_button(join_btn, UITheme.COL_UTILITY, 8, 12)
 	join_btn.pressed.connect(func():
 		if NetSession.I and _lan_ip_edit.text.strip_edges() != "":
-			NetSession.I.join(_lan_ip_edit.text))
+			NetSession.I.join_any(_lan_ip_edit.text))
 	row.add_child(join_btn)
 	_lan_status = Label.new()
 	_lan_status.text = "Offline — play solo or host / join a friend"
@@ -2306,6 +2304,18 @@ func _build_lan_panel() -> void:
 var _lan_mode_btns: Dictionary = {}
 var _mode_line: Label = null
 
+# HOST: an online match relayed by the server when signed in (friends join
+# from anywhere with the code); same-Wi-Fi hosting when not.
+func _host_pressed() -> void:
+	if NetSession.I == null:
+		return
+	var O := get_node_or_null("/root/Online")
+	if O and O.logged_in():
+		if await NetSession.I.host_online() and NetSession.I.online_code != "":
+			DisplayServer.clipboard_set(NetSession.I.online_code)
+	else:
+		NetSession.I.host()
+
 # Highlight the current mode; only the host (or nobody, offline) may change it.
 func _refresh_lan_mode() -> void:
 	if NetSession.I == null:
@@ -2325,6 +2335,9 @@ func _refresh_lan_mode() -> void:
 func _on_net_status(t: String) -> void:
 	if _lan_status and is_instance_valid(_lan_status):
 		_lan_status.text = t
+	if _invite_code_lbl and is_instance_valid(_invite_code_lbl) and NetSession.I:
+		var c: String = NetSession.I.online_code
+		_invite_code_lbl.text = ("Your code: %s" % c) if c != "" else "No code yet"
 
 # Runs on every peer when the host presses START.
 func net_begin_match() -> void:
@@ -2352,29 +2365,19 @@ func _lan_auto_tick(_delta: float) -> void:
 		NetSession.I.host()
 
 # ---------------- online accounts, friends & invites ----------------
-const INVITE_ADDR_PATH := "user://invite_addr.txt"
-
 var _online_panel: PanelContainer = null
 var _online_status: Label = null
 var _online_user_edit: LineEdit = null
 var _online_pass_edit: LineEdit = null
 var _online_auth_row: Control = null
 var _online_live_box: Control = null
-var _online_addr_edit: LineEdit = null
 var _friend_add_edit: LineEdit = null
 var _friends_list: VBoxContainer = null
 var _invite_popup: Control = null
 var _invite_popup_lbl: Label = null
-var _invite_pending_addr := ""
+var _invite_pending_addr := ""       # match id from the last invite
 var _invite_code_lbl: Label = null
 var _code_join_edit: LineEdit = null
-
-func _saved_invite_addr() -> String:
-	if FileAccess.file_exists(INVITE_ADDR_PATH):
-		var f := FileAccess.open(INVITE_ADDR_PATH, FileAccess.READ)
-		if f:
-			return f.get_as_text().strip_edges()
-	return ""
 
 func _build_online_panel() -> void:
 	var O := get_node_or_null("/root/Online")
@@ -2439,37 +2442,15 @@ func _build_online_panel() -> void:
 	_online_live_box.visible = false
 	col.add_child(_online_live_box)
 
-	var addr_lbl := Label.new()
-	addr_lbl.text = "My invite address (your host tunnel):"
-	addr_lbl.add_theme_font_size_override("font_size", 10)
-	addr_lbl.add_theme_color_override("font_color", Color(0.78, 0.85, 0.93))
-	_online_live_box.add_child(addr_lbl)
-	_online_addr_edit = LineEdit.new()
-	_online_addr_edit.placeholder_text = "e.g. woody-unfold.tun.ply.gg:65142"
-	_online_addr_edit.text = _saved_invite_addr()
-	_online_addr_edit.custom_minimum_size = Vector2(0, 30)
-	_online_addr_edit.text_changed.connect(func(t):
-		var f := FileAccess.open(INVITE_ADDR_PATH, FileAccess.WRITE)
-		if f: f.store_string(t.strip_edges())
-		if O: O.my_tunnel = t.strip_edges())
-	_online_live_box.add_child(_online_addr_edit)
-	if O:
-		O.my_tunnel = _saved_invite_addr()
-
-	# --- short invite code: create (host) + join by code (friend) ---
+	# --- online match: host (gets a short code) + join by code (friend) ---
 	var code_row := HBoxContainer.new()
 	code_row.add_theme_constant_override("separation", 6)
 	_online_live_box.add_child(code_row)
 	var make_code_btn := Button.new()
-	make_code_btn.text = "CREATE CODE"
+	make_code_btn.text = "HOST ONLINE"
 	make_code_btn.custom_minimum_size = Vector2(118, 30)
 	UITheme.apply_action_button(make_code_btn, UITheme.COL_GOLD, 7, 11)
-	make_code_btn.pressed.connect(func():
-		if O:
-			var code: String = await O.create_invite_code()
-			if code != "" and _invite_code_lbl:
-				_invite_code_lbl.text = "Your code: %s" % code
-				DisplayServer.clipboard_set(code))
+	make_code_btn.pressed.connect(_host_pressed)
 	code_row.add_child(make_code_btn)
 	_invite_code_lbl = Label.new()
 	_invite_code_lbl.text = "No code yet"
@@ -2491,14 +2472,11 @@ func _build_online_panel() -> void:
 	join_code_btn.custom_minimum_size = Vector2(118, 30)
 	UITheme.apply_action_button(join_code_btn, UITheme.COL_UTILITY, 7, 11)
 	join_code_btn.pressed.connect(func():
-		if O and _code_join_edit.text.strip_edges() != "":
-			var addr: String = await O.resolve_invite_code(_code_join_edit.text)
-			if addr == "":
-				_on_online_notice("Code not found")
-			elif NetSession.I:
-				if _lan_ip_edit: _lan_ip_edit.text = addr
-				NetSession.I.join(addr)
-				_on_online_notice("Joining %s…" % addr))
+		var code := _code_join_edit.text.strip_edges().to_upper()
+		if NetSession.I and code != "":
+			if _lan_ip_edit: _lan_ip_edit.text = code
+			_on_online_notice("Joining code %s…" % code)
+			NetSession.I.join_any(code))
 	join_code_row.add_child(join_code_btn)
 
 	var add_row := HBoxContainer.new()
@@ -2656,8 +2634,8 @@ func _friend_row(fr: Dictionary) -> Control:
 	return row
 
 # Incoming invite -> popup with JOIN / DECLINE.
-func _on_invite_received(from_name: String, address: String) -> void:
-	_invite_pending_addr = address
+func _on_invite_received(from_name: String, match_id: String) -> void:
+	_invite_pending_addr = match_id
 	_ensure_invite_popup()
 	_invite_popup_lbl.text = "%s invited you to their match" % from_name
 	_invite_popup.visible = true
@@ -2699,8 +2677,7 @@ func _ensure_invite_popup() -> void:
 	join.pressed.connect(func():
 		_invite_popup.visible = false
 		if NetSession.I and _invite_pending_addr != "":
-			if _lan_ip_edit: _lan_ip_edit.text = _invite_pending_addr
-			NetSession.I.join(_invite_pending_addr))
+			NetSession.I.join_online(_invite_pending_addr))
 	r.add_child(join)
 	var dec := Button.new()
 	dec.text = "DECLINE"
