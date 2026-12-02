@@ -519,6 +519,8 @@ func _build() -> void:
 	if wmi:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+	_add_roof_props(root, blds)
+
 	var scene := PackedScene.new()
 	scene.pack(root)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/map"))
@@ -655,6 +657,63 @@ static func _add_layer(parent: Node3D, owner_n: Node, nm: String, st: SurfaceToo
 	return mi
 
 # ---------------- minimap image ----------------
+# Indian flat-roof life: black plastic water tanks on most roofs and a stair
+# cabin ("mumty") on many. Saved as plain data — one node per kind per 260 m
+# cell, meta "xf" = PackedFloat32Array [x, y, z, yaw, scale, ...] relative to
+# the node — because headless builds use a dummy renderer that drops
+# MultiMesh instance data. RealMap.build_roof_props() turns them into
+# MultiMeshes at load (one draw call each, culled past ~220 m).
+func _add_roof_props(root: Node3D, blds: Array) -> void:
+	var props := Node3D.new()
+	props.name = "RoofProps"
+	props.set_meta("no_col", true)
+	root.add_child(props)
+	props.owner = root
+	var tanks: Dictionary = {}   # Vector2i -> PackedFloat32Array (world)
+	var cabins: Dictionary = {}
+	for b in blds:
+		var poly: PackedVector2Array = b["poly"]
+		var h: float = b["h"]
+		if b["area"] < 30.0 or h < 4.0 or poly.size() < 3:
+			continue
+		var hv: int = abs(hash(String(b["id"]) + "roof"))
+		var c: Vector2 = b["c"]
+		var cell := Vector2i(floori((c.x + HALF) / CELL), floori((c.y + HALF) / CELL))
+		var n := poly.size()
+		var edge := poly[1] - poly[0]
+		var yaw := -atan2(edge.y, edge.x)
+		if hv % 10 < 7:
+			var p := c + (poly[hv % n] - c) * 0.45
+			if not Geometry2D.is_point_in_polygon(p, poly):
+				p = c
+			var ta: PackedFloat32Array = tanks.get(cell, PackedFloat32Array())
+			ta.append_array([p.x, h, p.y, float(hv % 628) / 100.0, 0.85 + float(hv % 5) * 0.08])
+			tanks[cell] = ta # packed arrays are copied out of a Dictionary
+		if (hv / 10) % 3 == 0 and b["area"] > 60.0:
+			var q := c + (poly[(hv / 7 + n / 2) % n] - c) * 0.35
+			if Geometry2D.is_point_in_polygon(q, poly):
+				var ca: PackedFloat32Array = cabins.get(cell, PackedFloat32Array())
+				ca.append_array([q.x, h, q.y, yaw, 1.0])
+				cabins[cell] = ca
+	var total := [0, 0]
+	for pair in [[tanks, "tank"], [cabins, "cabin"]]:
+		var d: Dictionary = pair[0]
+		for cell in d:
+			var centre := Vector3(-HALF + (float(cell.x) + 0.5) * CELL, 0.0, -HALF + (float(cell.y) + 0.5) * CELL)
+			var xs: PackedFloat32Array = d[cell]
+			for i in range(0, xs.size(), 5):
+				xs[i] -= centre.x
+				xs[i + 2] -= centre.z
+			var node := Node3D.new()
+			node.name = "%s_%d_%d" % [pair[1], cell.x, cell.y]
+			node.position = centre
+			node.set_meta("kind", pair[1])
+			node.set_meta("xf", xs)
+			props.add_child(node)
+			node.owner = root
+			total[0 if pair[1] == "tank" else 1] += xs.size() / 5
+	print("ROOF props tanks=%d cabins=%d" % total)
+
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.45, 0.44, 0.37))

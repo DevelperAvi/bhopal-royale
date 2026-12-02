@@ -28,7 +28,21 @@ static func create_architecture_palette() -> Dictionary:
 		{"wall": Color(0.92, 0.91, 0.86), "trim": Color(0.28, 0.52, 0.44), "win": Color(0.16, 0.25, 0.27), "lit": Color(0.95, 0.82, 0.48), "rough": 0.72, "metal": 0.06}
 	]
 
-	for idx in range(specs.size()):
+	# Old Bhopal facades baked by tools/make_facades.gd (arched windows,
+	# shutters, balconies, cornices, weathering). 256 px = 12.5 m = 4 storeys.
+	# Shader: facade on walls (storeys aligned to the ground), concrete roofs.
+	var facade_shader: Shader = load("res://assets/shaders/facade.gdshader") if ResourceLoader.exists("res://assets/shaders/facade.gdshader") else null
+	for idx in range(4):
+		var fpath := "res://assets/textures/facade_oldcity_%d.png" % idx
+		if not ResourceLoader.exists(fpath) or facade_shader == null:
+			break
+		var fmat := ShaderMaterial.new()
+		fmat.shader = facade_shader
+		fmat.set_shader_parameter("facade", load(fpath) as Texture2D)
+		fmat.set_shader_parameter("roof_color", [Color(0.58, 0.56, 0.52), Color(0.62, 0.55, 0.48), Color(0.55, 0.55, 0.53), Color(0.60, 0.52, 0.44)][idx])
+		facade_mats.append(fmat)
+
+	for idx in range(specs.size() if facade_mats.is_empty() else 0):
 		var s: Dictionary = specs[idx]
 		var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
 		for y in range(128):

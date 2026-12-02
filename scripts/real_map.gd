@@ -166,17 +166,93 @@ static func style_chunks(map_root: Node) -> void:
 		for s in m.get_surface_count():
 			var nm: String = m.surface_get_material(s).resource_name if m.surface_get_material(s) else ""
 			if not cache.has(nm):
-				var base: StandardMaterial3D = null
+				var base: Material = null
 				if nm.begins_with("chunk_wall_"):
 					base = facades[int(nm.right(1)) % facades.size()]
 				elif nm == "chunk_roof":
 					base = roofs[0]
 				if base == null:
 					continue
-				var dup: StandardMaterial3D = base.duplicate()
-				dup.vertex_color_use_as_albedo = true
+				var dup: Material = base.duplicate()
+				if dup is StandardMaterial3D:
+					(dup as StandardMaterial3D).vertex_color_use_as_albedo = true
+				# (The facade ShaderMaterial already multiplies by vertex colour.)
 				cache[nm] = dup
 			(mi as MeshInstance3D).set_surface_override_material(s, cache[nm])
+
+# ---------------- rooftop props ----------------
+# Water tanks + stair cabins saved as data by tools/osm_build.gd (RoofProps/*,
+# meta "xf" = [x, y, z, yaw, scale] per instance, relative to the node).
+static func build_roof_props(map_root: Node) -> void:
+	var props := map_root.get_node_or_null("RoofProps")
+	if props == null:
+		return
+	var meshes := {"tank": _tank_mesh(), "cabin": _cabin_mesh()}
+	var count := 0
+	for node in props.get_children():
+		if not node.has_meta("xf"):
+			continue
+		var xs: PackedFloat32Array = node.get_meta("xf")
+		var n := xs.size() / 5
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = meshes.get(String(node.get_meta("kind")), meshes["tank"])
+		mm.instance_count = n
+		for i in n:
+			var k := i * 5
+			var b := Basis(Vector3.UP, xs[k + 3]).scaled(Vector3.ONE * xs[k + 4])
+			mm.set_instance_transform(i, Transform3D(b, Vector3(xs[k], xs[k + 1], xs[k + 2])))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = String(node.name) + "_mm"
+		mmi.multimesh = mm
+		mmi.visibility_range_end = 220.0 + 185.0 # + cell half-diagonal
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(node as Node3D).add_child(mmi)
+		count += n
+	if OS.is_debug_build():
+		print("ROOF props built: %d instances" % count)
+
+static func _tank_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var body := CylinderMesh.new()
+	body.top_radius = 0.6
+	body.bottom_radius = 0.66
+	body.height = 1.25
+	body.radial_segments = 10
+	body.rings = 1
+	st.append_from(body, 0, Transform3D(Basis(), Vector3(0, 0.625, 0)))
+	var lid := CylinderMesh.new()
+	lid.top_radius = 0.22
+	lid.bottom_radius = 0.3
+	lid.height = 0.14
+	lid.radial_segments = 8
+	lid.rings = 1
+	st.append_from(lid, 0, Transform3D(Basis(), Vector3(0, 1.32, 0)))
+	var m := st.commit()
+	m.surface_set_material(0, _mat(Color(0.07, 0.07, 0.08), 0.55))
+	return m
+
+static func _cabin_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	box.size = Vector3(2.6, 2.5, 2.8)
+	st.append_from(box, 0, Transform3D(Basis(), Vector3(0, 1.25, 0)))
+	var slab := BoxMesh.new()
+	slab.size = Vector3(3.0, 0.15, 3.2)
+	st.append_from(slab, 0, Transform3D(Basis(), Vector3(0, 2.55, 0)))
+	st.commit(mesh)
+	mesh.surface_set_material(0, _mat(Color(0.80, 0.76, 0.68), 0.9))
+	var sd := SurfaceTool.new()
+	sd.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var door := BoxMesh.new()
+	door.size = Vector3(0.95, 2.0, 0.06)
+	sd.append_from(door, 0, Transform3D(Basis(), Vector3(0.5, 1.0, 1.42)))
+	sd.commit(mesh)
+	mesh.surface_set_material(1, _mat(Color(0.30, 0.20, 0.12), 0.8))
+	return mesh
 
 # ---------------- landmarks ----------------
 class Kit:
