@@ -66,7 +66,7 @@ func _ready() -> void:
 	_btn.offset_right = 290.0
 	_btn.offset_top = 30.0
 	_btn.offset_bottom = 82.0
-	UITheme.apply_action_button(_btn, UITheme.COL_GOLD, 24, 15)
+	UITheme.apply_hud_button(_btn, UITheme.COL_GOLD, 24, 15)
 	_btn.visible = false
 	_btn.pressed.connect(_act)
 	add_child(_btn)

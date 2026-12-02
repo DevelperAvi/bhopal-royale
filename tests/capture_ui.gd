@@ -28,8 +28,11 @@ func _init() -> void:
 	for i in 30:
 		await process_frame
 	await _shot("01_splash")
-	while not flow.get("_permission").visible:
+	for i in 600: # permission screen only shows on a first run
+		if flow.get("_permission").visible or flow.get("_login").visible:
+			break
 		await process_frame
+	flow.call("_show_only", flow.get("_permission"))
 	for i in 10:
 		await process_frame
 	await _shot("02_permission")

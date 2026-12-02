@@ -309,7 +309,7 @@ func _build() -> void:
 	_jump_btn.position = _pos("jump")
 	_jump_btn.size = Vector2(62, 62)
 	_jump_btn.set_meta("corner", 31)
-	UITheme.apply_action_button(_jump_btn, UITheme.COL_NEUTRAL, 31)
+	UITheme.apply_hud_button(_jump_btn, UITheme.COL_NEUTRAL, 31)
 	_attach_icon_overlay(_jump_btn, "jump")
 	_jump_btn.button_down.connect(func():
 		if _edit_mode:
@@ -344,7 +344,7 @@ func _build() -> void:
 	_reload_btn.position = _pos("reload")
 	_reload_btn.size = Vector2(60, 54)
 	_reload_btn.set_meta("corner", 27)
-	UITheme.apply_action_button(_reload_btn, UITheme.COL_UTILITY, 27)
+	UITheme.apply_hud_button(_reload_btn, UITheme.COL_UTILITY, 27)
 	_attach_icon_overlay(_reload_btn, "reload")
 	_reload_btn.button_down.connect(func():
 		if _edit_mode:
@@ -368,7 +368,7 @@ func _build() -> void:
 	_grenade_btn.position = _pos("grenade")
 	_grenade_btn.size = Vector2(56, 48)
 	_grenade_btn.set_meta("corner", 24)
-	UITheme.apply_action_button(_grenade_btn, UITheme.COL_THROW, 24, 12)
+	UITheme.apply_hud_button(_grenade_btn, UITheme.COL_THROW, 24, 12)
 	_attach_icon_overlay(_grenade_btn, "frag")
 	_grenade_btn.button_down.connect(func():
 		if _edit_mode:
@@ -400,7 +400,7 @@ func _build() -> void:
 	_map_btn.position = _pos("map")
 	_map_btn.size = Vector2(46, 40)
 	_map_btn.set_meta("corner", 14)
-	UITheme.apply_action_button(_map_btn, UITheme.COL_UTILITY, 14, 13)
+	UITheme.apply_hud_button(_map_btn, UITheme.COL_UTILITY, 14, 13)
 	_attach_icon_overlay(_map_btn, "map")
 	_map_btn.pressed.connect(func():
 		if not _edit_mode and player and player.has_method("toggle_map"):
@@ -448,7 +448,7 @@ func _build() -> void:
 	var fists_btn := Button.new()
 	fists_btn.text = ""
 	fists_btn.custom_minimum_size = Vector2(52, 52)
-	UITheme.apply_action_button(fists_btn, UITheme.COL_NEUTRAL, 20, 14)
+	UITheme.apply_hud_button(fists_btn, UITheme.COL_NEUTRAL, 20, 14)
 	_attach_icon_overlay(fists_btn, "fists")
 	fists_btn.pressed.connect(func():
 		if not _edit_mode:
@@ -469,7 +469,7 @@ func _build_menu_button() -> void:
 	_layout_btn.position = Vector2(-146, 14)
 	_layout_btn.size = Vector2(40, 40)
 	_layout_btn.tooltip_text = "Customize HUD Controls"
-	UITheme.apply_action_button(_layout_btn, UITheme.COL_GOLD, 16, 14)
+	UITheme.apply_hud_button(_layout_btn, UITheme.COL_GOLD, 16, 14)
 	_attach_icon_overlay(_layout_btn, "layout")
 	_layout_btn.pressed.connect(func():
 		if _edit_mode:
@@ -485,7 +485,7 @@ func _build_menu_button() -> void:
 	settings_btn.anchor_right = 1.0
 	settings_btn.position = Vector2(-100, 14)
 	settings_btn.size = Vector2(40, 40)
-	UITheme.apply_action_button(settings_btn, UITheme.COL_UTILITY, 20, 16)
+	UITheme.apply_hud_button(settings_btn, UITheme.COL_UTILITY, 20, 16)
 	_attach_icon_overlay(settings_btn, "settings")
 	settings_btn.pressed.connect(func():
 		if not _edit_mode and player and player.has_method("open_settings_menu"):
@@ -499,7 +499,7 @@ func _build_menu_button() -> void:
 	_menu_btn.anchor_right = 1.0
 	_menu_btn.position = Vector2(-54, 14)
 	_menu_btn.size = Vector2(40, 40)
-	UITheme.apply_action_button(_menu_btn, UITheme.COL_NEUTRAL, 20, 16)
+	UITheme.apply_hud_button(_menu_btn, UITheme.COL_NEUTRAL, 20, 16)
 	_attach_icon_overlay(_menu_btn, "menu")
 	_menu_btn.pressed.connect(func():
 		if not _edit_mode and player and player.has_method("_toggle_pause_menu"):
@@ -551,11 +551,11 @@ func _build_edit_banner() -> void:
 	_edit_snap_btn = Button.new()
 	_edit_snap_btn.text = "SNAP: ON"
 	_edit_snap_btn.custom_minimum_size = Vector2(68, 28)
-	UITheme.apply_action_button(_edit_snap_btn, UITheme.COL_UTILITY, 8, 11)
+	UITheme.apply_hud_button(_edit_snap_btn, UITheme.COL_UTILITY, 8, 11)
 	_edit_snap_btn.pressed.connect(func():
 		_snap_enabled = not _snap_enabled
 		_edit_snap_btn.text = "SNAP: ON" if _snap_enabled else "SNAP: OFF"
-		UITheme.apply_action_button(_edit_snap_btn, UITheme.COL_UTILITY if _snap_enabled else UITheme.COL_NEUTRAL, 8, 11)
+		UITheme.apply_hud_button(_edit_snap_btn, UITheme.COL_UTILITY if _snap_enabled else UITheme.COL_NEUTRAL, 8, 11)
 	)
 	row1.add_child(_edit_snap_btn)
 
@@ -563,21 +563,21 @@ func _build_edit_banner() -> void:
 	_edit_reset_one_btn.text = "RESET BTN"
 	_edit_reset_one_btn.custom_minimum_size = Vector2(74, 28)
 	_edit_reset_one_btn.disabled = true
-	UITheme.apply_action_button(_edit_reset_one_btn, UITheme.COL_THROW, 8, 11)
+	UITheme.apply_hud_button(_edit_reset_one_btn, UITheme.COL_THROW, 8, 11)
 	_edit_reset_one_btn.pressed.connect(_reset_selected_control)
 	row1.add_child(_edit_reset_one_btn)
 
 	var reset_btn := Button.new()
 	reset_btn.text = "RESET ALL"
 	reset_btn.custom_minimum_size = Vector2(76, 28)
-	UITheme.apply_action_button(reset_btn, UITheme.COL_DANGER, 8, 11)
+	UITheme.apply_hud_button(reset_btn, UITheme.COL_DANGER, 8, 11)
 	reset_btn.pressed.connect(_reset_layout)
 	row1.add_child(reset_btn)
 
 	var done_btn := Button.new()
 	done_btn.text = "DONE"
 	done_btn.custom_minimum_size = Vector2(62, 28)
-	UITheme.apply_action_button(done_btn, UITheme.COL_HEAL, 8, 11)
+	UITheme.apply_hud_button(done_btn, UITheme.COL_HEAL, 8, 11)
 	done_btn.pressed.connect(exit_edit_mode)
 	row1.add_child(done_btn)
 
@@ -977,7 +977,7 @@ func _add_tap_button(parent: Control, key: String, icon_id: String, size: Vector
 	btn.position = _pos(key)
 	btn.size = size
 	btn.set_meta("corner", int(minf(size.x, size.y) * 0.5))
-	UITheme.apply_action_button(btn, accent, _corner(btn), 12)
+	UITheme.apply_hud_button(btn, accent, _corner(btn), 12)
 	_attach_icon_overlay(btn, icon_id)
 	btn.button_down.connect(func():
 		if not _edit_mode:
@@ -1411,7 +1411,7 @@ func sync_hud(p: Node) -> void:
 	_scope_btn.visible = (ms == 3 and armed)
 	if _scope_btn.visible:
 		var scoped_on: bool = p.get("is_scoped") == true
-		UITheme.apply_action_button(_scope_btn, UITheme.COL_GOLD if scoped_on else UITheme.COL_UTILITY, _corner(_scope_btn), 12)
+		UITheme.apply_hud_button(_scope_btn, UITheme.COL_GOLD if scoped_on else UITheme.COL_UTILITY, _corner(_scope_btn), 12)
 		_set_button_icon(_scope_btn, "scope", -1, scoped_on)
 
 	# Driving controls (horn, lights, exit, pedals, arrows) live in VehicleCombatHUD.
@@ -1467,46 +1467,46 @@ func sync_hud(p: Node) -> void:
 		_crouch_btn.visible = (ms == 3 or ms == 5)
 		if ms == 5:
 			_set_button_icon(_crouch_btn, "dive")
-			UITheme.apply_action_button(_crouch_btn, UITheme.COL_UTILITY, _corner(_crouch_btn), 12)
+			UITheme.apply_hud_button(_crouch_btn, UITheme.COL_UTILITY, _corner(_crouch_btn), 12)
 		else:
 			var cr_on: bool = p.get("is_crouching") == true
 			_set_button_icon(_crouch_btn, "crouch", -1, cr_on)
-			UITheme.apply_action_button(_crouch_btn, UITheme.COL_GOLD if cr_on else UITheme.COL_NEUTRAL, _corner(_crouch_btn), 12)
+			UITheme.apply_hud_button(_crouch_btn, UITheme.COL_GOLD if cr_on else UITheme.COL_NEUTRAL, _corner(_crouch_btn), 12)
 
 	if _prone_btn:
 		_prone_btn.visible = (ms == 3)
 		var pr_on: bool = p.get("is_proning") == true
 		_set_button_icon(_prone_btn, "prone", -1, pr_on)
-		UITheme.apply_action_button(_prone_btn, UITheme.COL_GOLD if pr_on else UITheme.COL_NEUTRAL, _corner(_prone_btn), 12)
+		UITheme.apply_hud_button(_prone_btn, UITheme.COL_GOLD if pr_on else UITheme.COL_NEUTRAL, _corner(_prone_btn), 12)
 
 	if _sit_btn:
 		_sit_btn.visible = (ms == 3)
 		if ms == 4:
 			var l_on: bool = p.current_vehicle != null and is_instance_valid(p.current_vehicle) and p.current_vehicle.get("headlights_on") == true
 			_set_button_icon(_sit_btn, "headlight", -1, l_on)
-			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if l_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
+			UITheme.apply_hud_button(_sit_btn, UITheme.COL_GOLD if l_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
 		else:
 			var sit_on: bool = p.get("is_sitting") == true
 			_set_button_icon(_sit_btn, "sit", -1, sit_on)
-			UITheme.apply_action_button(_sit_btn, UITheme.COL_GOLD if sit_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
+			UITheme.apply_hud_button(_sit_btn, UITheme.COL_GOLD if sit_on else UITheme.COL_NEUTRAL, _corner(_sit_btn), 12)
 
 	if _walk_btn:
 		_walk_btn.visible = (ms == 3)
 		var wk_on: bool = p.get("is_walking_slow") == true
 		_set_button_icon(_walk_btn, "walk", -1, wk_on)
-		UITheme.apply_action_button(_walk_btn, UITheme.COL_GOLD if wk_on else UITheme.COL_NEUTRAL, _corner(_walk_btn), 12)
+		UITheme.apply_hud_button(_walk_btn, UITheme.COL_GOLD if wk_on else UITheme.COL_NEUTRAL, _corner(_walk_btn), 12)
 
 	if _lean_l_btn:
 		_lean_l_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
 		var tl: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
 		_set_button_icon(_lean_l_btn, "lean_l", -1, tl < -0.5)
-		UITheme.apply_action_button(_lean_l_btn, UITheme.COL_GOLD if tl < -0.5 else UITheme.COL_UTILITY, _corner(_lean_l_btn), 12)
+		UITheme.apply_hud_button(_lean_l_btn, UITheme.COL_GOLD if tl < -0.5 else UITheme.COL_UTILITY, _corner(_lean_l_btn), 12)
 
 	if _lean_r_btn:
 		_lean_r_btn.visible = (ms == 3 and not (p.get("is_proning") == true))
 		var tl2: float = float(p.get("_touch_lean")) if p.get("_touch_lean") != null else 0.0
 		_set_button_icon(_lean_r_btn, "lean_r", -1, tl2 > 0.5)
-		UITheme.apply_action_button(_lean_r_btn, UITheme.COL_GOLD if tl2 > 0.5 else UITheme.COL_UTILITY, _corner(_lean_r_btn), 12)
+		UITheme.apply_hud_button(_lean_r_btn, UITheme.COL_GOLD if tl2 > 0.5 else UITheme.COL_UTILITY, _corner(_lean_r_btn), 12)
 
 	var use_vis := false
 	match ms:
@@ -1557,7 +1557,7 @@ func sync_hud(p: Node) -> void:
 		var fists_b: Button = _slot_btns[2]
 		if is_instance_valid(fists_b):
 			var fists_active: bool = (p.active_slot == 2)
-			UITheme.apply_action_button(fists_b,
+			UITheme.apply_hud_button(fists_b,
 				UITheme.COL_GOLD if fists_active else UITheme.COL_NEUTRAL, 20, 14)
 			_set_button_icon(fists_b, "fists", -1, fists_active)
 
@@ -1697,7 +1697,7 @@ func _make_loot_row(p: Node, crate: Node) -> Button:
 	btn.text = label
 	btn.custom_minimum_size = Vector2(200, 30)
 	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	UITheme.apply_action_button(btn, accent, 6, 12)
+	UITheme.apply_hud_button(btn, accent, 6, 12)
 	btn.pressed.connect(func():
 		if _edit_mode or not is_instance_valid(crate):
 			return

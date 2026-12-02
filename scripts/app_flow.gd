@@ -143,6 +143,7 @@ var _preview_armor_lvl: int = 0
 func _ready() -> void:
 	layer = 40
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	UITheme.install(get_tree().root) # app-wide inputs, tabs, sliders, scrollbars
 	_load_logo()
 	_load_from_profile()
 	_init_embers()
@@ -579,7 +580,7 @@ func _build_permission() -> void:
 	]
 	for sp in specs:
 		var card := PanelContainer.new()
-		UITheme.apply_panel(card, UITheme.COL_UTILITY, 10)
+		UITheme.apply_card(card, false, 10)
 		var csb: StyleBoxFlat = card.get_theme_stylebox("panel").duplicate()
 		csb.content_margin_left = 10
 		csb.content_margin_right = 10
@@ -618,7 +619,7 @@ func _build_permission() -> void:
 	var btn := Button.new()
 	btn.text = "ALLOW & CONTINUE  ▸"
 	btn.custom_minimum_size = Vector2(0, 48)
-	UITheme.apply_action_button(btn, UITheme.COL_GOLD, 12, 16)
+	UITheme.apply_primary_button(btn, 12, 16)
 	btn.pressed.connect(func():
 		if OS.get_name() == "Android":
 			OS.request_permissions()
@@ -685,14 +686,14 @@ func _build_login() -> void:
 	login_btn.text = "LOG IN  ▸"
 	login_btn.custom_minimum_size = Vector2(0, 48)
 	login_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_action_button(login_btn, UITheme.COL_GOLD, 12, 16)
+	UITheme.apply_primary_button(login_btn, 12, 16)
 	login_btn.pressed.connect(func(): _account_auth(false))
 	row.add_child(login_btn)
 	var reg_btn := Button.new()
 	reg_btn.text = "REGISTER"
 	reg_btn.custom_minimum_size = Vector2(0, 48)
 	reg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_action_button(reg_btn, UITheme.COL_UTILITY, 12, 16)
+	UITheme.apply_action_button(reg_btn, UITheme.COL_NEUTRAL, 12, 16)
 	reg_btn.pressed.connect(func(): _account_auth(true))
 	row.add_child(reg_btn)
 
@@ -944,15 +945,11 @@ func _build_lobby() -> void:
 
 	# Last-match strip (links the results screen to the lobby).
 	_lobby_last_panel = PanelContainer.new()
-	var lm_sb := StyleBoxFlat.new()
-	lm_sb.bg_color = Color(0.03, 0.05, 0.09, 0.82)
-	lm_sb.set_corner_radius_all(8)
-	lm_sb.border_width_left = 3
-	lm_sb.border_color = UITheme.COL_UTILITY
-	lm_sb.content_margin_left = 10
-	lm_sb.content_margin_right = 8
-	lm_sb.content_margin_top = 4
-	lm_sb.content_margin_bottom = 4
+	var lm_sb := UITheme.panel_style(UITheme.COL_GOLD, 10)
+	lm_sb.content_margin_left = 12
+	lm_sb.content_margin_right = 12
+	lm_sb.content_margin_top = 6
+	lm_sb.content_margin_bottom = 6
 	_lobby_last_panel.add_theme_stylebox_override("panel", lm_sb)
 	_lobby_last_panel.visible = false
 	launch_col.add_child(_lobby_last_panel)
@@ -1012,14 +1009,7 @@ func _build_lobby() -> void:
 	_start_btn = Button.new()
 	_start_btn.text = START_LABEL
 	_start_btn.custom_minimum_size = Vector2(284, 74)
-	UITheme.apply_action_button(_start_btn, UITheme.COL_GOLD, 14, 22)
-	var start_sb: StyleBoxFlat = _start_btn.get_theme_stylebox("normal").duplicate()
-	start_sb.bg_color = Color(0.92, 0.64, 0.10, 0.95)
-	start_sb.border_color = Color(1.0, 0.92, 0.48)
-	_start_btn.add_theme_stylebox_override("normal", start_sb)
-	var start_hover: StyleBoxFlat = start_sb.duplicate()
-	start_hover.bg_color = Color(0.98, 0.74, 0.16, 1.0)
-	_start_btn.add_theme_stylebox_override("hover", start_hover)
+	UITheme.apply_primary_button(_start_btn, 14, 22)
 	for st_name in ["normal", "hover", "pressed", "disabled"]:
 		var ssb: StyleBox = _start_btn.get_theme_stylebox(st_name)
 		if ssb:
@@ -1054,11 +1044,7 @@ func _build_lobby() -> void:
 	nameplate.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	nameplate.offset_top = -136.0 # above the nav dock (top -86) so they never overlap
 	nameplate.offset_bottom = -100.0
-	var np_sb := StyleBoxFlat.new()
-	np_sb.bg_color = Color(0.02, 0.04, 0.08, 0.78)
-	np_sb.set_corner_radius_all(10)
-	np_sb.border_width_top = 2
-	np_sb.border_color = UITheme.COL_GOLD
+	var np_sb := UITheme.panel_style(UITheme.COL_GOLD, 10)
 	np_sb.content_margin_left = 14
 	np_sb.content_margin_right = 14
 	np_sb.content_margin_top = 4
@@ -1151,15 +1137,10 @@ func _build_lobby() -> void:
 	spin_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	spin_hint.text = "◀  DRAG TO ROTATE  ▶"
 	spin_hint.add_theme_font_size_override("font_size", 12)
-	spin_hint.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 0.92))
+	spin_hint.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	var hint_sb := StyleBoxFlat.new()
-	hint_sb.bg_color = Color(0.02, 0.04, 0.08, 0.72)
-	hint_sb.set_corner_radius_all(12)
-	hint_sb.border_width_left = 1
-	hint_sb.border_width_right = 1
-	hint_sb.border_width_top = 1
-	hint_sb.border_width_bottom = 1
-	hint_sb.border_color = Color(UITheme.COL_GOLD.r, UITheme.COL_GOLD.g, UITheme.COL_GOLD.b, 0.45)
+	hint_sb.bg_color = Color(0.02, 0.04, 0.08, 0.55)
+	hint_sb.set_corner_radius_all(14)
 	spin_hint.add_theme_stylebox_override("normal", hint_sb)
 	spin_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby.add_child(spin_hint)
@@ -1172,6 +1153,7 @@ func _build_lobby() -> void:
 	_drawer_panel.anchor_bottom = 0.84
 	_drawer_panel.visible = false
 	UITheme.apply_panel(_drawer_panel, UITheme.COL_GOLD, 14)
+	(_drawer_panel.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.a = 0.97 # solid: nothing shows through
 	_lobby.add_child(_drawer_panel)
 
 	var drawer_vb := VBoxContainer.new()
@@ -1301,17 +1283,17 @@ func _build_3d_lobby_stage() -> void:
 	var gold_ring := MeshInstance3D.new()
 	var gr_m := TorusMesh.new()
 	gr_m.inner_radius = 1.0
-	gr_m.outer_radius = 1.07
+	gr_m.outer_radius = 1.035
 	gr_m.rings = 48
 	gr_m.ring_segments = 8
 	gold_ring.mesh = gr_m
 	gold_ring.position = Vector3(0.0, -0.005, 0.0)
-	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD, 0.2, 0.25, 0.65)
+	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD.darkened(0.15), 0.2, 0.3, 0.35)
 	_preview_viewport.add_child(gold_ring)
 
 	# Flanking hangar pylons & crate props for depth
 	var pylon_mat := Characters._mat(Color(0.08, 0.10, 0.14), 0.4, 0.55)
-	var strip_mat := Characters._mat(UITheme.COL_UTILITY, 0.1, 0.3, 0.9)
+	var strip_mat := Characters._mat(Color(1.0, 0.86, 0.62), 0.1, 0.3, 0.30)
 	for sx in [-1.0, 1.0]:
 		var py := MeshInstance3D.new()
 		var py_m := BoxMesh.new()
@@ -1324,7 +1306,7 @@ func _build_3d_lobby_stage() -> void:
 
 		var st := MeshInstance3D.new()
 		var st_m := BoxMesh.new()
-		st_m.size = Vector3(0.05, 2.8, 0.06)
+		st_m.size = Vector3(0.025, 2.8, 0.03)
 		st.mesh = st_m
 		st.position = Vector3(sx * 2.38, 1.8, -2.18)
 		st.material_override = strip_mat
@@ -1517,7 +1499,7 @@ func _build_drawer_maps() -> void:
 		var is_sel: bool = (mid == selected_map_id)
 		var locked: bool = bool(m["locked"])
 		var card := PanelContainer.new()
-		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else m["accent"], 12)
+		UITheme.apply_card(card, is_sel, 12)
 		_drawer_content.add_child(card)
 
 		var row := HBoxContainer.new()
@@ -1541,6 +1523,7 @@ func _build_drawer_maps() -> void:
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title.add_theme_font_size_override("font_size", 15)
 		UITheme.apply_gold_text(title)
+		if not is_sel: title.add_theme_color_override("font_color", UITheme.TEXT)
 		hdr.add_child(title)
 
 		var pick := Button.new()
@@ -1566,7 +1549,7 @@ func _build_drawer_maps() -> void:
 func _build_drawer_clothes() -> void:
 	# Armor gear preview selector bar (lets player inspect Lv1/Lv2/Lv3 vest + helmet on fighter)
 	var gear_bar := PanelContainer.new()
-	UITheme.apply_panel(gear_bar, UITheme.COL_UTILITY, 10)
+	UITheme.apply_card(gear_bar, false, 10)
 	_drawer_content.add_child(gear_bar)
 	var g_row := HBoxContainer.new()
 	g_row.add_theme_constant_override("separation", 6)
@@ -1595,7 +1578,7 @@ func _build_drawer_clothes() -> void:
 		var data := Characters.get_data(cid)
 		var is_sel: bool = (cid == selected_character_id)
 		var card := PanelContainer.new()
-		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else data["color_secondary"], 12)
+		UITheme.apply_card(card, is_sel, 12)
 		_drawer_content.add_child(card)
 
 		var row := HBoxContainer.new()
@@ -1625,6 +1608,7 @@ func _build_drawer_clothes() -> void:
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.add_theme_font_size_override("font_size", 14)
 		UITheme.apply_gold_text(name_l)
+		if not is_sel: name_l.add_theme_color_override("font_color", UITheme.TEXT)
 		hdr.add_child(name_l)
 
 		var sel_btn := Button.new()
@@ -1662,7 +1646,7 @@ func _build_drawer_guns() -> void:
 		var wid: String = opt["id"]
 		var is_sel: bool = (wid == selected_weapon_id)
 		var card := PanelContainer.new()
-		UITheme.apply_panel(card, UITheme.COL_GOLD if is_sel else UITheme.COL_NEUTRAL, 12)
+		UITheme.apply_card(card, is_sel, 12)
 		_drawer_content.add_child(card)
 
 		var row := HBoxContainer.new()
@@ -1686,6 +1670,7 @@ func _build_drawer_guns() -> void:
 		title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_l.add_theme_font_size_override("font_size", 14)
 		UITheme.apply_gold_text(title_l)
+		if not is_sel: title_l.add_theme_color_override("font_color", UITheme.TEXT)
 		hdr.add_child(title_l)
 
 		var eq_btn := Button.new()
@@ -1741,7 +1726,7 @@ func _build_drawer_career() -> void:
 	]:
 		var mc := PanelContainer.new()
 		mc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.apply_panel(mc, m_card["c"], 10)
+		UITheme.apply_card(mc, false, 10)
 		grid.add_child(mc)
 		var mvb := VBoxContainer.new()
 		mc.add_child(mvb)
@@ -1758,7 +1743,7 @@ func _build_drawer_career() -> void:
 
 	var cdata := Characters.get_data(selected_character_id)
 	var chute_card := PanelContainer.new()
-	UITheme.apply_panel(chute_card, cdata["color_primary"], 12)
+	UITheme.apply_card(chute_card, false, 12)
 	_drawer_content.add_child(chute_card)
 
 	var ch_row := HBoxContainer.new()
@@ -1842,7 +1827,7 @@ func _build_rename_modal() -> void:
 	var ok := Button.new()
 	ok.text = "SAVE"
 	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_action_button(ok, UITheme.COL_GOLD, 8, 12)
+	UITheme.apply_primary_button(ok, 8, 12)
 	ok.pressed.connect(func():
 		var txt := _rename_edit.text.strip_edges()
 		if txt != "":
@@ -2209,9 +2194,7 @@ func _refresh_last_match() -> void:
 	var won: bool = profile.get("last_won") == true
 	_lobby_last_lbl.text = "LAST MATCH   %s   •   %d KILLS   •   +%d XP" % [
 		"WIN #1" if won else "#%d" % place, int(profile.get("last_kills")), int(profile.get("last_xp_gain"))]
-	var sb: StyleBoxFlat = _lobby_last_panel.get_theme_stylebox("panel")
-	if sb:
-		sb.border_color = UITheme.COL_GOLD if won else UITheme.COL_UTILITY
+	_lobby_last_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD if won else UITheme.TEXT)
 
 # ---------------- LAN play (multiplayer phase 1) ----------------
 var _net_starting := false
@@ -2224,24 +2207,14 @@ func _build_lan_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(18, 140)
 	panel.custom_minimum_size = Vector2(360, 0)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.05, 0.09, 0.82)
-	sb.set_corner_radius_all(10)
-	sb.border_width_left = 3
-	sb.border_color = UITheme.COL_UTILITY
-	sb.content_margin_left = 12
-	sb.content_margin_right = 10
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
-	panel.add_theme_stylebox_override("panel", sb)
+	UITheme.apply_compact_panel(panel)
 	_lobby.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
+	col.add_theme_constant_override("separation", 8)
 	panel.add_child(col)
 	var title := Label.new()
 	title.text = "PLAY WITH FRIENDS"
-	title.add_theme_font_size_override("font_size", 12)
-	UITheme.apply_gold_text(title)
+	UITheme.apply_section_title(title)
 	col.add_child(title)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -2255,7 +2228,7 @@ func _build_lan_panel() -> void:
 	var host_btn := Button.new()
 	host_btn.text = "HOST"
 	host_btn.custom_minimum_size = Vector2(66, 34)
-	UITheme.apply_action_button(host_btn, UITheme.COL_GOLD, 8, 12)
+	UITheme.apply_primary_button(host_btn, 8, 12)
 	host_btn.pressed.connect(_host_pressed)
 	row.add_child(host_btn)
 	var join_btn := Button.new()
@@ -2288,7 +2261,7 @@ func _build_lan_panel() -> void:
 		mb.text = NetSession.mode_name(ts)
 		mb.toggle_mode = true
 		mb.custom_minimum_size = Vector2(72, 30)
-		UITheme.apply_action_button(mb, UITheme.COL_GOLD, 8, 12)
+		UITheme.apply_action_button(mb, UITheme.COL_NEUTRAL, 8, 12)
 		mb.pressed.connect(func():
 			if NetSession.I:
 				NetSession.I.set_team_size(ts)
@@ -2330,7 +2303,7 @@ func _refresh_lan_mode() -> void:
 			continue
 		b.set_pressed_no_signal(ts == cur)
 		b.disabled = locked
-		b.modulate = Color(1, 1, 1, 1.0 if ts == cur else 0.55)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if ts == cur else UITheme.COL_NEUTRAL, 8, 12)
 
 func _on_net_status(t: String) -> void:
 	if _lan_status and is_instance_valid(_lan_status):
@@ -2385,26 +2358,16 @@ func _build_online_panel() -> void:
 	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	panel.position = Vector2(-388, 140)
 	panel.custom_minimum_size = Vector2(368, 0)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.05, 0.09, 0.86)
-	sb.set_corner_radius_all(10)
-	sb.border_width_left = 3
-	sb.border_color = UITheme.COL_GOLD
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
-	panel.add_theme_stylebox_override("panel", sb)
+	UITheme.apply_compact_panel(panel)
 	_online_panel = panel
 	_lobby.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
+	col.add_theme_constant_override("separation", 8)
 	panel.add_child(col)
 
 	var title := Label.new()
 	title.text = "FRIENDS & INVITES"
-	title.add_theme_font_size_override("font_size", 12)
-	UITheme.apply_gold_text(title)
+	UITheme.apply_section_title(title)
 	col.add_child(title)
 
 	# --- not-logged-in: username + password ---
@@ -2449,7 +2412,7 @@ func _build_online_panel() -> void:
 	var make_code_btn := Button.new()
 	make_code_btn.text = "HOST ONLINE"
 	make_code_btn.custom_minimum_size = Vector2(118, 30)
-	UITheme.apply_action_button(make_code_btn, UITheme.COL_GOLD, 7, 11)
+	UITheme.apply_primary_button(make_code_btn, 8, 11)
 	make_code_btn.pressed.connect(_host_pressed)
 	code_row.add_child(make_code_btn)
 	_invite_code_lbl = Label.new()
@@ -2646,15 +2609,12 @@ func _ensure_invite_popup() -> void:
 	var pop := PanelContainer.new()
 	pop.set_anchors_preset(Control.PRESET_CENTER)
 	pop.custom_minimum_size = Vector2(420, 0)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.07, 0.12, 0.97)
-	sb.set_corner_radius_all(12)
-	sb.set_border_width_all(3)
-	sb.border_color = UITheme.COL_GOLD
-	sb.content_margin_left = 18
-	sb.content_margin_right = 18
-	sb.content_margin_top = 16
-	sb.content_margin_bottom = 16
+	var sb := UITheme.panel_style(UITheme.COL_GOLD, 14)
+	sb.bg_color.a = 0.97
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
 	pop.add_theme_stylebox_override("panel", sb)
 	_root.add_child(pop)
 	_invite_popup = pop
@@ -2673,7 +2633,7 @@ func _ensure_invite_popup() -> void:
 	var join := Button.new()
 	join.text = "JOIN  ▸"
 	join.custom_minimum_size = Vector2(150, 44)
-	UITheme.apply_action_button(join, UITheme.COL_GOLD, 8, 14)
+	UITheme.apply_primary_button(join, 10, 14)
 	join.pressed.connect(func():
 		_invite_popup.visible = false
 		if NetSession.I and _invite_pending_addr != "":
