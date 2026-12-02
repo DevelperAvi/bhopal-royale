@@ -42,7 +42,15 @@ const LANDMARKS := {
 	"Gauhar Mahal": "gauhar_mahal",
 	"Statue of Raja Bhoj": "raja_bhoj",
 	"Iqbal Maidan": "iqbal_maidan",
+	"Sheesh Mahal": "sheesh_mahal",
 }
+# Landmarks missing from OSM, placed from research (world metres; angle in radians).
+# Shaukat Mahal: the white Indo-French palace of the royal quadrangle round
+# Iqbal Maidan, at the Chowk entrance with Gauhar Mahal just behind it.
+# Its exact footprint is not in OSM, so this position is approximate.
+const MANUAL_LANDMARKS := [
+	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
+]
 const NODE_LANDMARK_SIZE := {"sadar_manzil": Vector2(46, 30), "gauhar_mahal": Vector2(40, 34), "raja_bhoj": Vector2(10, 10)}
 const AREA_LABELS := ["Jumerati", "Ibrahimpura", "Azad Market", "Peetal Nagri", "Aliganj", "Peer Gate Area",
 	"Chowki Talaiya", "Ghora Nakkas", "Badabagh", "Idgah hills", "Kali Mandir", "Nakkar Khana", "Budhwara"]
@@ -246,6 +254,8 @@ func _build() -> void:
 					dup = true
 			if not dup and _in_square(nodes[id]):
 				landmarks.append({"name": nm2, "kind": kind, "pos": nodes[id], "size": NODE_LANDMARK_SIZE.get(kind, Vector2(30, 30)), "angle": 0.0})
+	for ml in MANUAL_LANDMARKS:
+		landmarks.append((ml as Dictionary).duplicate())
 	var areas: Array = []
 	for id in node_tags:
 		var nm3: String = (node_tags[id] as Dictionary).get("name", "")

@@ -20,10 +20,12 @@ static var LANDMARKS: Array = [
 	{"name": "Jama Masjid", "kind": "jama_masjid", "pos": Vector2(564.9, 201.7), "size": Vector2(68.5, 49.6), "angle": -3.1329},
 	{"name": "Moti Masjid", "kind": "moti_masjid", "pos": Vector2(299.3, 548.6), "size": Vector2(147.5, 68.4), "angle": 0.0133},
 	{"name": "Iqbal Maidan", "kind": "iqbal_maidan", "pos": Vector2(149.8, 499.6), "size": Vector2(110.3, 34.6), "angle": 2.6329},
+	{"name": "Sheesh Mahal", "kind": "sheesh_mahal", "pos": Vector2(206.4, 457.3), "size": Vector2(55.2, 72.2), "angle": -0.2419},
 	{"name": "Taj-ul-Masajid", "kind": "taj", "pos": Vector2(-377.2, -273.3), "size": Vector2(130.5, 109.7), "angle": -3.0928},
 	{"name": "Statue of Raja Bhoj", "kind": "raja_bhoj", "pos": Vector2(-356.7, 441.9), "size": Vector2(10.0, 10.0), "angle": 0.0000},
 	{"name": "Sadar Manzil", "kind": "sadar_manzil", "pos": Vector2(59.2, 377.2), "size": Vector2(46.0, 30.0), "angle": 0.0000},
 	{"name": "Gauhar Mahal", "kind": "gauhar_mahal", "pos": Vector2(95.8, 566.7), "size": Vector2(40.0, 34.0), "angle": 0.0000},
+	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
 ]
 
 static var AREAS: Array = [

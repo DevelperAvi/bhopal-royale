@@ -242,6 +242,93 @@ class Kit:
 		dome(r * 0.95, pos + Vector3(0, h + 2.2, 0), cap, 1.4)
 		finial(pos + Vector3(0, h + 2.2 + r * 1.2, 0), 2.0)
 
+	func sphere(r: float, pos: Vector3, key: String, squash: float = 1.0, segs: int = 10) -> void:
+		var s := SphereMesh.new()
+		s.radius = r
+		s.height = r * 2.0 * squash
+		s.radial_segments = segs
+		s.rings = maxi(4, segs / 2)
+		add(s, key, Transform3D(Basis(), pos))
+
+	# A wall opening read from a distance: dark panel with a round arch head,
+	# set 6 cm proud of a wall whose outward normal is rotated `ry` from +Z.
+	func arch(center: Vector3, w: float, h: float, ry: float, key: String = "shadow") -> void:
+		var rect_h := maxf(0.1, h - w * 0.5)
+		var b := Basis(Vector3.UP, ry)
+		var out := b * Vector3(0, 0, 0.06)
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, rect_h, 0.1)
+		add(bm, key, Transform3D(b, center + Vector3(0, rect_h * 0.5, 0) + out))
+		var c := CylinderMesh.new()
+		c.top_radius = w * 0.5
+		c.bottom_radius = w * 0.5
+		c.height = 0.1
+		c.radial_segments = 14
+		c.rings = 1
+		add(c, key, Transform3D(b * Basis(Vector3.RIGHT, PI * 0.5), center + Vector3(0, rect_h, 0) + out))
+
+	# Row of `n` arches along a wall face. `face` = centre of the face at
+	# ground level, `ry` = its outward direction, `length` = face width.
+	func arcade(face: Vector3, ry: float, length: float, n: int, base_y: float, aw: float, ah: float, key: String = "shadow") -> void:
+		var along := Basis(Vector3.UP, ry) * Vector3(1, 0, 0)
+		for i in n:
+			var t := (float(i) + 0.5) / float(n) - 0.5
+			arch(face + along * (t * length) + Vector3(0, base_y, 0), aw, ah, ry, key)
+
+	# Crenellated parapet round a w x d roof at height y.
+	func parapet(w: float, d: float, y: float, key: String, step: float = 1.6) -> void:
+		box(Vector3(w, 0.5, d), Vector3(0, y + 0.25, 0), key, false)
+		for side in [-1.0, 1.0]:
+			var nx := int(w / step)
+			for i in nx:
+				box(Vector3(step * 0.5, 0.7, 0.4), Vector3(-w * 0.5 + step * (float(i) + 0.5), y + 0.85, side * (d * 0.5 - 0.2)), key, false)
+			var nz := int(d / step)
+			for j in nz:
+				box(Vector3(0.4, 0.7, step * 0.5), Vector3(side * (w * 0.5 - 0.2), y + 0.85, -d * 0.5 + step * (float(j) + 0.5)), key, false)
+
+	# Rooftop pavilion: four slim columns, a chhajja ledge and a dome.
+	func chhatri(base: Vector3, r: float, col: String, dome_key: String) -> void:
+		for px in [-1.0, 1.0]:
+			for pz in [-1.0, 1.0]:
+				box(Vector3(0.28, r * 1.5, 0.28), base + Vector3(px * r * 0.65, r * 0.75, pz * r * 0.65), col, false)
+		box(Vector3(r * 1.9, 0.22, r * 1.9), base + Vector3(0, r * 1.5 + 0.11, 0), col, false)
+		dome(r * 0.85, base + Vector3(0, r * 1.5 + 0.22, 0), dome_key, 1.3)
+		finial(base + Vector3(0, r * 1.5 + 0.22 + r * 1.05, 0), 0.9)
+
+	# Projecting jharokha balcony on a face (outward rotation ry).
+	func jharokha(at: Vector3, ry: float, w: float, body: String, roof: String) -> void:
+		var b := Basis(Vector3.UP, ry)
+		var o := b * Vector3(0, 0, 0.7)
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, 0.35, 1.4)
+		add(bm, body, Transform3D(b, at + o))                               # floor slab
+		var rail := BoxMesh.new()
+		rail.size = Vector3(w, 0.9, 0.12)
+		add(rail, body, Transform3D(b, at + b * Vector3(0, 0.6, 1.35)))    # front rail
+		var win := BoxMesh.new()
+		win.size = Vector3(w - 0.6, 1.6, 0.1)
+		add(win, "shadow", Transform3D(b, at + b * Vector3(0, 1.3, 0.08))) # opening behind
+		var cap := BoxMesh.new()
+		cap.size = Vector3(w + 0.5, 0.25, 1.9)
+		add(cap, roof, Transform3D(b, at + b * Vector3(0, 2.45, 0.7)))     # chhajja
+		var dm := SphereMesh.new()
+		dm.radius = w * 0.32
+		dm.height = w * 0.32 * 2.4
+		dm.radial_segments = 10
+		dm.rings = 5
+		dm.is_hemisphere = true
+		add(dm, roof, Transform3D(b, at + b * Vector3(0, 2.57, 0.7)))
+
+	func tree(pos: Vector3, s: float) -> void:
+		cyl(0.18 * s, 0.3 * s, 3.0 * s, pos + Vector3(0, 1.5 * s, 0), "bark", 6)
+		sphere(1.9 * s, pos + Vector3(0, 4.0 * s, 0), "leaf", 0.75, 8)
+		sphere(1.3 * s, pos + Vector3(0.9 * s, 3.5 * s, 0.5 * s), "leaf", 0.8, 8)
+
+	func lamp_post(pos: Vector3) -> void:
+		cyl(0.07, 0.11, 4.2, pos + Vector3(0, 2.1, 0), "iron", 6)
+		box(Vector3(0.9, 0.08, 0.08), pos + Vector3(0.35, 4.15, 0), "iron", false)
+		sphere(0.2, pos + Vector3(0.75, 3.95, 0), "lamp", 1.0, 6)
+
 	func build(parent: Node3D, nm: String) -> void:
 		var mesh := ArrayMesh.new()
 		var si := 0
@@ -287,8 +374,40 @@ static func _landmark_mats() -> Dictionary:
 			"gold": _mat(Color(0.95, 0.74, 0.25), 0.3, 0.8),
 			"bronze": _mat(Color(0.42, 0.30, 0.18), 0.35, 0.7),
 			"grass": _mat(Color(0.30, 0.46, 0.22), 0.95),
+			# Royal quadrangle (zone 6) palette
+			"shadow": _mat(Color(0.10, 0.075, 0.06), 0.95),     # openings read as depth
+			"brick": _mat(Color(0.64, 0.27, 0.19), 0.85),       # Sadar Manzil red brick
+			"brick_dark": _mat(Color(0.48, 0.18, 0.13), 0.85),
+			"alabaster": _mat(Color(0.95, 0.94, 0.90), 0.55),   # Shaukat Mahal
+			"alab_trim": _mat(Color(0.80, 0.80, 0.78), 0.6),
+			"ochre": _mat(Color(0.84, 0.66, 0.40), 0.85),       # Gauhar Mahal lime plaster
+			"wood": _mat(Color(0.36, 0.22, 0.12), 0.75),        # jharokha timber
+			"marble": _mat(Color(0.96, 0.95, 0.93), 0.35),      # Moti Masjid
+			"maroon": _mat(Color(0.46, 0.13, 0.12), 0.8),       # Moti Masjid minarets
+			"sandstone": _mat(Color(0.72, 0.42, 0.32), 0.85),
+			"paving": _mat(Color(0.62, 0.58, 0.52), 0.95),
+			"bark": _mat(Color(0.33, 0.24, 0.16), 0.95),
+			"leaf": _mat(Color(0.20, 0.38, 0.15), 0.9),
+			"iron": _mat(Color(0.12, 0.12, 0.13), 0.5, 0.6),
+			"lamp": _lamp_mat(),
 		}
 	return _lm_mats
+
+static func _lamp_mat() -> StandardMaterial3D:
+	var m := _mat(Color(1.0, 0.9, 0.7), 0.4)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.85, 0.6)
+	m.emission_energy_multiplier = 0.6
+	return m
+
+# Palaces of the royal quadrangle face Iqbal Maidan, as in Bhopal.
+const FACE_MAIDAN := ["sadar_manzil", "gauhar_mahal", "shaukat_mahal", "sheesh_mahal"]
+
+static func _maidan_centre() -> Vector2:
+	for l in MapData.LANDMARKS:
+		if l["kind"] == "iqbal_maidan":
+			return l["pos"]
+	return Vector2(150, 500)
 
 static func build_landmarks(parent: Node3D) -> void:
 	var root := Node3D.new()
@@ -297,24 +416,33 @@ static func build_landmarks(parent: Node3D) -> void:
 	for l in MapData.LANDMARKS:
 		var p: Vector2 = l["pos"]
 		var basis := Basis(Vector3.UP, float(l["angle"]))
-		# Orient so local -X ("back", the qibla wall for mosques) faces west.
-		var west_local := basis.inverse() * Vector3(-1, 0, 0)
 		var size: Vector2 = l["size"]
-		if absf(west_local.z) > absf(west_local.x):
-			basis = basis * Basis(Vector3.UP, PI * 0.5)
-			size = Vector2(size.y, size.x)
-		if (basis * Vector3(-1, 0, 0)).x > 0.0:
-			basis = basis * Basis(Vector3.UP, PI)
+		var kind := String(l["kind"])
+		if kind in FACE_MAIDAN:
+			# Local +Z (the facade) points at the maidan; x = the long side.
+			var to_m := _maidan_centre() - p
+			basis = Basis(Vector3.UP, atan2(to_m.x, to_m.y))
+			size = Vector2(maxf(size.x, size.y), minf(size.x, size.y))
+		else:
+			# Orient so local -X ("back", the qibla wall for mosques) faces west.
+			var west_local := basis.inverse() * Vector3(-1, 0, 0)
+			if absf(west_local.z) > absf(west_local.x):
+				basis = basis * Basis(Vector3.UP, PI * 0.5)
+				size = Vector2(size.y, size.x)
+			if (basis * Vector3(-1, 0, 0)).x > 0.0:
+				basis = basis * Basis(Vector3.UP, PI)
 		var kit := Kit.new(Transform3D(basis, Vector3(p.x, 0.0, p.y)))
 		kit.mats = _landmark_mats()
 		match String(l["kind"]):
 			"taj": _taj(kit, size)
 			"moti_masjid": _moti(kit, size)
 			"jama_masjid": _jama(kit, size)
-			"sadar_manzil": _palace(kit, size, "red", "cream", 3)
-			"gauhar_mahal": _palace(kit, size, "cream", "red", 2)
+			"sadar_manzil": _sadar_manzil(kit, size)
+			"gauhar_mahal": _gauhar_mahal(kit, size)
+			"shaukat_mahal": _shaukat_mahal(kit, size)
+			"sheesh_mahal": _sheesh_mahal(kit, size)
 			"raja_bhoj": _statue(kit)
-			"iqbal_maidan": kit.box(Vector3(size.x, 0.04, size.y), Vector3(0, -0.015, 0), "grass", false)
+			"iqbal_maidan": _iqbal_maidan(kit, size)
 		kit.build(root, String(l["kind"]))
 
 # Taj-ul-Masajid: walled courtyard, prayer hall on the west with three white
@@ -350,17 +478,239 @@ static func _taj(k: Kit, s: Vector2) -> void:
 	k.box(Vector3(3.0, 2.0, gate + 6.0), Vector3(w * 0.5, 10.0, 0), "pink_dark", false)
 	k.box(Vector3(14.0, 0.5, 9.0), Vector3(w * 0.1, 0.2, 0), "white") # ablution tank rim
 
-# Moti Masjid: small white marble mosque, two dark-red minarets with gold tops.
+# Moti Masjid ("Pearl Mosque", Sikandar Jahan Begum, 1860): modelled on
+# Delhi's Jama Masjid at a smaller scale — a raised red-sandstone courtyard
+# reached by steps from the east, a white marble prayer hall on the west with
+# a tall central arch, three domes, and two slender dark-red minarets whose
+# tops are gilded.
 static func _moti(k: Kit, s: Vector2) -> void:
-	var w := clampf(s.x * 0.35, 22.0, 34.0)
-	var d := clampf(s.y * 0.55, 18.0, 32.0)
-	k.box(Vector3(w + 8.0, 1.0, d + 6.0), Vector3(4.0, 0.5, 0), "stone")
-	k.box(Vector3(10.0, 11.0, d), Vector3(-w * 0.5 + 5.0, 6.5, 0), "white")
-	k.dome(5.0, Vector3(-w * 0.5 + 5.0, 12.0, 0), "white")
-	k.finial(Vector3(-w * 0.5 + 5.0, 17.6, 0), 2.0)
+	var w := clampf(s.x * 0.45, 40.0, 60.0)   # east-west (local x; -x = west)
+	var d := clampf(s.y * 0.7, 30.0, 46.0)    # north-south
+	var ph := 2.4                             # plinth height
+	k.box(Vector3(w, ph, d), Vector3(0, ph * 0.5, 0), "sandstone")
+	k.box(Vector3(w - 0.6, 0.08, d - 0.6), Vector3(0, ph + 0.04, 0), "paving", false)
+	for i in 4: # broad east steps
+		var sw := 14.0
+		k.box(Vector3(1.0, ph * float(4 - i) / 4.0, sw), Vector3(w * 0.5 + 0.5 + float(i), ph * float(4 - i) / 8.0, 0), "sandstone")
+	# Courtyard enclosure (north, south, east with a gateway).
+	var wh := 2.6
 	for side in [-1.0, 1.0]:
-		k.dome(3.2, Vector3(-w * 0.5 + 5.0, 12.0, side * d * 0.3), "white")
-		k.minaret(Vector3(-w * 0.5 + 5.0, 1.0, side * (d * 0.5 + 1.8)), 24.0, 1.7, "red", "gold")
+		k.box(Vector3(w, wh, 0.9), Vector3(0, ph + wh * 0.5, side * (d * 0.5 - 0.45)), "sandstone")
+		k.box(Vector3(0.9, wh, d * 0.5 - 4.0), Vector3(w * 0.5 - 0.45, ph + wh * 0.5, side * (d * 0.25 + 2.0)), "sandstone")
+		k.arcade(Vector3(0, ph, side * (d * 0.5 - 0.9)), 0.0 if side < 0 else PI, w - 6.0, 8, 0.3, 1.4, 1.9)
+	k.box(Vector3(2.2, 6.5, 9.0), Vector3(w * 0.5 - 0.6, ph + 3.25, 0), "sandstone")       # east gateway
+	k.arch(Vector3(w * 0.5 + 0.5, ph, 0), 3.2, 4.6, PI * 0.5)
+	k.dome(1.6, Vector3(w * 0.5 - 0.6, ph + 6.5, -3.0), "marble", 1.2)
+	k.dome(1.6, Vector3(w * 0.5 - 0.6, ph + 6.5, 3.0), "marble", 1.2)
+	k.box(Vector3(7.0, 0.5, 5.0), Vector3(w * 0.1, ph + 0.25, 0), "marble", false)        # ablution tank
+	k.box(Vector3(6.0, 0.06, 4.0), Vector3(w * 0.1, ph + 0.5, 0), "shadow", false)
+	# Prayer hall.
+	var hd := 12.0
+	var hl := d * 0.7
+	var hx := -w * 0.5 + hd * 0.5
+	var hh := 9.0
+	k.box(Vector3(hd, hh, hl), Vector3(hx, ph + hh * 0.5, 0), "marble")
+	k.box(Vector3(hd + 0.6, 0.5, hl + 0.6), Vector3(hx, ph + hh, 0), "marble", false)
+	var fx := hx + hd * 0.5
+	k.box(Vector3(1.0, hh + 3.0, 7.0), Vector3(fx + 0.4, ph + (hh + 3.0) * 0.5, 0), "marble")   # central pishtaq
+	k.arch(Vector3(fx + 0.9, ph, 0), 4.0, 7.6, PI * 0.5)
+	for side in [-1.0, 1.0]:
+		for j in 2:
+			k.arch(Vector3(fx, ph, side * (6.0 + float(j) * 4.6)), 2.8, 5.4, PI * 0.5)
+	for side in [-1.0, 1.0]: # small corner kiosks on the pishtaq
+		k.chhatri(Vector3(fx + 0.4, ph + hh + 3.0, side * 2.8), 0.8, "marble", "gold")
+	# Three domes on drums.
+	k.cyl(3.6, 3.6, 2.0, Vector3(hx, ph + hh + 1.0, 0), "marble", 16)
+	k.dome(3.9, Vector3(hx, ph + hh + 2.0, 0), "marble", 1.25)
+	k.finial(Vector3(hx, ph + hh + 2.0 + 4.9, 0), 2.2)
+	for side in [-1.0, 1.0]:
+		var dz: float = side * hl * 0.3
+		k.cyl(2.4, 2.4, 1.4, Vector3(hx, ph + hh + 0.7, dz), "marble", 14)
+		k.dome(2.6, Vector3(hx, ph + hh + 1.4, dz), "marble", 1.25)
+		k.finial(Vector3(hx, ph + hh + 1.4 + 3.3, dz), 1.6)
+	# Dark-red minarets with gilded tops at the hall's front corners.
+	for side in [-1.0, 1.0]:
+		k.minaret(Vector3(fx + 1.2, ph, side * (hl * 0.5 + 1.2)), 25.0, 1.35, "maroon", "gold")
+
+# Sadar Manzil (1898): the Nawabs' hall of public audience — red brick with
+# cream trim, a long ground-floor arcade of tall arches, arched windows above,
+# a tall central portal and corner pavilions.
+static func _sadar_manzil(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x, 34.0, 48.0)
+	var d := clampf(s.y, 20.0, 30.0)
+	var fh := 4.8
+	var h := fh * 2.0
+	k.box(Vector3(w + 1.2, 0.8, d + 1.2), Vector3(0, 0.4, 0), "sandstone")
+	k.box(Vector3(w, h, d), Vector3(0, 0.8 + h * 0.5, 0), "brick")
+	for f in [1, 2]:
+		k.box(Vector3(w + 0.5, 0.35, d + 0.5), Vector3(0, 0.8 + fh * float(f) - 0.1, 0), "cream", false)
+	var front := Vector3(0, 0, d * 0.5)
+	k.arcade(front + Vector3(0, 0.8, 0), 0.0, w - 6.0, 9, 0.0, 2.5, 3.9)
+	k.arcade(front + Vector3(0, 0.8, 0), 0.0, w - 6.0, 9, fh + 0.7, 1.3, 2.5)
+	k.arcade(Vector3(0, 0.8, -d * 0.5), PI, w - 6.0, 9, fh + 0.7, 1.3, 2.5)
+	for side in [-1.0, 1.0]:
+		k.arcade(Vector3(side * w * 0.5, 0.8, 0), side * PI * 0.5, d - 4.0, 5, 0.0, 2.3, 3.6)
+		k.arcade(Vector3(side * w * 0.5, 0.8, 0), side * PI * 0.5, d - 4.0, 5, fh + 0.7, 1.2, 2.4)
+	k.parapet(w, d, 0.8 + h, "cream")
+	# Central portal, taller and projecting, with a grand arch.
+	var pw := 10.0
+	var ph := h + 4.6
+	k.box(Vector3(pw, ph, 3.0), Vector3(0, 0.8 + ph * 0.5, d * 0.5 + 1.0), "brick_dark")
+	k.box(Vector3(pw + 0.6, 0.4, 3.6), Vector3(0, 0.8 + ph, d * 0.5 + 1.0), "cream", false)
+	k.arch(Vector3(0, 0.8, d * 0.5 + 2.5), 5.4, 8.6, 0.0)
+	k.arch(Vector3(0, 0.8 + 10.0, d * 0.5 + 2.5), 2.0, 2.6, 0.0)
+	k.chhatri(Vector3(-pw * 0.5 + 1.0, 0.8 + ph + 0.4, d * 0.5 + 1.0), 1.0, "cream", "cream")
+	k.chhatri(Vector3(pw * 0.5 - 1.0, 0.8 + ph + 0.4, d * 0.5 + 1.0), 1.0, "cream", "cream")
+	k.dome(1.8, Vector3(0, 0.8 + ph + 0.4, d * 0.5 + 1.0), "cream", 1.3)
+	k.finial(Vector3(0, 0.8 + ph + 0.4 + 2.3, d * 0.5 + 1.0), 1.4)
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			k.chhatri(Vector3(cx * (w * 0.5 - 1.6), 0.8 + h + 0.5, cz * (d * 0.5 - 1.6)), 1.2, "cream", "cream")
+
+# Shaukat Mahal (1830s): white Indo-French palace at the Chowk entrance,
+# designed by a Frenchman — Gothic-arched colonnade, balustraded storeys,
+# corner cupola towers and a crown on the central bay.
+static func _shaukat_mahal(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x, 30.0, 40.0)
+	var d := clampf(s.y, 16.0, 22.0)
+	var fh := 4.2
+	var h := fh * 3.0
+	k.box(Vector3(w + 1.0, 0.7, d + 1.0), Vector3(0, 0.35, 0), "stone")
+	k.box(Vector3(w, h, d), Vector3(0, 0.7 + h * 0.5, 0), "alabaster")
+	for f in [1, 2, 3]:
+		k.box(Vector3(w + 0.6, 0.4, d + 0.6), Vector3(0, 0.7 + fh * float(f) - 0.1, 0), "alab_trim", false)
+	var front := Vector3(0, 0.7, d * 0.5)
+	k.arcade(front, 0.0, w - 4.0, 11, 0.0, 1.9, 3.5)          # pointed colonnade
+	for f in [1, 2]:
+		k.arcade(front, 0.0, w - 4.0, 11, fh * float(f) + 0.6, 1.0, 2.4)
+		k.arcade(Vector3(0, 0.7, -d * 0.5), PI, w - 4.0, 11, fh * float(f) + 0.6, 1.0, 2.4)
+	for side in [-1.0, 1.0]:
+		for f in [0, 1, 2]:
+			k.arcade(Vector3(side * w * 0.5, 0.7, 0), side * PI * 0.5, d - 4.0, 4, fh * float(f) + 0.6, 1.0, 2.4)
+	# Balustrade.
+	k.box(Vector3(w, 0.9, 0.3), Vector3(0, 0.7 + h + 0.45, d * 0.5 - 0.15), "alab_trim", false)
+	k.box(Vector3(w, 0.9, 0.3), Vector3(0, 0.7 + h + 0.45, -d * 0.5 + 0.15), "alab_trim", false)
+	# Central bay with the crown.
+	var bw := 8.0
+	var bh := h + 5.0
+	k.box(Vector3(bw, bh, d + 1.6), Vector3(0, 0.7 + bh * 0.5, 0), "alabaster")
+	k.arch(Vector3(0, 0.7, d * 0.5 + 0.8), 3.4, 6.2, 0.0)
+	k.arch(Vector3(0, 0.7 + 8.0, d * 0.5 + 0.8), 2.4, 4.0, 0.0)
+	k.arch(Vector3(0, 0.7 + 13.2, d * 0.5 + 0.8), 1.6, 2.6, 0.0)
+	var cy := 0.7 + bh
+	k.cyl(3.1, 3.3, 1.2, Vector3(0, cy + 0.6, 0), "alab_trim", 16)
+	for i in 10: # crown points
+		var a := TAU * float(i) / 10.0
+		k.finial(Vector3(cos(a) * 3.0, cy + 1.2, sin(a) * 3.0), 2.0)
+	k.dome(2.1, Vector3(0, cy + 1.2, 0), "alabaster", 1.1)
+	k.finial(Vector3(0, cy + 1.2 + 2.3, 0), 1.8)
+	# Corner towers with European cupolas.
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			var tp := Vector3(cx * (w * 0.5), 0.7, cz * (d * 0.5))
+			k.cyl(1.7, 1.9, h + 3.0, tp + Vector3(0, (h + 3.0) * 0.5, 0), "alabaster", 12, true)
+			k.cyl(2.1, 2.1, 0.4, tp + Vector3(0, h + 3.2, 0), "alab_trim", 12)
+			k.dome(1.75, tp + Vector3(0, h + 3.4, 0), "alab_trim", 1.1)
+			k.finial(tp + Vector3(0, h + 3.4 + 1.9, 0), 1.0)
+
+# Gauhar Mahal (Qudsia Begum, 1820): a lake-side courtyard palace in mixed
+# Mughal-Rajput style — ochre lime plaster, timber jharokhas, low parapets
+# and roofs sloping in towards a courtyard with a fountain.
+static func _gauhar_mahal(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x, 32.0, 42.0)
+	var d := clampf(s.y, 28.0, 36.0)
+	var t := 8.0       # wing depth
+	var fh := 4.5
+	var h := fh * 2.0
+	k.box(Vector3(w + 1.0, 0.6, d + 1.0), Vector3(0, 0.3, 0), "stone")
+	# Four wings round the courtyard.
+	k.box(Vector3(w, h, t), Vector3(0, 0.6 + h * 0.5, d * 0.5 - t * 0.5), "ochre")
+	k.box(Vector3(w, h, t), Vector3(0, 0.6 + h * 0.5, -d * 0.5 + t * 0.5), "ochre")
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(t, h, d - t * 2.0), Vector3(side * (w * 0.5 - t * 0.5), 0.6 + h * 0.5, 0), "ochre")
+	k.box(Vector3(w + 0.4, 0.3, d + 0.4), Vector3(0, 0.6 + fh, 0), "cream", false)  # floor band (hidden inside courtyard)
+	# Roofs sloping inward, behind a low parapet.
+	var slope := 0.18
+	for side in [-1.0, 1.0]:
+		var rm := BoxMesh.new()
+		rm.size = Vector3(w, 0.3, t + 0.6)
+		k.add(rm, "brick_dark", Transform3D(Basis(Vector3.RIGHT, side * slope), Vector3(0, 0.6 + h + 0.25, side * (d * 0.5 - t * 0.5))))
+		var rs := BoxMesh.new()
+		rs.size = Vector3(t + 0.6, 0.3, d - t * 2.0)
+		k.add(rs, "brick_dark", Transform3D(Basis(Vector3.FORWARD, side * slope), Vector3(side * (w * 0.5 - t * 0.5), 0.6 + h + 0.25, 0)))
+	k.box(Vector3(w, 0.8, 0.3), Vector3(0, 0.6 + h + 0.4, d * 0.5 - 0.15), "cream", false)
+	k.box(Vector3(w, 0.8, 0.3), Vector3(0, 0.6 + h + 0.4, -d * 0.5 + 0.15), "cream", false)
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(0.3, 0.8, d), Vector3(side * (w * 0.5 - 0.15), 0.6 + h + 0.4, 0), "cream", false)
+	# Street front: grand entrance, windows below, timber jharokhas above.
+	var front := Vector3(0, 0.6, d * 0.5)
+	k.box(Vector3(6.0, h + 2.2, 1.2), Vector3(0, 0.6 + (h + 2.2) * 0.5, d * 0.5 + 0.5), "ochre")
+	k.arch(Vector3(0, 0.6, d * 0.5 + 1.1), 3.2, 5.0, 0.0)
+	k.box(Vector3(6.6, 0.3, 1.8), Vector3(0, 0.6 + h + 2.2, d * 0.5 + 0.5), "cream", false)
+	k.arcade(front, 0.0, w - 10.0, 8, 0.6, 1.0, 1.8)
+	for i in 4:
+		var jx := (-1.5 + float(i)) * (w - 10.0) / 4.0
+		jx += signf(jx) * 3.0
+		k.jharokha(Vector3(jx, 0.6 + fh + 0.5, d * 0.5), 0.0, 2.6, "wood", "ochre")
+	for side in [-1.0, 1.0]:
+		k.arcade(Vector3(side * w * 0.5, 0.6, 0), side * PI * 0.5, d - 4.0, 6, fh + 0.9, 1.0, 1.8)
+	# Courtyard: paving, inner arcades and the fountain.
+	k.box(Vector3(w - t * 2.0, 0.06, d - t * 2.0), Vector3(0, 0.63, 0), "paving", false)
+	k.arcade(Vector3(0, 0.6, d * 0.5 - t), PI, w - t * 2.0 - 2.0, 6, 0.0, 2.0, 3.0)
+	k.arcade(Vector3(0, 0.6, -d * 0.5 + t), 0.0, w - t * 2.0 - 2.0, 6, 0.0, 2.0, 3.0)
+	k.cyl(2.4, 2.6, 0.6, Vector3(0, 0.9, 0), "sandstone", 16)
+	k.cyl(2.1, 2.1, 0.1, Vector3(0, 1.21, 0), "shadow", 16)
+	k.cyl(0.25, 0.35, 1.4, Vector3(0, 1.6, 0), "sandstone", 8)
+	k.chhatri(Vector3(-w * 0.5 + 2.0, 0.6 + h + 0.3, d * 0.5 - 2.0), 1.1, "cream", "ochre")
+	k.chhatri(Vector3(w * 0.5 - 2.0, 0.6 + h + 0.3, d * 0.5 - 2.0), 1.1, "cream", "ochre")
+
+# Sheesh Mahal ("palace of mirrors") by the maidan: a cream two-storey
+# palace with an arcaded front, parapet and a small central dome.
+static func _sheesh_mahal(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x, 30.0, 48.0)
+	var d := clampf(s.y, 20.0, 34.0)
+	var fh := 4.6
+	var h := fh * 2.0
+	k.box(Vector3(w + 1.0, 0.7, d + 1.0), Vector3(0, 0.35, 0), "stone")
+	k.box(Vector3(w, h, d), Vector3(0, 0.7 + h * 0.5, 0), "cream")
+	k.box(Vector3(w + 0.5, 0.35, d + 0.5), Vector3(0, 0.7 + fh, 0), "sandstone", false)
+	var front := Vector3(0, 0.7, d * 0.5)
+	k.box(Vector3(w - 4.0, fh, 3.0), Vector3(0, 0.7 + fh * 0.5, d * 0.5 + 1.5), "cream")  # verandah
+	k.arcade(front + Vector3(0, 0, 3.0), 0.0, w - 5.0, 10, 0.0, 2.3, 3.6)
+	k.arcade(front, 0.0, w - 4.0, 10, fh + 0.7, 1.3, 2.4)
+	k.arcade(Vector3(0, 0.7, -d * 0.5), PI, w - 4.0, 10, fh + 0.7, 1.3, 2.4)
+	for side in [-1.0, 1.0]:
+		k.arcade(Vector3(side * w * 0.5, 0.7, 0), side * PI * 0.5, d - 4.0, 6, fh + 0.7, 1.3, 2.4)
+		k.arcade(Vector3(side * w * 0.5, 0.7, 0), side * PI * 0.5, d - 4.0, 6, 0.6, 1.6, 2.8)
+	k.parapet(w, d, 0.7 + h, "sandstone")
+	k.cyl(3.2, 3.2, 1.6, Vector3(0, 0.7 + h + 0.8, 0), "cream", 16)
+	k.dome(3.4, Vector3(0, 0.7 + h + 1.6, 0), "cream", 1.1)
+	k.finial(Vector3(0, 0.7 + h + 1.6 + 3.7, 0), 1.8)
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			k.chhatri(Vector3(cx * (w * 0.5 - 1.5), 0.7 + h + 0.5, cz * (d * 0.5 - 1.5)), 1.0, "sandstone", "cream")
+
+# Iqbal Maidan (old Khirniwala Maidan): the open ground at the heart of the
+# royal quadrangle — lawn, paved promenade, shade trees, lamp posts and a
+# small stage at the east end.
+static func _iqbal_maidan(k: Kit, s: Vector2) -> void:
+	var L := s.x
+	var W := s.y
+	k.box(Vector3(L, 0.04, W), Vector3(0, -0.015, 0), "grass", false)
+	var pw := 2.6
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(L, 0.05, pw), Vector3(0, 0.0, side * (W * 0.5 - pw * 0.5)), "paving", false)
+		k.box(Vector3(pw, 0.05, W - pw * 2.0), Vector3(side * (L * 0.5 - pw * 0.5), 0.0, 0), "paving", false)
+	k.box(Vector3(L - pw * 2.0, 0.045, 2.0), Vector3(0, 0.0, 0), "paving", false)      # centre walk
+	var n := int(L / 16.0)
+	for i in n:
+		var x := -L * 0.5 + 8.0 + float(i) * (L - 16.0) / maxf(1.0, float(n - 1))
+		for side in [-1.0, 1.0]:
+			k.tree(Vector3(x, 0, side * (W * 0.5 - 5.5)), 1.05 + 0.15 * float((i + int(side)) % 3))
+			k.lamp_post(Vector3(x + 8.0 if x + 8.0 < L * 0.5 - 4.0 else x - 8.0, 0, side * (W * 0.5 - 1.3)))
+	# Stage (chabutra) at the east end.
+	k.box(Vector3(6.0, 1.0, 10.0), Vector3(L * 0.5 - 8.0, 0.5, 0), "sandstone")
+	k.box(Vector3(1.0, 0.5, 4.0), Vector3(L * 0.5 - 11.5, 0.25, 0), "sandstone")
 
 # Jama Masjid: red sandstone on a raised plinth, gold-capped minarets.
 static func _jama(k: Kit, s: Vector2) -> void:
@@ -374,23 +724,6 @@ static func _jama(k: Kit, s: Vector2) -> void:
 		k.dome(3.4, Vector3(-w * 0.5 + 6.0, 12.9, side * d * 0.24), "white")
 		k.minaret(Vector3(-w * 0.5 + 6.0, 0.9, side * (d * 0.4 + 2.2)), 30.0, 2.0, "red", "gold")
 	k.box(Vector3(0.8, 4.0, d), Vector3(w * 0.5, 2.9, 0), "red") # low east screen wall
-
-# Sadar Manzil / Gauhar Mahal: heritage palace block with cornices and chhatris.
-static func _palace(k: Kit, s: Vector2, body: String, trim: String, floors: int) -> void:
-	var w := clampf(s.x, 24.0, 50.0)
-	var d := clampf(s.y, 18.0, 34.0)
-	var h := float(floors) * 4.6
-	k.box(Vector3(w, h, d), Vector3(0, h * 0.5, 0), body)
-	for f in floors:
-		k.box(Vector3(w + 0.6, 0.5, d + 0.6), Vector3(0, 4.6 * float(f + 1) - 0.25, 0), trim, false)
-	for cx in [-1.0, 1.0]:
-		for cz in [-1.0, 1.0]:
-			var c := Vector3(cx * (w * 0.5 - 2.0), h, cz * (d * 0.5 - 2.0))
-			for px in [-1.0, 1.0]:
-				for pz in [-1.0, 1.0]:
-					k.box(Vector3(0.35, 2.4, 0.35), c + Vector3(px * 1.2, 1.2, pz * 1.2), trim, false)
-			k.dome(1.8, c + Vector3(0, 2.4, 0), trim)
-	k.box(Vector3(1.0, h * 0.75, 6.0), Vector3(w * 0.5 + 0.2, h * 0.375, 0), trim, false) # grand entrance
 
 # Raja Bhoj statue: stepped plinth in the lake, bronze king with raised sword.
 static func _statue(k: Kit) -> void:

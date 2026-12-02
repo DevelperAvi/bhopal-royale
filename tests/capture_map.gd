@@ -12,6 +12,14 @@ const SHOTS := [
 	["m6_jama_masjid", Vector3(500, 20, 140), Vector3(565, 12, 202)],
 	["m7_street", Vector3(330, 2.2, 140), Vector3(330, 3, 60)],
 	["m8_sadar_manzil", Vector3(20, 14, 320), Vector3(59, 6, 377)],
+	# Zone 6: royal quadrangle round Iqbal Maidan
+	["z6_aerial", Vector3(-40, 95, 660), Vector3(170, 0, 470)],
+	["z6_sadar", Vector3(95, 7, 425), Vector3(59, 7, 377)],
+	["z6_shaukat", Vector3(134, 7, 508), Vector3(90, 7, 524)],
+	["z6_gauhar", Vector3(55, 38, 615), Vector3(96, 4, 567)],
+	["z6_sheesh", Vector3(162, 7, 492), Vector3(206, 7, 457)],
+	["z6_moti", Vector3(372, 7, 556), Vector3(299, 9, 549)],
+	["z6_maidan", Vector3(104, 1.8, 478), Vector3(196, 3, 522)],
 ]
 func _init() -> void:
 	var out: String = OS.get_cmdline_user_args()[0]
