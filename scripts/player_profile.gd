@@ -18,6 +18,7 @@ var player_name: String = ""
 var selected_character_id: String = "nawab_e_bhopal"
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
+var selected_vehicle_id: String = "bhopal_jeep"
 
 func _ready() -> void:
 	load_profile()
@@ -41,6 +42,7 @@ func load_profile() -> void:
 		selected_character_id = String(data.get("selected_character_id", "nawab_e_bhopal"))
 		selected_map_id = String(data.get("selected_map_id", "bhopal_royale"))
 		selected_weapon_id = String(data.get("selected_weapon_id", ""))
+		selected_vehicle_id = String(data.get("selected_vehicle_id", "bhopal_jeep"))
 		last_placement = int(data.get("last_placement", 0))
 		last_kills = int(data.get("last_kills", 0))
 		last_won = bool(data.get("last_won", false))
@@ -58,6 +60,7 @@ func save_profile() -> void:
 		"selected_character_id": selected_character_id,
 		"selected_map_id": selected_map_id,
 		"selected_weapon_id": selected_weapon_id,
+		"selected_vehicle_id": selected_vehicle_id,
 		"last_placement": last_placement, "last_kills": last_kills,
 		"last_won": last_won, "last_xp_gain": last_xp_gain
 	})

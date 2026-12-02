@@ -7,6 +7,7 @@ class_name BhopalVehicle
 @export var brake_power: float = 26.0
 @export var max_hp: float = 600.0
 @export var max_speed_mps: float = 20.0
+var showcase := false # set before adding to the tree: lobby display only
 
 var hp: float = 600.0
 var boost_energy: float = 100.0
@@ -115,6 +116,14 @@ func _ready() -> void:
 			driver_seat.position = Vector3(0.0, 0.20, 0.10) # cushion top 0.59
 
 	hp = max_hp
+	if showcase:
+		# Lobby garage display: just the model, lights on — no physics, no sound.
+		freeze = true
+		remove_from_group("vehicle")
+		set_physics_process(false)
+		for light in _headlights:
+			light.visible = false # beams would paint a hot spot on the glossy lobby floor
+		return
 	if OS.is_debug_build() and vehicle_variant != "boat" and FileAccess.file_exists("user://bench_vehicle"):
 		_debug_seat_showcase()
 	if vehicle_variant != "boat":

@@ -35,6 +35,19 @@ const MAPS := [
 	}
 ]
 
+# Garage: the ride shown next to your fighter in the lobby. Stats are relative
+# to the fastest / toughest vehicle (see BhopalVehicle._ready).
+const VEHICLE_CATALOG := [
+	{"id": "bhopal_jeep", "title": "BHOPAL 4x4 JEEP", "tag": "TOUGHEST",
+		"desc": "Open-top 4x4 with the most armour — climbs anything around the Upper Lake.", "speed": 26.5, "armor": 950.0},
+	{"id": "motorcycle", "title": "ROYAL ENFIELD", "tag": "FASTEST",
+		"desc": "Thumping single-cylinder bike — top speed king, but zero cover.", "speed": 29.0, "armor": 420.0},
+	{"id": "auto_rickshaw", "title": "AUTO-RICKSHAW", "tag": "CITY RUNNER",
+		"desc": "Bhopal's three-wheeler: nimble through the Chowk lanes and old-city gullies.", "speed": 19.5, "armor": 550.0},
+	{"id": "boat", "title": "LAKE FERRY BOAT", "tag": "UPPER LAKE",
+		"desc": "Cross the Upper Lake while everyone else takes the long road around.", "speed": 14.5, "armor": 750.0},
+]
+
 const WEAPON_CATALOG := [
 	{"id": "", "title": "UNARMED DROP", "tag": "LOOT ON LANDING", "desc": "Drop empty-handed and scavenge weapons from Bhopal crates."},
 	{"id": "assault_rifle", "title": "TIGER AR-30", "tag": "FULL-AUTO AR", "desc": "Balanced mid-range rifle with steady recoil & 30-rd mag."},
@@ -60,6 +73,7 @@ var player_name: String = "Guest%d" % (randi() % 90000 + 10000)
 var selected_character_id: String = "nawab_e_bhopal"
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
+var selected_vehicle_id: String = "bhopal_jeep"
 
 var _logo_tex: Texture2D = null
 var _root: Control
@@ -199,6 +213,10 @@ func _load_from_profile() -> void:
 	var saved_weap: String = str(profile.get("selected_weapon_id")) if profile.get("selected_weapon_id") != null else ""
 	if saved_weap == "" or Player.WEAPON_TABLE.has(saved_weap):
 		selected_weapon_id = saved_weap
+	var saved_veh: String = str(profile.get("selected_vehicle_id")) if profile.get("selected_vehicle_id") != null else ""
+	for v in VEHICLE_CATALOG:
+		if v["id"] == saved_veh:
+			selected_vehicle_id = saved_veh
 
 func _save_to_profile(mark_perms: bool = false) -> void:
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
@@ -210,6 +228,7 @@ func _save_to_profile(mark_perms: bool = false) -> void:
 	profile.set("selected_character_id", selected_character_id)
 	profile.set("selected_map_id", selected_map_id)
 	profile.set("selected_weapon_id", selected_weapon_id)
+	profile.set("selected_vehicle_id", selected_vehicle_id)
 	if profile.has_method("save_profile"):
 		profile.call("save_profile")
 
@@ -310,10 +329,13 @@ func _process(delta: float) -> void:
 		_splash_bar.value = frac * 100.0
 		if _splash_pct_lbl:
 			_splash_pct_lbl.text = "%d%%" % int(frac * 100.0)
-		if _splash_logo_rect:
-			var sc: float = lerpf(0.86, 1.0, minf(1.0, frac * 1.9))
+		if _splash_logo_rect and _splash_logo_rect.scale.x < 1.0:
+			# One smooth zoom-in on time, not on load progress: progress moves in
+			# jumps while the world loads, which made the logo visibly flicker.
+			var k: float = clampf(_splash_elapsed / 0.7, 0.0, 1.0)
+			var sc: float = lerpf(0.9, 1.0, 1.0 - pow(1.0 - k, 3.0))
 			_splash_logo_rect.pivot_offset = _splash_logo_rect.size * 0.5
-			_splash_logo_rect.scale = Vector2(sc, sc)
+			_splash_logo_rect.scale = Vector2(sc, sc) if k < 1.0 else Vector2.ONE
 		var stage_txt := "INITIALIZING BHOPAL 3D TERRAIN..."
 		if _ext_loading and _ext_text != "":
 			stage_txt = _ext_text
@@ -355,6 +377,10 @@ func _process(delta: float) -> void:
 	if _lobby.visible:
 		_idle_time += delta
 		_update_start_button(delta)
+		if _preview_vehicle_root and is_instance_valid(_preview_vehicle_root):
+			var spin := _preview_vehicle_root.get_node_or_null("Spin") as Node3D
+			if spin:
+				spin.rotation.y += delta * 0.22 # slow showroom turntable
 		if _party_ui and is_instance_valid(_party_ui):
 			_party_ui.tick(delta, _idle_time, _preview_viewport)
 		if _preview_model_root and is_instance_valid(_preview_model_root):
@@ -414,6 +440,7 @@ func _panel_base(title_text: String, badge_text: String = "") -> Dictionary:
 		vbox.add_child(logo_wrap)
 		var mini := TextureRect.new()
 		mini.texture = _logo_tex
+		mini.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS # no shimmer when drawn small
 		mini.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		mini.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		mini.custom_minimum_size = Vector2(82, 82)
@@ -508,9 +535,11 @@ func _build_splash() -> void:
 		vbox.add_child(logo_center)
 		_splash_logo_rect = TextureRect.new()
 		_splash_logo_rect.texture = _logo_tex
+		_splash_logo_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS # no shimmer when drawn small
 		_splash_logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		_splash_logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		_splash_logo_rect.custom_minimum_size = Vector2(228, 228)
+		_splash_logo_rect.scale = Vector2(0.9, 0.9) # eases to 1.0 in _process
 		logo_center.add_child(_splash_logo_rect)
 
 	var edition := Label.new()
@@ -1071,7 +1100,7 @@ func _build_lobby() -> void:
 	nav_dock.anchor_top = 1.0
 	nav_dock.anchor_right = 1.0
 	nav_dock.anchor_bottom = 1.0
-	nav_dock.offset_left = -560.0
+	nav_dock.offset_left = -680.0 # five tabs
 	nav_dock.offset_right = -18.0
 	nav_dock.offset_top = -86.0
 	nav_dock.offset_bottom = -14.0
@@ -1091,6 +1120,7 @@ func _build_lobby() -> void:
 	for tab_spec in [
 		{"id": "clothes", "label": "CLOTHES"},
 		{"id": "guns", "label": "ARMORY"},
+		{"id": "garage", "label": "GARAGE"},
 		{"id": "map", "label": "MAPS"},
 		{"id": "career", "label": "CAREER"}
 	]:
@@ -1106,7 +1136,7 @@ func _build_lobby() -> void:
 		bv.add_theme_constant_override("separation", 2)
 		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(bv)
-		var bic := _make_icon({"clothes": "shirt", "guns": "rifle", "map": "map", "career": "trophy"}[tid], UITheme.COL_GOLD, 22.0)
+		var bic := _make_icon({"clothes": "shirt", "guns": "rifle", "garage": "car", "map": "map", "career": "trophy"}[tid], UITheme.COL_GOLD, 22.0)
 		bic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		bv.add_child(bic)
 		var bl := Label.new()
@@ -1140,6 +1170,7 @@ func _build_lobby() -> void:
 	hint_sb.set_corner_radius_all(14)
 	spin_hint.add_theme_stylebox_override("normal", hint_sb)
 	spin_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spin_hint.visible = false # the 5-tab dock sits here now; dragging still rotates
 	_lobby.add_child(spin_hint)
 
 	# ---- Right-Side PUBG Drawer ----
@@ -1219,13 +1250,20 @@ func _build_3d_lobby_stage() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.04, 0.08, 0.18)
-	sky_mat.sky_horizon_color = Color(0.28, 0.22, 0.18)
-	sky_mat.ground_bottom_color = Color(0.03, 0.04, 0.07)
-	sky_mat.ground_horizon_color = Color(0.16, 0.14, 0.13)
+	# Bhopal dusk: deep indigo overhead, a warm saffron band on the horizon.
+	sky_mat.sky_top_color = Color(0.025, 0.035, 0.09)
+	sky_mat.sky_horizon_color = Color(0.62, 0.34, 0.17)
+	sky_mat.sky_curve = 0.09
+	sky_mat.ground_bottom_color = Color(0.02, 0.025, 0.045)
+	sky_mat.ground_horizon_color = Color(0.30, 0.18, 0.12)
+	sky_mat.sun_angle_max = 0.0
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	env.fog_enabled = true # depth: the skyline fades into the dusk haze
+	env.fog_light_color = Color(0.20, 0.13, 0.11)
+	env.fog_density = 0.035
+	env.fog_sky_affect = 0.0
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.56, 0.62, 0.74)
 	env.ambient_light_energy = 0.85
@@ -1237,6 +1275,7 @@ func _build_3d_lobby_stage() -> void:
 	key_light.light_energy = 1.4
 	key_light.light_color = Color(1.0, 0.92, 0.82)
 	key_light.shadow_enabled = false
+	key_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY # no sun disc in the backdrop
 	_preview_viewport.add_child(key_light)
 
 	var rim_cool := OmniLight3D.new()
@@ -1288,26 +1327,14 @@ func _build_3d_lobby_stage() -> void:
 	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD.darkened(0.15), 0.2, 0.3, 0.35)
 	_preview_viewport.add_child(gold_ring)
 
-	# Flanking hangar pylons & crate props for depth
-	var pylon_mat := Characters._mat(Color(0.08, 0.10, 0.14), 0.4, 0.55)
-	var strip_mat := Characters._mat(Color(1.0, 0.86, 0.62), 0.1, 0.3, 0.30)
-	for sx in [-1.0, 1.0]:
-		var py := MeshInstance3D.new()
-		var py_m := BoxMesh.new()
-		py_m.size = Vector3(0.38, 4.2, 0.55)
-		py.mesh = py_m
-		py.position = Vector3(sx * 2.55, 1.8, -2.4)
-		py.rotation.y = deg_to_rad(-sx * 20.0)
-		py.material_override = pylon_mat
-		_preview_viewport.add_child(py)
-
-		var st := MeshInstance3D.new()
-		var st_m := BoxMesh.new()
-		st_m.size = Vector3(0.025, 2.8, 0.03)
-		st.mesh = st_m
-		st.position = Vector3(sx * 2.38, 1.8, -2.18)
-		st.material_override = strip_mat
-		_preview_viewport.add_child(st)
+	# Designed backdrop (skyline, lake, floor, beams, dust) + the garage ride.
+	_build_stage_backdrop(_preview_viewport)
+	_preview_vehicle_root = Node3D.new()
+	_preview_vehicle_root.position = Vector3(3.3, 0.0, -3.9)
+	_preview_vehicle_root.scale = Vector3.ONE * 0.85
+	_preview_vehicle_root.rotation.y = -0.6
+	_preview_viewport.add_child(_preview_vehicle_root)
+	_rebuild_preview_vehicle()
 
 	_preview_model_root = Node3D.new()
 	_preview_model_root.rotation.y = _preview_yaw
@@ -1318,6 +1345,197 @@ func _build_3d_lobby_stage() -> void:
 	_preview_cam.rotation_degrees = Vector3(-5.5, 0.0, 0.0)
 	_preview_cam.fov = 44.0
 	_preview_viewport.add_child(_preview_cam)
+
+var _preview_vehicle_root: Node3D = null
+
+static func _flat_mat(col: Color, additive: bool = false) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if col.a < 1.0 or additive:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.disable_fog = true
+	return m
+
+static func _stage_box(vp: Node, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vp.add_child(mi)
+	return mi
+
+static func _stage_dome(vp: Node, r: float, pos: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2.3 # slightly onion-shaped, like Bhopal's mosque domes
+	s.radial_segments = 16
+	s.rings = 8
+	mi.mesh = s
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vp.add_child(mi)
+
+static func _stage_minaret(vp: Node, h: float, pos: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = 0.16
+	c.bottom_radius = 0.24
+	c.height = h
+	c.radial_segments = 8
+	mi.mesh = c
+	mi.position = pos + Vector3(0, h * 0.5, 0)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vp.add_child(mi)
+	_stage_dome(vp, 0.26, pos + Vector3(0, h + 0.12, 0), mat)
+
+# Lobby backdrop: Bhopal skyline at dusk across the Upper Lake, a glossy floor,
+# soft light beams and drifting dust. All unshaded / cheap for phones.
+func _build_stage_backdrop(vp: Node) -> void:
+	# Floor: dark glossy deck the fighters stand on.
+	var floor_mi := MeshInstance3D.new()
+	var fm := CylinderMesh.new()
+	fm.top_radius = 7.5
+	fm.bottom_radius = 7.5
+	fm.height = 0.1
+	fm.radial_segments = 48
+	floor_mi.mesh = fm
+	floor_mi.position = Vector3(0.0, -0.26, -1.0)
+	floor_mi.material_override = Characters._mat(Color(0.045, 0.05, 0.07), 0.65, 0.28)
+	vp.add_child(floor_mi)
+	# Faint concentric guide rings on the deck.
+	for rr in [2.4, 3.6, 5.0]:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = rr
+		tm.outer_radius = rr + 0.02
+		tm.rings = 64
+		tm.ring_segments = 4
+		ring.mesh = tm
+		ring.position = Vector3(0.0, -0.205, -1.0)
+		ring.material_override = _flat_mat(Color(UITheme.COL_GOLD, 0.10), true)
+		vp.add_child(ring)
+	# Upper Lake: a warm reflective band between the deck and the city.
+	_stage_box(vp, Vector3(70.0, 0.02, 16.0), Vector3(0.0, -0.3, -16.0), _flat_mat(Color(0.30, 0.18, 0.13)))
+	_stage_box(vp, Vector3(70.0, 0.02, 1.2), Vector3(0.0, -0.28, -21.5), _flat_mat(Color(0.75, 0.45, 0.22)))
+
+	# Skyline silhouettes (fog lightens the far layer for depth).
+	var near_mat := _flat_mat(Color(0.055, 0.05, 0.075))
+	var far_mat := _flat_mat(Color(0.10, 0.08, 0.10))
+	var far_z := -30.0
+	var x := -34.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1984 # fixed: the same skyline every launch
+	while x < 34.0:
+		var w := rng.randf_range(1.6, 3.6)
+		var h := rng.randf_range(1.2, 4.2)
+		_stage_box(vp, Vector3(w, h, 2.0), Vector3(x + w * 0.5, h * 0.5 - 0.3, far_z), far_mat)
+		x += w + rng.randf_range(0.0, 0.8)
+	var near_z := -23.0
+	# Taj-ul-Masajid (left): wide prayer hall, three domes, two tall minarets.
+	var tx := -9.0
+	_stage_box(vp, Vector3(9.0, 2.6, 3.0), Vector3(tx, 1.0, near_z), near_mat)
+	_stage_dome(vp, 1.25, Vector3(tx, 2.6, near_z), near_mat)
+	_stage_dome(vp, 0.95, Vector3(tx - 2.6, 2.4, near_z), near_mat)
+	_stage_dome(vp, 0.95, Vector3(tx + 2.6, 2.4, near_z), near_mat)
+	_stage_minaret(vp, 7.4, Vector3(tx - 5.0, -0.3, near_z), near_mat)
+	_stage_minaret(vp, 7.4, Vector3(tx + 5.0, -0.3, near_z), near_mat)
+	# Old-city blocks and a smaller mosque (right).
+	x = 0.0
+	while x < 30.0:
+		var w2 := rng.randf_range(1.4, 3.0)
+		var h2 := rng.randf_range(1.0, 3.2)
+		_stage_box(vp, Vector3(w2, h2, 1.6), Vector3(x + w2 * 0.5, h2 * 0.5 - 0.3, near_z + 1.0), near_mat)
+		x += w2 + rng.randf_range(0.2, 1.4)
+	_stage_box(vp, Vector3(4.0, 2.0, 2.4), Vector3(13.0, 0.7, near_z), near_mat)
+	_stage_dome(vp, 0.9, Vector3(13.0, 1.8, near_z), near_mat)
+	_stage_minaret(vp, 5.6, Vector3(15.4, -0.3, near_z), near_mat)
+
+	# Soft light beams falling on the dais from above.
+	for bx in [-1.5, 1.5]:
+		var beam := MeshInstance3D.new()
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.08
+		bm.bottom_radius = 1.1
+		bm.height = 6.5
+		bm.radial_segments = 20
+		bm.cap_top = false
+		bm.cap_bottom = false
+		beam.mesh = bm
+		beam.position = Vector3(bx * 0.55, 2.9, -0.8)
+		beam.rotation.z = -signf(bx) * 0.22
+		beam.material_override = _flat_mat(Color(1.0, 0.78, 0.48, 0.045), true)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vp.add_child(beam)
+
+	# Drifting gold dust in the light.
+	var dust := CPUParticles3D.new()
+	dust.amount = 36
+	dust.lifetime = 9.0
+	dust.preprocess = 9.0
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	dust.emission_box_extents = Vector3(3.5, 1.6, 2.0)
+	dust.position = Vector3(0.6, 1.6, -1.0)
+	dust.direction = Vector3(0, 1, 0)
+	dust.spread = 180.0
+	dust.gravity = Vector3(0, 0.012, 0)
+	dust.initial_velocity_min = 0.02
+	dust.initial_velocity_max = 0.08
+	var q := QuadMesh.new()
+	q.size = Vector2(0.016, 0.016)
+	var dm := _flat_mat(Color(1.0, 0.82, 0.5, 0.55), true)
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	q.material = dm
+	dust.mesh = q
+	vp.add_child(dust)
+
+# The garage ride on its own turntable to the right of the fighter.
+func _rebuild_preview_vehicle() -> void:
+	if _preview_vehicle_root == null or not is_instance_valid(_preview_vehicle_root):
+		return
+	for ch in _preview_vehicle_root.get_children():
+		_preview_vehicle_root.remove_child(ch)
+		ch.queue_free()
+	var dais := MeshInstance3D.new()
+	var dm := CylinderMesh.new()
+	dm.top_radius = 2.15
+	dm.bottom_radius = 2.3
+	dm.height = 0.12
+	dm.radial_segments = 40
+	dais.mesh = dm
+	dais.position = Vector3(0.0, -0.14, 0.0)
+	dais.material_override = Characters._mat(Color(0.09, 0.11, 0.15), 0.5, 0.4)
+	_preview_vehicle_root.add_child(dais)
+	var rim := MeshInstance3D.new()
+	var rm := TorusMesh.new()
+	rm.inner_radius = 2.13
+	rm.outer_radius = 2.17
+	rm.rings = 64
+	rm.ring_segments = 6
+	rim.mesh = rm
+	rim.position = Vector3(0.0, -0.08, 0.0)
+	rim.material_override = Characters._mat(UITheme.COL_GOLD.darkened(0.15), 0.2, 0.3, 0.35)
+	_preview_vehicle_root.add_child(rim)
+	var spin := Node3D.new() # turns slowly (see _process)
+	spin.name = "Spin"
+	_preview_vehicle_root.add_child(spin)
+	var veh := BhopalVehicle.new()
+	veh.vehicle_variant = selected_vehicle_id
+	veh.showcase = true
+	# Showroom scale so each ride fills its turntable (the bike is tiny otherwise).
+	spin.scale = Vector3.ONE * float({"motorcycle": 1.45, "auto_rickshaw": 1.15, "boat": 0.85}.get(selected_vehicle_id, 1.0))
+	if selected_vehicle_id == "boat":
+		veh.position.y = 0.2 # hull rests on the dais, not in it
+	spin.add_child(veh)
 
 func _rebuild_preview_character() -> void:
 	if not _preview_model_root or not is_instance_valid(_preview_model_root):
@@ -1388,6 +1606,9 @@ func _populate_drawer(tab_id: String) -> void:
 		"guns":
 			_drawer_title.text = "ARMORY — DROP WEAPON"
 			_build_drawer_guns()
+		"garage":
+			_drawer_title.text = "GARAGE — YOUR RIDE"
+			_build_drawer_garage()
 		"career":
 			_drawer_title.text = "CAREER & PARACHUTE"
 			_build_drawer_career()
@@ -1700,6 +1921,54 @@ func _build_drawer_guns() -> void:
 			_add_stat_bar(bars, "DMG", dmg_total / 85.0, UITheme.COL_FIRE)
 			_add_stat_bar(bars, "RNG", float(ws["range"]) / 250.0, UITheme.COL_UTILITY)
 
+func _build_drawer_garage() -> void:
+	for opt in VEHICLE_CATALOG:
+		var vid: String = opt["id"]
+		var is_sel: bool = (vid == selected_vehicle_id)
+		var card := PanelContainer.new()
+		UITheme.apply_card(card, is_sel, 12)
+		_drawer_content.add_child(card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		card.add_child(row)
+		var ic := _make_icon("car", UITheme.COL_GOLD if is_sel else UITheme.TEXT_MUTED, 40.0)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(ic)
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
+		row.add_child(vb)
+		var hdr := HBoxContainer.new()
+		vb.add_child(hdr)
+		var title_l := Label.new()
+		title_l.text = "%s  •  %s" % [opt["title"], opt["tag"]]
+		title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_l.add_theme_font_size_override("font_size", 14)
+		UITheme.apply_gold_text(title_l)
+		if not is_sel: title_l.add_theme_color_override("font_color", UITheme.TEXT)
+		hdr.add_child(title_l)
+		var pick := Button.new()
+		pick.text = "SELECTED" if is_sel else "SELECT"
+		pick.custom_minimum_size = Vector2(90, 28)
+		UITheme.apply_action_button(pick, UITheme.COL_GOLD if is_sel else UITheme.COL_UTILITY, 8, 11)
+		pick.pressed.connect(func():
+			selected_vehicle_id = vid
+			_save_to_profile()
+			_rebuild_preview_vehicle()
+			_populate_drawer("garage"))
+		hdr.add_child(pick)
+		var desc := Label.new()
+		desc.text = opt["desc"]
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 11)
+		desc.add_theme_color_override("font_color", Color(0.78, 0.85, 0.92))
+		vb.add_child(desc)
+		var bars := HBoxContainer.new()
+		bars.add_theme_constant_override("separation", 10)
+		vb.add_child(bars)
+		_add_stat_bar(bars, "SPEED", float(opt["speed"]) / 29.0, UITheme.COL_GOLD)
+		_add_stat_bar(bars, "ARMOR", float(opt["armor"]) / 950.0, UITheme.COL_HEAL)
+
 func _build_drawer_career() -> void:
 	var profile: Node = get_node_or_null("/root/PlayerProfile")
 	var matches: int = int(profile.get("matches_played")) if profile != null else 0
@@ -1940,6 +2209,7 @@ func _build_loading() -> void:
 	if _logo_tex:
 		var logo := TextureRect.new()
 		logo.texture = _logo_tex
+		logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS # no shimmer when drawn small
 		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		logo.custom_minimum_size = Vector2(68, 68)
@@ -2164,6 +2434,14 @@ static func _draw_icon(c: Control, kind: String, col: Color) -> void:
 			var dark := Color(0.05, 0.07, 0.11, 0.7)
 			c.draw_line(m + Vector2(-r * 0.3, -r * 0.8), m + Vector2(-r * 0.3, r * 0.6), dark, 1.5)
 			c.draw_line(m + Vector2(r * 0.3, -r * 0.6), m + Vector2(r * 0.3, r * 0.8), dark, 1.5)
+		"car":
+			c.draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.95, r * 0.25), m + Vector2(-r * 0.95, -r * 0.1), m + Vector2(-r * 0.55, -r * 0.2), m + Vector2(-r * 0.3, -r * 0.6), m + Vector2(r * 0.35, -r * 0.6), m + Vector2(r * 0.6, -r * 0.2), m + Vector2(r * 0.95, -r * 0.1), m + Vector2(r * 0.95, r * 0.25)]), col)
+			var dk := Color(0.05, 0.07, 0.11)
+			c.draw_rect(Rect2(m + Vector2(-r * 0.22, -r * 0.5), Vector2(r * 0.22, r * 0.26)), dk)
+			c.draw_rect(Rect2(m + Vector2(r * 0.05, -r * 0.5), Vector2(r * 0.24, r * 0.26)), dk)
+			for wx in [-0.52, 0.52]:
+				c.draw_circle(m + Vector2(r * wx, r * 0.3), r * 0.25, dk)
+				c.draw_circle(m + Vector2(r * wx, r * 0.3), r * 0.17, col)
 		"trophy":
 			c.draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.6, -r * 0.85), m + Vector2(r * 0.6, -r * 0.85), m + Vector2(r * 0.45, -r * 0.1), m + Vector2(r * 0.12, r * 0.15), m + Vector2(-r * 0.12, r * 0.15), m + Vector2(-r * 0.45, -r * 0.1)]), col)
 			c.draw_arc(m + Vector2(-r * 0.6, -r * 0.45), r * 0.28, PI * 0.5, PI * 1.5, 12, col, r * 0.12)

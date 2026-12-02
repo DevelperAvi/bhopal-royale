@@ -56,7 +56,13 @@ func _init() -> void:
 		await process_frame
 	await _shot("04c_friends")
 	flow.call("_show_friends", false)
-	for tab in ["clothes", "guns", "map", "career"]:
+	for v in ["motorcycle", "auto_rickshaw", "boat", "bhopal_jeep"]:
+		flow.set("selected_vehicle_id", v)
+		flow.call("_rebuild_preview_vehicle")
+		for i in 20:
+			await process_frame
+		await _shot("04d_vehicle_" + v)
+	for tab in ["clothes", "guns", "garage", "map", "career"]:
 		flow.call("_toggle_drawer", tab)
 		for i in 20:
 			await process_frame
