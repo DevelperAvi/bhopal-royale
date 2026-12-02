@@ -1,6 +1,7 @@
 extends SceneTree
 # Two-process check of online play relayed through Nakama (no tunnel on the
-# host). Needs the local server (server/docker-compose.yml). Run both:
+# host). Needs the server up (server/start_online.bat). Run both; drop the
+# --nakama flag to go through the real published Cloudflare tunnel:
 #   godot --headless --path . --script res://tests/test_online_relay.gd -- --nakama=127.0.0.1:7350 --relay-role=host --relay-file=<tmp>/code.txt
 #   godot --headless --path . --script res://tests/test_online_relay.gd -- --nakama=127.0.0.1:7350 --relay-role=join --relay-file=<tmp>/code.txt
 # Host makes an online match + short code; joiner joins by code; they swap
@@ -36,6 +37,10 @@ func _run() -> void:
 	await process_frame
 	var O = root.get_node("Online")
 	var Net = root.get_node("Net")
+	await O.wait_ready() # without --nakama this looks up the published tunnel
+	if O.client == null:
+		return _fail("no server address")
+	print("RELAY [%s] server %s" % [role, O.server_host])
 	# Never touch the real saved login: sign in a throwaway account in memory.
 	O.session = null
 	var u := "relay_%s_%d" % [role, Time.get_ticks_usec() % 1000000]
