@@ -388,9 +388,11 @@ func _process(delta: float) -> void:
 			if _preview_rig_parts.size() > 0:
 				var is_armed := selected_weapon_id != ""
 				Characters.animate(_preview_rig_parts, 0.0, 0.0, false, false, is_armed, false, false, false, 0.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _idle_time)
-		if _preview_cam and is_instance_valid(_preview_cam):
-			var target_cam_x: float = 0.55 if _drawer_tab != "" else 0.0
-			_preview_cam.position.x = lerpf(_preview_cam.position.x, target_cam_x, minf(1.0, delta * 8.0))
+		if _hero_stage and is_instance_valid(_hero_stage):
+			# Drawer open: the podium glides left across the hangar floor. (The
+			# camera must stay put — the backdrop photo is baked for its view.)
+			var target_x: float = -0.6 if _drawer_tab != "" else 0.0
+			_hero_stage.position.x = lerpf(_hero_stage.position.x, target_x, minf(1.0, delta * 8.0))
 		if _start_btn and is_instance_valid(_start_btn):
 			var glow: float = 0.94 + 0.06 * sin(_idle_time * 3.5)
 			_start_btn.modulate = Color(1.0, glow, 0.88 + 0.12 * glow, 1.0)
@@ -1215,21 +1217,44 @@ func _build_lobby() -> void:
 
 	_build_rename_modal()
 
+const LOBBY_BACKDROP := "res://assets/lobby/hangar_backdrop.jpg"
+# The backdrop photo was baked (tools/make_lobby_backdrop.gd) for exactly this
+# camera: same pitch + vertical FOV, ~1.6 m above the hangar floor. Keep them
+# in sync or the fighter stops "standing" on the photographed floor.
+const STAGE_CAM_POS := Vector3(0.0, 1.4, 4.2)
+const STAGE_CAM_PITCH := -9.0
+const STAGE_CAM_FOV := 44.0
+const STAGE_FLOOR_Y := -0.21 # the hangar floor (bottom of the podium)
+
+var _hero_stage: Node3D = null # podium + fighter; slides aside for the drawer
+
 func _build_3d_lobby_stage() -> void:
+	# Real photographed hangar (Poly Haven "Hangar Interior", CC0) behind a
+	# transparent 3D layer: the fighter and the ride are composited onto it.
+	var backdrop := TextureRect.new()
+	backdrop.texture = load(LOBBY_BACKDROP) as Texture2D
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(backdrop)
+
 	_preview_container = SubViewportContainer.new()
 	_preview_container.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_preview_container.stretch = true
 	_preview_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby.add_child(_preview_container)
-	# Soft vignette: darkens the edges so the eye lands on the fighter.
+	# Cinematic grade over photo + 3D together: darker edges and a soft
+	# bottom fade so the UI reads cleanly and the eye lands on the fighter.
 	var vig := TextureRect.new()
 	var vg := GradientTexture2D.new()
 	vg.fill = GradientTexture2D.FILL_RADIAL
-	vg.fill_from = Vector2(0.5, 0.45)
-	vg.fill_to = Vector2(1.05, 1.05)
+	vg.fill_from = Vector2(0.5, 0.48)
+	vg.fill_to = Vector2(1.12, 1.12)
 	var grad := Gradient.new()
 	grad.set_color(0, Color(0, 0, 0, 0.0))
-	grad.set_color(1, Color(0.0, 0.01, 0.03, 0.62))
+	grad.set_color(1, Color(0.0, 0.01, 0.02, 0.72))
 	vg.gradient = grad
 	vig.texture = vg
 	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1237,267 +1262,141 @@ func _build_3d_lobby_stage() -> void:
 	vig.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby.add_child(vig)
+	var fade := TextureRect.new()
+	var fg := GradientTexture2D.new()
+	fg.fill_from = Vector2(0.5, 0.0)
+	fg.fill_to = Vector2(0.5, 1.0)
+	var fgrad := Gradient.new()
+	fgrad.offsets = PackedFloat32Array([0.0, 0.62, 1.0])
+	fgrad.colors = PackedColorArray([Color(0, 0, 0, 0.18), Color(0, 0, 0, 0.0), Color(0.0, 0.01, 0.02, 0.55)])
+	fg.gradient = fgrad
+	fade.texture = fg
+	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade.stretch_mode = TextureRect.STRETCH_SCALE
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(fade)
 
 	_preview_viewport = SubViewport.new()
 	_preview_viewport.own_world_3d = true
+	_preview_viewport.transparent_bg = true # the photo shows through
 	_preview_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_preview_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_preview_viewport.msaa_3d = Viewport.MSAA_2X
 	_preview_viewport.positional_shadow_atlas_size = 0
 	_preview_container.add_child(_preview_viewport)
 
-	# Atmospheric sunset/dusk sky backdrop
+	# Light matched to the photo: soft daylight from the skylights and the
+	# open bay, neutral-warm, low contrast.
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	# Bhopal dusk: deep indigo overhead, a warm saffron band on the horizon.
-	sky_mat.sky_top_color = Color(0.025, 0.035, 0.09)
-	sky_mat.sky_horizon_color = Color(0.62, 0.34, 0.17)
-	sky_mat.sky_curve = 0.09
-	sky_mat.ground_bottom_color = Color(0.02, 0.025, 0.045)
-	sky_mat.ground_horizon_color = Color(0.30, 0.18, 0.12)
-	sky_mat.sun_angle_max = 0.0
-	sky.sky_material = sky_mat
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.fog_enabled = true # depth: the skyline fades into the dusk haze
-	env.fog_light_color = Color(0.20, 0.13, 0.11)
-	env.fog_density = 0.035
-	env.fog_sky_affect = 0.0
+	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.56, 0.62, 0.74)
-	env.ambient_light_energy = 0.85
+	env.ambient_light_color = Color(0.74, 0.72, 0.68)
+	env.ambient_light_energy = 0.72
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.05
 	we.environment = env
 	_preview_viewport.add_child(we)
 
-	var key_light := DirectionalLight3D.new()
-	key_light.rotation_degrees = Vector3(-32.0, 32.0, 0.0)
-	key_light.light_energy = 1.4
-	key_light.light_color = Color(1.0, 0.92, 0.82)
+	var key_light := DirectionalLight3D.new() # skylights, high and slightly front-left
+	key_light.rotation_degrees = Vector3(-58.0, 24.0, 0.0)
+	key_light.light_energy = 1.25
+	key_light.light_color = Color(1.0, 0.96, 0.9)
+	key_light.light_specular = 0.35
 	key_light.shadow_enabled = false
-	key_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY # no sun disc in the backdrop
 	_preview_viewport.add_child(key_light)
 
-	var rim_cool := OmniLight3D.new()
-	rim_cool.position = Vector3(-2.1, 2.3, -1.8)
-	rim_cool.light_color = Color(0.28, 0.65, 1.0)
-	rim_cool.light_energy = 1.6
-	rim_cool.omni_range = 9.0
-	_preview_viewport.add_child(rim_cool)
+	var bay_rim := DirectionalLight3D.new() # bright bay / back wall: separating rim light
+	bay_rim.rotation_degrees = Vector3(-18.0, 160.0, 0.0)
+	bay_rim.light_energy = 0.9
+	bay_rim.light_color = Color(1.0, 0.97, 0.92)
+	bay_rim.shadow_enabled = false
+	bay_rim.light_specular = 0.0 # it faces the camera: specular would glare off the podium tops
+	_preview_viewport.add_child(bay_rim)
 
-	var rim_warm := OmniLight3D.new()
-	rim_warm.position = Vector3(2.2, 1.6, -1.4)
-	rim_warm.light_color = Color(1.0, 0.68, 0.24)
-	rim_warm.light_energy = 1.2
-	rim_warm.omni_range = 8.0
-	_preview_viewport.add_child(rim_warm)
+	var fill := OmniLight3D.new() # soft front fill so faces aren't flat
+	fill.position = Vector3(-1.2, 1.8, 3.0)
+	fill.light_color = Color(0.92, 0.94, 1.0)
+	fill.light_energy = 0.55
+	fill.omni_range = 8.0
+	_preview_viewport.add_child(fill)
 
-	# Stepped illuminated tactical dais + background pillars
+	# Fighter podium: a low satin-black display plinth with a fine brass edge.
+	_hero_stage = Node3D.new()
+	_preview_viewport.add_child(_hero_stage)
+	_add_contact_shadow(_hero_stage, 1.9)
 	var base_dais := MeshInstance3D.new()
 	var bd_m := CylinderMesh.new()
-	bd_m.top_radius = 1.38
-	bd_m.bottom_radius = 1.56
+	bd_m.top_radius = 1.12
+	bd_m.bottom_radius = 1.16
 	bd_m.height = 0.14
-	bd_m.radial_segments = 32
+	bd_m.radial_segments = 48
 	base_dais.mesh = bd_m
 	base_dais.position = Vector3(0.0, -0.14, 0.0)
-	base_dais.material_override = Characters._mat(Color(0.07, 0.09, 0.13), 0.5, 0.45)
-	_preview_viewport.add_child(base_dais)
-
+	base_dais.material_override = Characters._mat(Color(0.05, 0.052, 0.058), 0.08, 0.62)
+	_hero_stage.add_child(base_dais)
 	var top_dais := MeshInstance3D.new()
 	var td_m := CylinderMesh.new()
-	td_m.top_radius = 1.02
-	td_m.bottom_radius = 1.12
-	td_m.height = 0.08
-	td_m.radial_segments = 32
+	td_m.top_radius = 1.0
+	td_m.bottom_radius = 1.02
+	td_m.height = 0.07
+	td_m.radial_segments = 48
 	top_dais.mesh = td_m
-	top_dais.position = Vector3(0.0, -0.04, 0.0)
-	top_dais.material_override = Characters._mat(Color(0.13, 0.16, 0.22), 0.45, 0.40)
-	_preview_viewport.add_child(top_dais)
-
-	# Thin gold rim (was a solid cylinder whose top painted a flat yellow disc).
+	top_dais.position = Vector3(0.0, -0.035, 0.0)
+	top_dais.material_override = Characters._mat(Color(0.075, 0.078, 0.085), 0.05, 0.72)
+	_hero_stage.add_child(top_dais)
 	var gold_ring := MeshInstance3D.new()
 	var gr_m := TorusMesh.new()
 	gr_m.inner_radius = 1.0
-	gr_m.outer_radius = 1.035
-	gr_m.rings = 48
-	gr_m.ring_segments = 8
+	gr_m.outer_radius = 1.018
+	gr_m.rings = 64
+	gr_m.ring_segments = 6
 	gold_ring.mesh = gr_m
-	gold_ring.position = Vector3(0.0, -0.005, 0.0)
-	gold_ring.material_override = Characters._mat(UITheme.COL_GOLD.darkened(0.15), 0.2, 0.3, 0.35)
-	_preview_viewport.add_child(gold_ring)
+	gold_ring.position = Vector3(0.0, -0.002, 0.0)
+	gold_ring.material_override = Characters._mat(Color(0.78, 0.6, 0.28), 0.8, 0.3)
+	_hero_stage.add_child(gold_ring)
 
-	# Designed backdrop (skyline, lake, floor, beams, dust) + the garage ride.
-	_build_stage_backdrop(_preview_viewport)
+	# The garage ride, parked on the hangar floor to the right.
 	_preview_vehicle_root = Node3D.new()
-	_preview_vehicle_root.position = Vector3(3.3, 0.0, -3.9)
-	_preview_vehicle_root.scale = Vector3.ONE * 0.85
+	_preview_vehicle_root.position = Vector3(3.4, 0.0, -3.6)
 	_preview_vehicle_root.rotation.y = -0.6
 	_preview_viewport.add_child(_preview_vehicle_root)
 	_rebuild_preview_vehicle()
 
 	_preview_model_root = Node3D.new()
 	_preview_model_root.rotation.y = _preview_yaw
-	_preview_viewport.add_child(_preview_model_root)
+	_hero_stage.add_child(_preview_model_root)
 
 	_preview_cam = Camera3D.new()
-	_preview_cam.position = Vector3(0.0, 1.08, 3.9) # head + plume clear the season banner
-	_preview_cam.rotation_degrees = Vector3(-5.5, 0.0, 0.0)
-	_preview_cam.fov = 44.0
+	_preview_cam.position = STAGE_CAM_POS
+	_preview_cam.rotation_degrees = Vector3(STAGE_CAM_PITCH, 0.0, 0.0)
+	_preview_cam.fov = STAGE_CAM_FOV
 	_preview_viewport.add_child(_preview_cam)
 
-var _preview_vehicle_root: Node3D = null
-
-static func _flat_mat(col: Color, additive: bool = false) -> StandardMaterial3D:
+# Soft contact shadow on the photographed floor, so 3D objects sit in it.
+static func _add_contact_shadow(parent: Node3D, radius: float, strength: float = 0.62) -> void:
+	var tex := GradientTexture2D.new()
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	g.colors = PackedColorArray([Color(0, 0, 0, strength), Color(0, 0, 0, strength * 0.45), Color(0, 0, 0, 0)])
+	tex.gradient = g
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = col
-	if col.a < 1.0 or additive:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	if additive:
-		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.disable_fog = true
-	return m
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_texture = tex
+	var q := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(radius * 2.0, radius * 2.0)
+	q.mesh = pm
+	q.material_override = m
+	q.position = Vector3(0.0, STAGE_FLOOR_Y + 0.004, 0.0)
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(q)
 
-static func _stage_box(vp: Node, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = size
-	mi.mesh = b
-	mi.position = pos
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vp.add_child(mi)
-	return mi
-
-static func _stage_dome(vp: Node, r: float, pos: Vector3, mat: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = r
-	s.height = r * 2.3 # slightly onion-shaped, like Bhopal's mosque domes
-	s.radial_segments = 16
-	s.rings = 8
-	mi.mesh = s
-	mi.position = pos
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vp.add_child(mi)
-
-static func _stage_minaret(vp: Node, h: float, pos: Vector3, mat: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var c := CylinderMesh.new()
-	c.top_radius = 0.16
-	c.bottom_radius = 0.24
-	c.height = h
-	c.radial_segments = 8
-	mi.mesh = c
-	mi.position = pos + Vector3(0, h * 0.5, 0)
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vp.add_child(mi)
-	_stage_dome(vp, 0.26, pos + Vector3(0, h + 0.12, 0), mat)
-
-# Lobby backdrop: Bhopal skyline at dusk across the Upper Lake, a glossy floor,
-# soft light beams and drifting dust. All unshaded / cheap for phones.
-func _build_stage_backdrop(vp: Node) -> void:
-	# Floor: dark glossy deck the fighters stand on.
-	var floor_mi := MeshInstance3D.new()
-	var fm := CylinderMesh.new()
-	fm.top_radius = 7.5
-	fm.bottom_radius = 7.5
-	fm.height = 0.1
-	fm.radial_segments = 48
-	floor_mi.mesh = fm
-	floor_mi.position = Vector3(0.0, -0.26, -1.0)
-	floor_mi.material_override = Characters._mat(Color(0.045, 0.05, 0.07), 0.65, 0.28)
-	vp.add_child(floor_mi)
-	# Faint concentric guide rings on the deck.
-	for rr in [2.4, 3.6, 5.0]:
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = rr
-		tm.outer_radius = rr + 0.02
-		tm.rings = 64
-		tm.ring_segments = 4
-		ring.mesh = tm
-		ring.position = Vector3(0.0, -0.205, -1.0)
-		ring.material_override = _flat_mat(Color(UITheme.COL_GOLD, 0.10), true)
-		vp.add_child(ring)
-	# Upper Lake: a warm reflective band between the deck and the city.
-	_stage_box(vp, Vector3(70.0, 0.02, 16.0), Vector3(0.0, -0.3, -16.0), _flat_mat(Color(0.30, 0.18, 0.13)))
-	_stage_box(vp, Vector3(70.0, 0.02, 1.2), Vector3(0.0, -0.28, -21.5), _flat_mat(Color(0.75, 0.45, 0.22)))
-
-	# Skyline silhouettes (fog lightens the far layer for depth).
-	var near_mat := _flat_mat(Color(0.055, 0.05, 0.075))
-	var far_mat := _flat_mat(Color(0.10, 0.08, 0.10))
-	var far_z := -30.0
-	var x := -34.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1984 # fixed: the same skyline every launch
-	while x < 34.0:
-		var w := rng.randf_range(1.6, 3.6)
-		var h := rng.randf_range(1.2, 4.2)
-		_stage_box(vp, Vector3(w, h, 2.0), Vector3(x + w * 0.5, h * 0.5 - 0.3, far_z), far_mat)
-		x += w + rng.randf_range(0.0, 0.8)
-	var near_z := -23.0
-	# Taj-ul-Masajid (left): wide prayer hall, three domes, two tall minarets.
-	var tx := -9.0
-	_stage_box(vp, Vector3(9.0, 2.6, 3.0), Vector3(tx, 1.0, near_z), near_mat)
-	_stage_dome(vp, 1.25, Vector3(tx, 2.6, near_z), near_mat)
-	_stage_dome(vp, 0.95, Vector3(tx - 2.6, 2.4, near_z), near_mat)
-	_stage_dome(vp, 0.95, Vector3(tx + 2.6, 2.4, near_z), near_mat)
-	_stage_minaret(vp, 7.4, Vector3(tx - 5.0, -0.3, near_z), near_mat)
-	_stage_minaret(vp, 7.4, Vector3(tx + 5.0, -0.3, near_z), near_mat)
-	# Old-city blocks and a smaller mosque (right).
-	x = 0.0
-	while x < 30.0:
-		var w2 := rng.randf_range(1.4, 3.0)
-		var h2 := rng.randf_range(1.0, 3.2)
-		_stage_box(vp, Vector3(w2, h2, 1.6), Vector3(x + w2 * 0.5, h2 * 0.5 - 0.3, near_z + 1.0), near_mat)
-		x += w2 + rng.randf_range(0.2, 1.4)
-	_stage_box(vp, Vector3(4.0, 2.0, 2.4), Vector3(13.0, 0.7, near_z), near_mat)
-	_stage_dome(vp, 0.9, Vector3(13.0, 1.8, near_z), near_mat)
-	_stage_minaret(vp, 5.6, Vector3(15.4, -0.3, near_z), near_mat)
-
-	# Soft light beams falling on the dais from above.
-	for bx in [-1.5, 1.5]:
-		var beam := MeshInstance3D.new()
-		var bm := CylinderMesh.new()
-		bm.top_radius = 0.08
-		bm.bottom_radius = 1.1
-		bm.height = 6.5
-		bm.radial_segments = 20
-		bm.cap_top = false
-		bm.cap_bottom = false
-		beam.mesh = bm
-		beam.position = Vector3(bx * 0.55, 2.9, -0.8)
-		beam.rotation.z = -signf(bx) * 0.22
-		beam.material_override = _flat_mat(Color(1.0, 0.78, 0.48, 0.045), true)
-		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		vp.add_child(beam)
-
-	# Drifting gold dust in the light.
-	var dust := CPUParticles3D.new()
-	dust.amount = 36
-	dust.lifetime = 9.0
-	dust.preprocess = 9.0
-	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	dust.emission_box_extents = Vector3(3.5, 1.6, 2.0)
-	dust.position = Vector3(0.6, 1.6, -1.0)
-	dust.direction = Vector3(0, 1, 0)
-	dust.spread = 180.0
-	dust.gravity = Vector3(0, 0.012, 0)
-	dust.initial_velocity_min = 0.02
-	dust.initial_velocity_max = 0.08
-	var q := QuadMesh.new()
-	q.size = Vector2(0.016, 0.016)
-	var dm := _flat_mat(Color(1.0, 0.82, 0.5, 0.55), true)
-	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	q.material = dm
-	dust.mesh = q
-	vp.add_child(dust)
-
+var _preview_vehicle_root: Node3D = null
 # The garage ride on its own turntable to the right of the fighter.
 func _rebuild_preview_vehicle() -> void:
 	if _preview_vehicle_root == null or not is_instance_valid(_preview_vehicle_root):
@@ -1513,17 +1412,18 @@ func _rebuild_preview_vehicle() -> void:
 	dm.radial_segments = 40
 	dais.mesh = dm
 	dais.position = Vector3(0.0, -0.14, 0.0)
-	dais.material_override = Characters._mat(Color(0.09, 0.11, 0.15), 0.5, 0.4)
+	dais.material_override = Characters._mat(Color(0.05, 0.052, 0.058), 0.08, 0.62)
 	_preview_vehicle_root.add_child(dais)
+	_add_contact_shadow(_preview_vehicle_root, 3.2, 0.55)
 	var rim := MeshInstance3D.new()
 	var rm := TorusMesh.new()
-	rm.inner_radius = 2.13
+	rm.inner_radius = 2.15
 	rm.outer_radius = 2.17
 	rm.rings = 64
 	rm.ring_segments = 6
 	rim.mesh = rm
 	rim.position = Vector3(0.0, -0.08, 0.0)
-	rim.material_override = Characters._mat(UITheme.COL_GOLD.darkened(0.15), 0.2, 0.3, 0.35)
+	rim.material_override = Characters._mat(Color(0.78, 0.6, 0.28), 0.8, 0.3)
 	_preview_vehicle_root.add_child(rim)
 	var spin := Node3D.new() # turns slowly (see _process)
 	spin.name = "Spin"
@@ -1531,8 +1431,6 @@ func _rebuild_preview_vehicle() -> void:
 	var veh := BhopalVehicle.new()
 	veh.vehicle_variant = selected_vehicle_id
 	veh.showcase = true
-	# Showroom scale so each ride fills its turntable (the bike is tiny otherwise).
-	spin.scale = Vector3.ONE * float({"motorcycle": 1.45, "auto_rickshaw": 1.15, "boat": 0.85}.get(selected_vehicle_id, 1.0))
 	if selected_vehicle_id == "boat":
 		veh.position.y = 0.2 # hull rests on the dais, not in it
 	spin.add_child(veh)
