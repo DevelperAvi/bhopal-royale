@@ -109,3 +109,6 @@ server/.env
 
 # downloaded tunnel binary
 server/bin/
+
+# Windows test build (large, rebuilt on demand)
+builds/windows/
