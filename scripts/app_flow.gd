@@ -920,13 +920,7 @@ func _build_lobby() -> void:
 	set_btn.pressed.connect(_open_settings_ui)
 	right_hdr.add_child(set_btn)
 
-	var quit_btn := Button.new()
-	quit_btn.custom_minimum_size = Vector2(46, 42)
-	quit_btn.tooltip_text = "Quit"
-	UITheme.apply_action_button(quit_btn, UITheme.COL_NEUTRAL, 12, 12)
-	_icon_button(quit_btn, "power", Color(0.95, 0.55, 0.52), 20.0)
-	quit_btn.pressed.connect(func(): get_tree().quit())
-	right_hdr.add_child(quit_btn)
+	# (Quit lives in Settings, behind a confirmation.)
 
 	# ---- Bottom-Left PUBG Launch Cluster (Visual Map Card + START MATCH) ----
 	var launch_col := VBoxContainer.new()
@@ -934,8 +928,9 @@ func _build_lobby() -> void:
 	launch_col.anchor_top = 1.0
 	launch_col.anchor_right = 0.0
 	launch_col.anchor_bottom = 1.0
-	launch_col.position = Vector2(18, -214)
-	launch_col.size = Vector2(284, 198)
+	launch_col.position = Vector2(18, -260)
+	launch_col.size = Vector2(284, 244)
+	launch_col.alignment = BoxContainer.ALIGNMENT_END # stays pinned above the bottom edge
 	launch_col.add_theme_constant_override("separation", 8)
 	_lobby.add_child(launch_col)
 	_build_lan_panel()
@@ -957,6 +952,8 @@ func _build_lobby() -> void:
 	_lobby_last_lbl.add_theme_font_size_override("font_size", 11)
 	_lobby_last_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0))
 	_lobby_last_panel.add_child(_lobby_last_lbl)
+
+	launch_col.add_child(_mode_strip) # SOLO / DUO / SQUAD right above the map card
 
 	var map_btn := Button.new()
 	map_btn.text = ""
@@ -1369,6 +1366,7 @@ func _toggle_drawer(tab_id: String) -> void:
 		_drawer_tab = tab_id
 		_drawer_panel.visible = true
 		_populate_drawer(tab_id)
+		_show_friends(false) # same spot on screen
 	if _nameplate:
 		_nameplate.visible = _drawer_tab == "" # the drawer would cover it
 	for tid in _nav_buttons:
@@ -1898,8 +1896,8 @@ func _refresh_lobby_ui() -> void:
 			break
 	if _lobby_map_name_lbl:
 		_lobby_map_name_lbl.text = map_name
-	if _lobby_map_sub_lbl:
-		_lobby_map_sub_lbl.text = map_mode
+	_map_mode_base = map_mode
+	_update_map_mode_text()
 	if _lobby_map_thumb:
 		_lobby_map_thumb.queue_redraw()
 
@@ -2203,70 +2201,35 @@ var _lan_status: Label = null
 var _party_ui: PartyUI = null
 var _lan_auto_done := false
 
+var _mode_strip: PanelContainer = null
+
+# Team-mode strip above the map card: a segmented SOLO / DUO / SQUAD control.
+# The host picks; joined players see it locked. (Hosting / joining friends
+# lives in the Friends panel.)
 func _build_lan_panel() -> void:
-	var panel := PanelContainer.new()
-	panel.position = Vector2(18, 140)
-	panel.custom_minimum_size = Vector2(360, 0)
-	UITheme.apply_compact_panel(panel)
-	_lobby.add_child(panel)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
-	panel.add_child(col)
-	var title := Label.new()
-	title.text = "PLAY WITH FRIENDS"
-	UITheme.apply_section_title(title)
-	col.add_child(title)
+	_mode_strip = PanelContainer.new()
+	var sb := UITheme.panel_style(UITheme.COL_GOLD, 12)
+	sb.content_margin_left = 5
+	sb.content_margin_right = 5
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	_mode_strip.add_theme_stylebox_override("panel", sb)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	col.add_child(row)
-	_lan_ip_edit = LineEdit.new()
-	_lan_ip_edit.placeholder_text = "Friend's code (or Wi-Fi IP)"
-	_lan_ip_edit.custom_minimum_size = Vector2(170, 34)
-	_lan_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lan_ip_edit.add_theme_font_size_override("font_size", 13)
-	row.add_child(_lan_ip_edit)
-	var host_btn := Button.new()
-	host_btn.text = "HOST"
-	host_btn.custom_minimum_size = Vector2(66, 34)
-	UITheme.apply_primary_button(host_btn, 8, 12)
-	host_btn.pressed.connect(_host_pressed)
-	row.add_child(host_btn)
-	var join_btn := Button.new()
-	join_btn.text = "JOIN"
-	join_btn.custom_minimum_size = Vector2(66, 34)
-	UITheme.apply_action_button(join_btn, UITheme.COL_UTILITY, 8, 12)
-	join_btn.pressed.connect(func():
-		if NetSession.I and _lan_ip_edit.text.strip_edges() != "":
-			NetSession.I.join_any(_lan_ip_edit.text))
-	row.add_child(join_btn)
-	_lan_status = Label.new()
-	_lan_status.text = "Offline — play solo or host / join a friend"
-	_lan_status.add_theme_font_size_override("font_size", 11)
-	_lan_status.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
-	_lan_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lan_status.custom_minimum_size = Vector2(336, 0)
-	col.add_child(_lan_status)
-	# Team mode: host picks, everyone sees it.
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 6)
-	col.add_child(mode_row)
-	var mode_lbl := Label.new()
-	mode_lbl.text = "MODE"
-	mode_lbl.add_theme_font_size_override("font_size", 11)
-	mode_lbl.add_theme_color_override("font_color", Color(0.8, 0.88, 0.96))
-	mode_row.add_child(mode_lbl)
+	row.add_theme_constant_override("separation", 4)
+	_mode_strip.add_child(row)
 	_lan_mode_btns.clear()
 	for ts in [1, 2, 4]:
 		var mb := Button.new()
 		mb.text = NetSession.mode_name(ts)
 		mb.toggle_mode = true
-		mb.custom_minimum_size = Vector2(72, 30)
-		UITheme.apply_action_button(mb, UITheme.COL_NEUTRAL, 8, 12)
+		mb.custom_minimum_size = Vector2(0, 34)
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.apply_action_button(mb, UITheme.COL_NEUTRAL, 8, 13)
 		mb.pressed.connect(func():
 			if NetSession.I:
 				NetSession.I.set_team_size(ts)
 			_refresh_lan_mode())
-		mode_row.add_child(mb)
+		row.add_child(mb)
 		_lan_mode_btns[ts] = mb
 	_refresh_lan_mode()
 	if NetSession.I and not NetSession.I.status_changed.is_connected(_on_net_status):
@@ -2275,6 +2238,14 @@ func _build_lan_panel() -> void:
 		NetSession.I.mode_changed.connect(_refresh_lan_mode)
 
 var _lan_mode_btns: Dictionary = {}
+var _map_mode_base := "CLASSIC • SOLO • TPP"
+
+# Map card subtitle follows the picked team mode (SOLO / DUO / SQUAD).
+func _update_map_mode_text() -> void:
+	if _lobby_map_sub_lbl == null or not is_instance_valid(_lobby_map_sub_lbl):
+		return
+	var mt: String = NetSession.I.mode_text() if NetSession.I else "SOLO"
+	_lobby_map_sub_lbl.text = _map_mode_base.replace("SOLO", mt)
 var _mode_line: Label = null
 
 # HOST: an online match relayed by the server when signed in (friends join
@@ -2295,6 +2266,7 @@ func _refresh_lan_mode() -> void:
 		return
 	if _mode_line and is_instance_valid(_mode_line):
 		_mode_line.text = "CLASSIC  •  %s  •  %d FIGHTERS" % [NetSession.I.mode_text(), NetSession.MATCH_SIZE]
+	_update_map_mode_text()
 	var cur: int = NetSession.I.team_size
 	var locked := NetSession.active() and not NetSession.hosting()
 	for ts in _lan_mode_btns:
@@ -2339,6 +2311,18 @@ func _lan_auto_tick(_delta: float) -> void:
 
 # ---------------- online accounts, friends & invites ----------------
 var _online_panel: PanelContainer = null
+var _friends_btn: Button = null
+
+func _show_friends(on: bool) -> void:
+	if _online_panel == null or not is_instance_valid(_online_panel):
+		return
+	if on and _drawer_tab != "":
+		_toggle_drawer("") # close the drawer: it uses the same side of the screen
+	_online_panel.visible = on
+	if _friends_btn and is_instance_valid(_friends_btn):
+		UITheme.apply_action_button(_friends_btn, UITheme.COL_GOLD if on else UITheme.COL_NEUTRAL, 10, 13)
+	if on:
+		_refresh_friends()
 var _online_status: Label = null
 var _online_user_edit: LineEdit = null
 var _online_pass_edit: LineEdit = null
@@ -2356,19 +2340,48 @@ func _build_online_panel() -> void:
 	var O := get_node_or_null("/root/Online")
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	panel.position = Vector2(-388, 140)
+	panel.position = Vector2(-388, 96)
 	panel.custom_minimum_size = Vector2(368, 0)
 	UITheme.apply_compact_panel(panel)
+	(panel.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.a = 0.96
 	_online_panel = panel
+	panel.visible = false # opened from the FRIENDS button
 	_lobby.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 8)
 	panel.add_child(col)
 
+	var head := HBoxContainer.new()
+	col.add_child(head)
 	var title := Label.new()
 	title.text = "FRIENDS & INVITES"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.apply_section_title(title)
-	col.add_child(title)
+	head.add_child(title)
+	var close_btn := Button.new()
+	close_btn.text = "✕"
+	close_btn.custom_minimum_size = Vector2(30, 28)
+	UITheme.apply_action_button(close_btn, UITheme.COL_NEUTRAL, 8, 13)
+	close_btn.pressed.connect(func(): _show_friends(false))
+	head.add_child(close_btn)
+
+	# Session status (hosting / joined / errors).
+	_lan_status = Label.new()
+	_lan_status.text = "Host a match or join a friend's code"
+	_lan_status.add_theme_font_size_override("font_size", 11)
+	_lan_status.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+	_lan_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lan_status.custom_minimum_size = Vector2(340, 0)
+	col.add_child(_lan_status)
+
+	# FRIENDS button (left side, under the profile card) opens this panel.
+	_friends_btn = Button.new()
+	_friends_btn.text = "FRIENDS & INVITES"
+	_friends_btn.position = Vector2(18, 140)
+	_friends_btn.custom_minimum_size = Vector2(200, 40)
+	UITheme.apply_action_button(_friends_btn, UITheme.COL_NEUTRAL, 10, 13)
+	_friends_btn.pressed.connect(func(): _show_friends(not _online_panel.visible))
+	_lobby.add_child(_friends_btn)
 
 	# --- not-logged-in: username + password ---
 	_online_auth_row = VBoxContainer.new()
@@ -2462,7 +2475,7 @@ func _build_online_panel() -> void:
 	add_row.add_child(add_btn)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 190)
+	scroll.custom_minimum_size = Vector2(0, 150)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_online_live_box.add_child(scroll)
 	_friends_list = VBoxContainer.new()

@@ -51,6 +51,11 @@ func _init() -> void:
 	for i in 120:
 		await process_frame
 	await _shot("04b_lobby_2s")
+	flow.call("_show_friends", true)
+	for i in 15:
+		await process_frame
+	await _shot("04c_friends")
+	flow.call("_show_friends", false)
 	for tab in ["clothes", "guns", "map", "career"]:
 		flow.call("_toggle_drawer", tab)
 		for i in 20:
@@ -70,6 +75,12 @@ func _init() -> void:
 	for i in 15:
 		await process_frame
 	await _shot("07_settings")
+	for n in root.find_children("*", "", true, false):
+		if n is SettingsUI:
+			n.call("_confirm_quit")
+	for i in 10:
+		await process_frame
+	await _shot("07b_quit_confirm")
 	for n in root.find_children("*", "", true, false):
 		if n is SettingsUI:
 			n.queue_free()

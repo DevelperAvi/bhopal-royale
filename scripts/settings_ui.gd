@@ -64,7 +64,7 @@ func _build() -> void:
 	title.text = "SETTINGS & CONTROLS"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
+	UITheme.apply_gold_text(title)
 	outer.add_child(title)
 
 	var tabs := TabContainer.new()
@@ -86,11 +86,70 @@ func _build() -> void:
 	tabs.add_child(graphics_scroll)
 	_build_graphics_tab(graphics_scroll)
 
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 10)
+	outer.add_child(bottom)
+	var quit_btn := Button.new()
+	quit_btn.text = "QUIT GAME"
+	quit_btn.custom_minimum_size = Vector2(170, 44)
+	UITheme.apply_action_button(quit_btn, UITheme.COL_DANGER, 10, 14)
+	quit_btn.pressed.connect(_confirm_quit)
+	bottom.add_child(quit_btn)
 	var close_btn := Button.new()
 	close_btn.text = "CLOSE"
 	close_btn.custom_minimum_size = Vector2(0, 44)
+	close_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_primary_button(close_btn, 10, 14)
 	close_btn.pressed.connect(_close)
-	outer.add_child(close_btn)
+	bottom.add_child(close_btn)
+
+# "Quit the game?" — only YES exits.
+func _confirm_quit() -> void:
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.6)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.add_child(center)
+	var box := PanelContainer.new()
+	box.custom_minimum_size = Vector2(380, 0)
+	UITheme.apply_panel(box, UITheme.COL_GOLD, 14)
+	(box.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.a = 0.98
+	center.add_child(box)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	box.add_child(col)
+	var q := Label.new()
+	q.text = "Quit Bhopal Royale?"
+	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	q.add_theme_font_size_override("font_size", 19)
+	col.add_child(q)
+	var sub := Label.new()
+	sub.text = "Your settings and progress are saved." if not _in_match else "You'll leave the current match."
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+	col.add_child(sub)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	col.add_child(row)
+	var no := Button.new()
+	no.text = "NO"
+	no.custom_minimum_size = Vector2(0, 44)
+	no.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(no, UITheme.COL_NEUTRAL, 10, 14)
+	no.pressed.connect(shade.queue_free)
+	row.add_child(no)
+	var yes := Button.new()
+	yes.text = "YES, QUIT"
+	yes.custom_minimum_size = Vector2(0, 44)
+	yes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_action_button(yes, UITheme.COL_DANGER, 10, 14)
+	yes.pressed.connect(func():
+		SettingsManager.save_settings()
+		get_tree().quit())
+	row.add_child(yes)
 
 func _close() -> void:
 	SettingsManager.save_settings()
