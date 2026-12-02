@@ -40,6 +40,9 @@ var _resolved := false
 var _override := false                # --nakama= given: never look the address up
 
 func _ready() -> void:
+	# Menus pause the tree; the server lookup (HTTPRequest children) must
+	# keep running or login waits forever.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup.call_deferred()
 
 func _setup() -> void:
