@@ -20,6 +20,8 @@ const SHOTS := [
 	["z6_sheesh", Vector3(162, 7, 492), Vector3(206, 7, 457)],
 	["z6_moti", Vector3(372, 7, 556), Vector3(299, 9, 549)],
 	["z6_maidan", Vector3(104, 1.8, 478), Vector3(196, 3, 522)],
+	["z6_street_sadar", Vector3(2, 1.8, 352), Vector3(150, 3, 458)],
+	["z6_street_ns", Vector3(244, 1.8, 330), Vector3(246, 3, 450)],
 ]
 func _init() -> void:
 	var out: String = OS.get_cmdline_user_args()[0]

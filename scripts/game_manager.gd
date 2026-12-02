@@ -354,6 +354,7 @@ func _load_map() -> void:
 		building_loot_points = EnterableBuildings.convert(map_root, 400)
 		RealMap.build_landmarks(map_root)
 		RealMap.build_roof_props(map_root)
+		RealMap.build_street_props(map_root)
 		RealMap.add_water_nav_obstacles(map_root)
 		_generate_trimesh_collisions(map_root)
 		_build_real_map_ground_and_lake(map_root)

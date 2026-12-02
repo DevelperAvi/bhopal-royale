@@ -520,6 +520,7 @@ func _build() -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	_add_roof_props(root, blds)
+	_add_street_props(root, blds, roads)
 
 	var scene := PackedScene.new()
 	scene.pack(root)
@@ -713,6 +714,167 @@ func _add_roof_props(root: Node3D, blds: Array) -> void:
 			node.owner = root
 			total[0 if pair[1] == "tank" else 1] += xs.size() / 5
 	print("ROOF props tanks=%d cabins=%d" % total)
+
+# ---------------- street life (zone by zone) ----------------
+# Areas that have had their street-detail pass (world x, z rects).
+# Zone 6 = royal quadrangle round Iqbal Maidan.
+const STREET_DETAIL_RECTS := [Rect2(-160.0, 290.0, 570.0, 370.0)]
+const STREET_CELL := 65.0 # small groups so street props cull tightly (~140 m)
+const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85, 0.42, 0.12), Color(0.72, 0.16, 0.14), Color(0.90, 0.75, 0.20), Color(0.55, 0.25, 0.55)]
+const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
+const BIKE_COLS := [Color(0.08, 0.08, 0.09), Color(0.70, 0.10, 0.10), Color(0.15, 0.25, 0.60), Color(0.62, 0.62, 0.64)]
+
+func _in_detail_zone(p: Vector2) -> bool:
+	for r in STREET_DETAIL_RECTS:
+		if (r as Rect2).has_point(p):
+			return true
+	return false
+
+# Per instance: [x, y, z, yaw, pitch, sx, sy, sz, r, g, b] (11 floats),
+# stored per 260 m cell and kind as node meta; RealMap.build_street_props()
+# turns them into MultiMeshes at load (headless builds can't keep them).
+func _add_street_props(root: Node3D, blds: Array, roads: Array) -> void:
+	var props := Node3D.new()
+	props.name = "StreetProps"
+	props.set_meta("no_col", true)
+	root.add_child(props)
+	props.owner = root
+	var data: Dictionary = {}  # "kind|cx|cy" -> PackedFloat32Array
+	var put := func(kind: String, p: Vector3, yaw: float, pitch: float, sc: Vector3, col: Color) -> void:
+		var cell := Vector2i(floori((p.x + HALF) / STREET_CELL), floori((p.z + HALF) / STREET_CELL))
+		var key := "%s|%d|%d" % [kind, cell.x, cell.y]
+		var arr: PackedFloat32Array = data.get(key, PackedFloat32Array())
+		arr.append_array([p.x, p.y, p.z, yaw, pitch, sc.x, sc.y, sc.z, col.r, col.g, col.b])
+		data[key] = arr
+	# Road segments in the detail zones (with half widths).
+	var segs: Array = []
+	for rd in roads:
+		var pts: PackedVector2Array = rd["pts"]
+		for i in pts.size() - 1:
+			if _in_detail_zone(pts[i]) or _in_detail_zone(pts[i + 1]):
+				segs.append([pts[i], pts[i + 1], float(rd["w"]) * 0.5, rd["major"]])
+	var zone_blds: Array = []
+	for b in blds:
+		if _in_detail_zone(b["c"]):
+			zone_blds.append(b)
+	var inside_bld := func(p: Vector2) -> bool:
+		for b in zone_blds:
+			if (b["c"] as Vector2).distance_to(p) < 40.0 and Geometry2D.is_point_in_polygon(p, b["poly"]):
+				return true
+		return false
+	var road_gap := func(p: Vector2) -> float: # distance past the kerb of the nearest road
+		var best := 999.0
+		for s in segs:
+			var q := Geometry2D.get_closest_point_to_segment(p, s[0], s[1])
+			best = minf(best, p.distance_to(q) - float(s[2]))
+		return best
+	# --- Shop fronts on walls facing a road ---
+	var shops := 0
+	for b in zone_blds:
+		var poly: PackedVector2Array = b["poly"]
+		if float(b["h"]) < 3.5 or float(b["area"]) < 25.0:
+			continue
+		var n := poly.size()
+		var e0 := (poly[1] - poly[0]).normalized()
+		var probe := (poly[0] + poly[1]) * 0.5 + Vector2(e0.y, -e0.x) * 0.05
+		var flip := Geometry2D.is_point_in_polygon(probe, poly)
+		for i in n:
+			var a: Vector2 = poly[i]
+			var c: Vector2 = poly[(i + 1) % n]
+			var len := a.distance_to(c)
+			if len < 3.5:
+				continue
+			var e := (c - a) / len
+			var nn := Vector2(e.y, -e.x)
+			if flip:
+				nn = -nn
+			var mid := (a + c) * 0.5
+			if road_gap.call(mid + nn * 1.5) > 3.0:
+				continue
+			var hv: int = abs(hash(String(b["id"]) + str(i)))
+			if hv % 10 < 2:
+				continue
+			var yaw := atan2(nn.x, nn.y)
+			var w := minf(len * 0.8, 6.5)
+			var open := hv % 5 < 2
+			var shutter_col: Color = Color(0.07, 0.065, 0.06) if open else [Color(0.50, 0.50, 0.52), Color(0.30, 0.45, 0.55), Color(0.35, 0.50, 0.35)][hv % 3]
+			put.call("box", Vector3(mid.x + nn.x * 0.06, 1.35, mid.y + nn.y * 0.06), yaw, 0.0, Vector3(w, 2.7, 0.1), shutter_col)
+			put.call("box", Vector3(mid.x + nn.x * 0.7, 3.0, mid.y + nn.y * 0.7), yaw, 0.26, Vector3(w + 0.4, 0.06, 1.4), SHOP_COLS[(hv / 5) % SHOP_COLS.size()])
+			put.call("box", Vector3(mid.x + nn.x * 0.12, 3.75, mid.y + nn.y * 0.12), yaw, 0.0, Vector3(w * 0.8, 0.75, 0.1), SIGN_COLS[(hv / 31) % SIGN_COLS.size()])
+			shops += 1
+	# --- Poles + wires, bikes and handcarts along the roads ---
+	var poles := 0
+	var bikes := 0
+	var carts := 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6061
+	for rd in roads:
+		var pts2: PackedVector2Array = rd["pts"]
+		var hw: float = float(rd["w"]) * 0.5
+		var since_pole := 14.0
+		var since_bike := 0.0
+		var last_pole := Vector3.INF
+		for i in pts2.size() - 1:
+			var a2: Vector2 = pts2[i]
+			var c2: Vector2 = pts2[i + 1]
+			var L := a2.distance_to(c2)
+			if L < 0.5:
+				continue
+			var dir := (c2 - a2) / L
+			var side := Vector2(-dir.y, dir.x)
+			var yaw2 := atan2(dir.x, dir.y)
+			var t := 0.0
+			while t < L:
+				var step := minf(2.0, L - t)
+				t += step
+				since_pole += step
+				since_bike += step
+				var p2 := a2 + dir * t
+				if not _in_detail_zone(p2):
+					last_pole = Vector3.INF
+					continue
+				if since_pole >= 28.0:
+					var pp := p2 + side * (hw + 0.9)
+					if not inside_bld.call(pp):
+						var pole := Vector3(pp.x, 0.0, pp.y)
+						put.call("pole", pole, yaw2, 0.0, Vector3.ONE, Color.WHITE)
+						if last_pole != Vector3.INF and last_pole.distance_to(pole) < 40.0:
+							var midw := (last_pole + pole) * 0.5
+							var d3 := pole - last_pole
+							var wyaw := atan2(d3.x, d3.z) - PI * 0.5
+							for k in 2:
+								var o := Vector3(cos(-wyaw + PI * 0.5), 0, sin(-wyaw + PI * 0.5)) * (0.35 * (float(k) * 2.0 - 1.0))
+								put.call("box", midw + o + Vector3(0, 7.35 - 0.25 * float(k), 0), wyaw, 0.0, Vector3(d3.length(), 0.05, 0.05), Color(0.05, 0.05, 0.05))
+						last_pole = pole
+						poles += 1
+					since_pole = 0.0
+				if since_bike >= 9.0:
+					since_bike = 0.0
+					var r := rng.randf()
+					var sgn := 1.0 if rng.randf() < 0.5 else -1.0
+					var bp := p2 + side * sgn * (hw + 0.7)
+					if r < 0.35 and not inside_bld.call(bp):
+						put.call("bike", Vector3(bp.x, 0.0, bp.y), yaw2 + PI * 0.5 + rng.randf_range(-0.35, 0.35), 0.0, Vector3.ONE, BIKE_COLS[rng.randi() % BIKE_COLS.size()])
+						bikes += 1
+					elif r < 0.45 and not inside_bld.call(bp):
+						put.call("cart", Vector3(bp.x, 0.0, bp.y), yaw2 + rng.randf_range(-0.2, 0.2), 0.0, Vector3.ONE, Color.WHITE)
+						carts += 1
+	for key in data:
+		var parts := String(key).split("|")
+		var cell := Vector2i(int(parts[1]), int(parts[2]))
+		var centre := Vector3(-HALF + (float(cell.x) + 0.5) * STREET_CELL, 0.0, -HALF + (float(cell.y) + 0.5) * STREET_CELL)
+		var xs: PackedFloat32Array = data[key]
+		for i in range(0, xs.size(), 11):
+			xs[i] -= centre.x
+			xs[i + 2] -= centre.z
+		var node := Node3D.new()
+		node.name = "%s_%d_%d" % [parts[0], cell.x, cell.y]
+		node.position = centre
+		node.set_meta("kind", parts[0])
+		node.set_meta("xf", xs)
+		props.add_child(node)
+		node.owner = root
+	print("STREET props shops=%d poles=%d bikes=%d carts=%d" % [shops, poles, bikes, carts])
 
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)

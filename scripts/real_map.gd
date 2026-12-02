@@ -212,6 +212,140 @@ static func build_roof_props(map_root: Node) -> void:
 	if OS.is_debug_build():
 		print("ROOF props built: %d instances" % count)
 
+# Street life saved as data by tools/osm_build.gd (StreetProps/*): shop
+# shutters / awnings / signboards and power lines are scaled unit boxes with
+# per-instance colour; poles, parked bikes and handcarts are small meshes.
+# meta "xf" = [x, y, z, yaw, pitch, sx, sy, sz, r, g, b] per instance.
+static func build_street_props(map_root: Node) -> void:
+	var props := map_root.get_node_or_null("StreetProps")
+	if props == null:
+		return
+	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh()}
+	var count := 0
+	for node in props.get_children():
+		if not node.has_meta("xf"):
+			continue
+		var kind := String(node.get_meta("kind"))
+		var xs: PackedFloat32Array = node.get_meta("xf")
+		var n := xs.size() / 11
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = meshes.get(kind, meshes["box"])
+		mm.instance_count = n
+		for i in n:
+			var k := i * 11
+			# Local scale (Basis.scaled() would scale along world axes).
+			var b := Basis(Vector3.UP, xs[k + 3]) * Basis(Vector3.RIGHT, xs[k + 4]) * Basis.from_scale(Vector3(xs[k + 5], xs[k + 6], xs[k + 7]))
+			mm.set_instance_transform(i, Transform3D(b, Vector3(xs[k], xs[k + 1], xs[k + 2])))
+			mm.set_instance_color(i, Color(xs[k + 8], xs[k + 9], xs[k + 10]))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = String(node.name) + "_mm"
+		mmi.multimesh = mm
+		mmi.visibility_range_end = 140.0 + 46.0 # + half-diagonal of a 65 m group
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(node as Node3D).add_child(mmi)
+		count += n
+	if OS.is_debug_build():
+		print("STREET props built: %d instances" % count)
+
+static func _tinted(col: Color, rough: float) -> StandardMaterial3D:
+	var m := _mat(col, rough)
+	m.vertex_color_use_as_albedo = true # instance colour
+	return m
+
+static func _unit_box_mesh() -> ArrayMesh:
+	var b := BoxMesh.new()
+	b.size = Vector3.ONE
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.append_from(b, 0, Transform3D())
+	var m := st.commit()
+	m.surface_set_material(0, _tinted(Color.WHITE, 0.8))
+	return m
+
+static func _pole_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := CylinderMesh.new()
+	c.top_radius = 0.09
+	c.bottom_radius = 0.14
+	c.height = 8.0
+	c.radial_segments = 6
+	c.rings = 1
+	st.append_from(c, 0, Transform3D(Basis(), Vector3(0, 4.0, 0)))
+	var arm := BoxMesh.new()
+	arm.size = Vector3(1.4, 0.1, 0.1)
+	st.append_from(arm, 0, Transform3D(Basis(), Vector3(0, 7.4, 0)))
+	var m := st.commit()
+	m.surface_set_material(0, _mat(Color(0.55, 0.55, 0.53), 0.9))
+	return m
+
+static func _bike_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var body := SurfaceTool.new() # tank, seat, mudguards: instance colour
+	body.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for spec in [[Vector3(0.28, 0.22, 0.55), Vector3(0, 0.78, 0.1)], [Vector3(0.24, 0.1, 0.6), Vector3(0, 0.84, -0.42)], [Vector3(0.22, 0.28, 0.9), Vector3(0, 0.5, 0.0)]]:
+		var bx := BoxMesh.new()
+		bx.size = spec[0]
+		body.append_from(bx, 0, Transform3D(Basis(), spec[1]))
+	body.commit(mesh)
+	mesh.surface_set_material(0, _tinted(Color.WHITE, 0.5))
+	var dark := SurfaceTool.new() # wheels, forks, handlebar
+	dark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for z in [0.68, -0.68]:
+		var w := CylinderMesh.new()
+		w.top_radius = 0.32
+		w.bottom_radius = 0.32
+		w.height = 0.1
+		w.radial_segments = 10
+		w.rings = 1
+		dark.append_from(w, 0, Transform3D(Basis(Vector3(0, 0, 1), PI * 0.5), Vector3(0, 0.32, z)))
+	var bar := BoxMesh.new()
+	bar.size = Vector3(0.7, 0.04, 0.04)
+	dark.append_from(bar, 0, Transform3D(Basis(), Vector3(0, 1.0, 0.55)))
+	var fork := BoxMesh.new()
+	fork.size = Vector3(0.06, 0.7, 0.06)
+	dark.append_from(fork, 0, Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(0, 0.66, 0.62)))
+	dark.commit(mesh)
+	mesh.surface_set_material(1, _mat(Color(0.06, 0.06, 0.06), 0.6))
+	return mesh
+
+static func _cart_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var wood := SurfaceTool.new() # thela: plank bed, rails, handles
+	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for spec in [[Vector3(1.0, 0.1, 1.9), Vector3(0, 0.75, 0)], [Vector3(0.06, 0.25, 1.9), Vector3(0.5, 0.9, 0)], [Vector3(0.06, 0.25, 1.9), Vector3(-0.5, 0.9, 0)], [Vector3(0.06, 0.06, 0.8), Vector3(0.35, 0.8, 1.3)], [Vector3(0.06, 0.06, 0.8), Vector3(-0.35, 0.8, 1.3)]]:
+		var bx := BoxMesh.new()
+		bx.size = spec[0]
+		wood.append_from(bx, 0, Transform3D(Basis(), spec[1]))
+	wood.commit(mesh)
+	mesh.surface_set_material(0, _mat(Color(0.48, 0.32, 0.18), 0.85))
+	var load_st := SurfaceTool.new() # a heap of fruit / goods
+	load_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var heap := SphereMesh.new()
+	heap.radius = 0.45
+	heap.height = 0.5
+	heap.radial_segments = 8
+	heap.rings = 4
+	heap.is_hemisphere = true
+	load_st.append_from(heap, 0, Transform3D(Basis().scaled(Vector3(1.0, 1.0, 1.8)), Vector3(0, 0.8, 0)))
+	load_st.commit(mesh)
+	mesh.surface_set_material(1, _mat(Color(0.85, 0.45, 0.12), 0.8))
+	var wheel := SurfaceTool.new()
+	wheel.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in [0.58, -0.58]:
+		var w := CylinderMesh.new()
+		w.top_radius = 0.4
+		w.bottom_radius = 0.4
+		w.height = 0.08
+		w.radial_segments = 10
+		w.rings = 1
+		wheel.append_from(w, 0, Transform3D(Basis(Vector3(0, 0, 1), PI * 0.5), Vector3(x, 0.4, 0)))
+	wheel.commit(mesh)
+	mesh.surface_set_material(2, _mat(Color(0.12, 0.11, 0.1), 0.7))
+	return mesh
+
 static func _tank_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -467,6 +601,25 @@ static func _landmark_mats() -> Dictionary:
 			"iron": _mat(Color(0.12, 0.12, 0.13), 0.5, 0.6),
 			"lamp": _lamp_mat(),
 		}
+		# Close-up surface detail (tools/make_facades.gd; 1 tile = 1 m, world
+		# triplanar so it needs no UVs on the merged landmark meshes).
+		var surf := {
+			"brick": ["brick", "brick_dark"],
+			"stone": ["red", "stone", "sandstone", "paving", "pink_dark"],
+			"plaster": ["pink", "cream", "ochre", "alabaster", "alab_trim", "marble", "white", "maroon"],
+		}
+		for s in surf:
+			var p := "res://assets/textures/surface_%s.png" % s
+			if not ResourceLoader.exists(p):
+				continue
+			var tex: Texture2D = load(p)
+			for key in surf[s]:
+				var m: StandardMaterial3D = _lm_mats.get(key)
+				if m:
+					m.albedo_texture = tex
+					m.uv1_triplanar = true
+					m.uv1_world_triplanar = true
+					m.uv1_scale = Vector3.ONE * (1.0 if s == "brick" else 0.5)
 	return _lm_mats
 
 static func _lamp_mat() -> StandardMaterial3D:

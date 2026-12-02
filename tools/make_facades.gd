@@ -113,4 +113,41 @@ func _init() -> void:
 		var path := "res://assets/textures/facade_oldcity_%d.png" % si
 		img.save_png(ProjectSettings.globalize_path(path))
 		print("FACADE saved ", path)
+	_surface_textures()
 	quit()
+
+# Neutral (near-white) detail tiles that tint landmark materials: 128 px = 1 m.
+func _surface_textures() -> void:
+	var specs := {"brick": 0, "stone": 1, "plaster": 2}
+	for nm in specs:
+		var kind: int = specs[nm]
+		var img := Image.create(128, 128, false, Image.FORMAT_RGB8)
+		for y in 128:
+			for x in 128:
+				var g := 0.92 + (float(_h(x / 2, y / 2, 31 + kind) % 100) / 100.0 - 0.5) * 0.10
+				g += sin(float(x) * 0.21 + float(y) * 0.13) * 0.02
+				var v := g
+				if kind == 0: # bricks 32 x 10 px (25 x 7.5 cm), running bond, mortar
+					var row := y / 10
+					var off := 16 if row % 2 == 1 else 0
+					var bx := (x + off) % 32
+					var by := y % 10
+					if bx < 2 or by < 2:
+						v = 1.08
+					else:
+						v = g * (0.86 + float(_h((x + off) / 32, row, 7) % 30) / 100.0)
+				elif kind == 1: # dressed stone blocks 64 x 32 px with fine joints
+					var srow := y / 32
+					var soff := 32 if srow % 2 == 1 else 0
+					var sx := (x + soff) % 64
+					var sy := y % 32
+					if sx < 1 or sy < 1:
+						v = 0.72
+					else:
+						v = g * (0.93 + float(_h((x + soff) / 64, srow, 9) % 14) / 100.0)
+				else: # lime plaster: soft blotches
+					v = g * (0.97 + 0.05 * sin(float(x) * 0.09) * cos(float(y) * 0.07))
+				img.set_pixel(x, y, Color(clampf(v, 0, 1), clampf(v, 0, 1), clampf(v * 0.99, 0, 1)))
+		var p := "res://assets/textures/surface_%s.png" % nm
+		img.save_png(ProjectSettings.globalize_path(p))
+		print("SURFACE saved ", p)
