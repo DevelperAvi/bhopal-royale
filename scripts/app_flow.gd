@@ -394,7 +394,8 @@ func _process(delta: float) -> void:
 		if _hero_stage and is_instance_valid(_hero_stage):
 			# Drawer open: the podium glides left across the hangar floor. (The
 			# camera must stay put — the backdrop photo is baked for its view.)
-			var target_x: float = -0.6 if _drawer_tab != "" else 0.0
+			# Wardrobe (narrow drawer) and no drawer: fighter dead centre on screen.
+			var target_x: float = -0.6 if (_drawer_tab != "" and _drawer_tab != "clothes") else 0.0
 			_hero_stage.position.x = lerpf(_hero_stage.position.x, target_x, minf(1.0, delta * 8.0))
 		if _start_btn and is_instance_valid(_start_btn):
 			var glow: float = 0.94 + 0.06 * sin(_idle_time * 3.5)
