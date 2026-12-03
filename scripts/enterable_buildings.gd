@@ -39,6 +39,7 @@ const KIND_COLLISION_ONLY := 3   # collision only, may be rotated (stair ramp)
 const WIN_W := 1.4
 const WIN_SILL := 1.0
 const WIN_TOP := 2.2
+const SHELL_LOD_RANGE := 60.0 # m: full hollow shell inside, closed block beyond
 
 # Converts eligible buildings under map_root. Returns world-space interior
 # floor points (one per converted building) for loot placement.
@@ -102,7 +103,53 @@ static func convert(map_root: Node, max_count: int = 400, lake_rect: Rect2 = Rec
 		converted += 1
 	if OS.is_debug_build():
 		print("BUILDINGS: converted %d of %d to enterable (%d left solid in the lake)" % [converted, candidates.size(), skipped_lake])
+	_merge_leftovers(candidates)
 	return points
+
+# Candidates that stayed solid are still one node (2 draws) each; merge them
+# per MERGE_CELL cell and material so far views submit a handful of draws.
+# Runs before the trimesh-collision pass, which then collides the merged mesh.
+const MERGE_CELL := 120.0
+static func _merge_leftovers(candidates: Array) -> void:
+	var groups: Dictionary = {} # [parent id, cell] -> {"parent", "sts": {material: SurfaceTool}}
+	var merged := 0
+	for b in candidates:
+		if not is_instance_valid(b) or not (b as Node).is_inside_tree():
+			continue
+		var mi: MeshInstance3D = b
+		var parent: Node3D = mi.get_parent() as Node3D
+		if parent == null or mi.get_child_count() > 0:
+			continue
+		var wc := mi.global_position
+		var key := "%d|%d|%d" % [parent.get_instance_id(), floori(wc.x / MERGE_CELL), floori(wc.z / MERGE_CELL)]
+		if not groups.has(key):
+			groups[key] = {"parent": parent, "sts": {}}
+		var sts: Dictionary = groups[key]["sts"]
+		var local_xf: Transform3D = parent.global_transform.affine_inverse() * mi.global_transform
+		for s in mi.mesh.get_surface_count():
+			var mat: Material = mi.get_active_material(s)
+			if not sts.has(mat):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				sts[mat] = st
+			(sts[mat] as SurfaceTool).append_from(mi.mesh, s, local_xf)
+		parent.remove_child(mi)
+		mi.free()
+		merged += 1
+	var gi := 0
+	for key in groups:
+		var g: Dictionary = groups[key]
+		var mesh := ArrayMesh.new()
+		for mat in g["sts"]:
+			(g["sts"][mat] as SurfaceTool).commit(mesh)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+		var out := MeshInstance3D.new()
+		out.name = "MergedSolid_%d" % gi
+		out.mesh = mesh
+		(g["parent"] as Node3D).add_child(out)
+		gi += 1
+	if OS.is_debug_build():
+		print("BUILDINGS: merged %d solid blocks into %d meshes" % [merged, gi])
 
 static func _is_building(mi: MeshInstance3D) -> bool:
 	for s in mi.mesh.get_surface_count():
@@ -345,6 +392,20 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	# glass don't cut doorways out of the bots' navigation.
 	mi.set_meta("door", {"hinge": Vector3(-door_w * 0.5, 0.0, dz), "width": door_w, "height": door_h})
 	mi.set_meta("windows", windows)
+	# Far LOD: past SHELL_LOD_RANGE the hollow shell (3 surfaces: facade,
+	# interior, floor) swaps for a closed block with the same facade (1 draw).
+	# Window glass is already gone by then, so nothing visible is lost.
+	mi.visibility_range_end = SHELL_LOD_RANGE
+	var far := MeshInstance3D.new()
+	far.name = "FarLOD"
+	var fb := BoxMesh.new()
+	fb.size = Vector3(ha * 2.0, H, hb * 2.0)
+	far.mesh = fb
+	far.material_override = facade
+	far.position = Vector3(0, H * 0.5, 0)
+	far.visibility_range_begin = SHELL_LOD_RANGE
+	far.set_meta("no_col", true) # visual only: no collider, so no navmesh effect
+	mi.add_child(far)
 	# StaticBody as a CHILD of the mesh so the trimesh-collision pass skips it.
 	var body := StaticBody3D.new()
 	mi.add_child(body)
