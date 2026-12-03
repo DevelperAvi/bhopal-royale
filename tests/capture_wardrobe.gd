@@ -42,7 +42,10 @@ func _init() -> void:
 		flow.set("_wr_tab", s[0])
 		var t0 := Time.get_ticks_msec()
 		flow.call("_wr_apply", s[1])
-		print("APPLY ", s[2], " ", Time.get_ticks_msec() - t0, " ms")
+		var ui_ms := Time.get_ticks_msec() - t0
+		while flow.get("preview_ready_id") != s[1]:
+			await process_frame
+		print("APPLY ", s[2], " ui ", ui_ms, " ms, preview ready ", Time.get_ticks_msec() - t0, " ms")
 		await _shot(out, s[2])
 	# A tap on a real wardrobe button should change the look.
 	flow.set("_wr_tab", "body")

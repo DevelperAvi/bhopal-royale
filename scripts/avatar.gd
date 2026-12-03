@@ -77,6 +77,8 @@ const BOT_NAMES := ["Aarav", "Kabir", "Ishaan", "Rehan", "Vihaan", "Arjun", "Zoy
 
 static var _tex_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
+static var _img_cache: Dictionary = {}   # painted Images, shared with worker threads
+static var _mutex := Mutex.new()
 
 # ------------------------------------------------------------------ ids
 static func is_look(id: String) -> bool:
@@ -545,6 +547,18 @@ static func _seg_tex(l: Dictionary, seg: String, rings: Array, w: int, hpx: int)
 		return _tex_cache[key]
 	if _tex_cache.size() > 400:
 		_tex_cache.clear()
+	var tex := ImageTexture.create_from_image(_seg_image(l, seg, rings, w, hpx))
+	_tex_cache[key] = tex
+	return tex
+
+# Painting only touches Images, so it can run on a worker thread (prewarm).
+static func _seg_image(l: Dictionary, seg: String, rings: Array, w: int, hpx: int) -> Image:
+	var key := _tex_key(l, seg)
+	_mutex.lock()
+	var cached: Image = _img_cache.get(key)
+	_mutex.unlock()
+	if cached:
+		return cached
 	var skin: Color = SKIN_TONES[l["sk"]]
 	var data := PackedByteArray()
 	data.resize(w * hpx * 3)
@@ -564,9 +578,15 @@ static func _seg_tex(l: Dictionary, seg: String, rings: Array, w: int, hpx: int)
 			data[o + 2] = int(clampf(pc.b, 0.0, 1.0) * 255.0)
 	var img := Image.create_from_data(w, hpx, false, Image.FORMAT_RGB8, data)
 	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_tex_cache[key] = tex
-	return tex
+	_store_img(key, img)
+	return img
+
+static func _store_img(key: String, img: Image) -> void:
+	_mutex.lock()
+	if _img_cache.size() > 500:
+		_img_cache.clear()
+	_img_cache[key] = img
+	_mutex.unlock()
 
 static func _tex_mat(tex: Texture2D) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -595,11 +615,34 @@ static func _ring_part(rings: Array, y: float, thick: float, h: float, mat: Mate
 	return Characters._mesh_part(cyl, Vector3(0, y, 0), mat, Vector3.ZERO, Vector3(rz.x + thick, 1.0, rz.y + thick))
 
 # ------------------------------------------------------------------ face
-static func _head_mat(l: Dictionary) -> StandardMaterial3D:
+static func _head_key(l: Dictionary) -> String:
 	var hs: String = hair_opts(l["g"])[l["hs"]][0]
-	var key := "head|%s|%d|%d|%d|%s" % [l["g"], l["sk"], l["hc"], l["bd"], hs]
+	return "head|%s|%d|%d|%d|%s" % [l["g"], l["sk"], l["hc"], l["bd"], "fade" if hs == "fade" else "x"]
+
+static func _head_mat(l: Dictionary) -> StandardMaterial3D:
+	var key := _head_key(l)
 	if _mat_cache.has(key):
 		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(_head_image(l))
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.58
+	m.disable_receive_shadows = true
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+	m.rim_enabled = true
+	m.rim = 0.20
+	m.rim_tint = 0.72
+	_mat_cache[key] = m
+	return m
+
+static func _head_image(l: Dictionary) -> Image:
+	var key := _head_key(l)
+	_mutex.lock()
+	var cached: Image = _img_cache.get(key)
+	_mutex.unlock()
+	if cached:
+		return cached
+	var hs: String = hair_opts(l["g"])[l["hs"]][0]
 	var skin: Color = SKIN_TONES[l["sk"]]
 	var hair: Color = HAIR_COLS[l["hc"]]
 	var fem: bool = l["g"] == "f"
@@ -657,17 +700,8 @@ static func _head_mat(l: Dictionary) -> StandardMaterial3D:
 				col = col.lerp(hair.lightened(clampf(nv * 0.10, -0.05, 0.08)), fh)
 			img.set_pixel(px, py, col)
 	img.generate_mipmaps()
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.58
-	m.disable_receive_shadows = true
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
-	m.rim_enabled = true
-	m.rim = 0.20
-	m.rim_tint = 0.72
-	_mat_cache[key] = m
-	return m
+	_store_img(key, img)
+	return img
 
 static func _build_face(l: Dictionary, head: Node3D) -> void:
 	var fem: bool = l["g"] == "f"
@@ -936,6 +970,36 @@ static func _build_garment_extras(l: Dictionary, torso: Node3D, pelvis: Node3D) 
 		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		pelvis.add_child(mp.call(Characters._loft_mesh("av_skirt", sk, 26, false, false), Vector3.ZERO, sm))
 
+# Texture resolution per segment: [u, v, radial segments]
+const SEG_RES := {"pelvis": [48, 16, 24], "torso": [128, 80, 30], "uarm": [24, 32, 20], "farm": [24, 32, 20], "thigh": [32, 48, 20], "shin": [32, 48, 20]}
+
+static func _base_rings(seg: String, g: String) -> Array:
+	match seg:
+		"pelvis": return _pelvis_rings(g)
+		"torso": return _torso_rings(g)
+		"uarm": return _uarm_rings(g)
+		"farm": return _farm_rings(g)
+		"thigh": return _thigh_rings(g)
+	return _shin_rings(g)
+
+# Paint every texture a look needs (thread-safe; no scene or GPU access).
+static func prewarm(id: String) -> void:
+	var l := decode(id)
+	_head_image(l)
+	for seg in SEG_RES:
+		var r: Array = SEG_RES[seg]
+		_seg_image(l, seg, _base_rings(seg, l["g"]), r[0], r[1])
+
+# Paint on a worker thread; returns a WorkerThreadPool task id.
+static func prewarm_async(id: String) -> int:
+	return WorkerThreadPool.add_task(prewarm.bind(id), false, "avatar prewarm")
+
+# Pre-paint the whole bot outfit pool in the background (lobby idle time).
+static func prewarm_bots_async() -> int:
+	return WorkerThreadPool.add_task(func():
+		for i in 8:
+			prewarm(random_id(i)), false, "avatar bot pool")
+
 # ------------------------------------------------------------------ rig
 static func build_rig(id: String, parent: Node3D) -> Dictionary:
 	var l := decode(id)
@@ -949,13 +1013,13 @@ static func build_rig(id: String, parent: Node3D) -> Dictionary:
 	pelvis.position = Vector3(0, Characters.PELVIS_STAND_Y, 0)
 	parent.add_child(pelvis)
 	parts["pelvis"] = pelvis
-	pelvis.add_child(_seg_part(l, "pelvis", _pelvis_rings(l["g"]), 48, 16, 24))
+	pelvis.add_child(_seg_part(l, "pelvis", _base_rings("pelvis", l["g"]), SEG_RES["pelvis"][0], SEG_RES["pelvis"][1], SEG_RES["pelvis"][2]))
 
 	var torso := Node3D.new()
 	torso.position = Vector3(0, Characters.TORSO_OFFSET_Y, 0)
 	pelvis.add_child(torso)
 	parts["torso"] = torso
-	torso.add_child(_seg_part(l, "torso", _torso_rings(l["g"]), 128, 80, 30))
+	torso.add_child(_seg_part(l, "torso", _base_rings("torso", l["g"]), SEG_RES["torso"][0], SEG_RES["torso"][1], SEG_RES["torso"][2]))
 	_build_garment_extras(l, torso, pelvis)
 
 	var head := Node3D.new()
@@ -977,13 +1041,13 @@ static func build_rig(id: String, parent: Node3D) -> Dictionary:
 		shoulder.position = Vector3(side * sh_x, 0.206 if not fem else 0.198, -0.004)
 		torso.add_child(shoulder)
 		var ua_rings := _dressed_rings(l, "uarm", _uarm_rings(l["g"]))
-		shoulder.add_child(_seg_part(l, "uarm", _uarm_rings(l["g"]), 24, 32, 20))
+		shoulder.add_child(_seg_part(l, "uarm", _base_rings("uarm", l["g"]), SEG_RES["uarm"][0], SEG_RES["uarm"][1], SEG_RES["uarm"][2]))
 		var elbow := Node3D.new()
 		elbow.name = "Elbow"
 		elbow.position = Vector3(0, -0.275, 0)
 		shoulder.add_child(elbow)
 		var fa_rings := _dressed_rings(l, "farm", _farm_rings(l["g"]))
-		elbow.add_child(_seg_part(l, "farm", _farm_rings(l["g"]), 24, 32, 20))
+		elbow.add_child(_seg_part(l, "farm", _base_rings("farm", l["g"]), SEG_RES["farm"][0], SEG_RES["farm"][1], SEG_RES["farm"][2]))
 		# Sleeve hem / cuff ring for a crisp garment edge
 		if sleeve > 0.0 and sleeve < 0.27:
 			elbow.get_parent().add_child(_ring_part(ua_rings, -sleeve + 0.006, 0.003, 0.014, _cloth(sleeve_c.darkened(0.08))))
@@ -1004,13 +1068,13 @@ static func build_rig(id: String, parent: Node3D) -> Dictionary:
 		hip.position = Vector3(side * (0.092 if fem else 0.088), -0.02, 0)
 		pelvis.add_child(hip)
 		var th_rings := _dressed_rings(l, "thigh", _thigh_rings(l["g"]))
-		hip.add_child(_seg_part(l, "thigh", _thigh_rings(l["g"]), 32, 48, 20))
+		hip.add_child(_seg_part(l, "thigh", _base_rings("thigh", l["g"]), SEG_RES["thigh"][0], SEG_RES["thigh"][1], SEG_RES["thigh"][2]))
 		var knee := Node3D.new()
 		knee.name = "Knee"
 		knee.position = Vector3(0, -0.42, 0)
 		hip.add_child(knee)
 		var sn_rings := _dressed_rings(l, "shin", _shin_rings(l["g"]))
-		knee.add_child(_seg_part(l, "shin", _shin_rings(l["g"]), 32, 48, 20))
+		knee.add_child(_seg_part(l, "shin", _base_rings("shin", l["g"]), SEG_RES["shin"][0], SEG_RES["shin"][1], SEG_RES["shin"][2]))
 		if not bd.is_empty():
 			var hem := float(bd["hem"])
 			var bc: Color = PALETTE[l["btc"]]

@@ -408,6 +408,9 @@ func _enter_lobby() -> void:
 	_refresh_lobby_ui()
 	_rebuild_preview_character()
 	_show_only(_lobby)
+	if not _bots_prewarmed:
+		_bots_prewarmed = true
+		Avatar.prewarm_bots_async() # bot outfits painted while the player browses
 
 func _open_settings_ui() -> void:
 	var ui := SettingsUI.new()
@@ -1866,14 +1869,26 @@ func _wr_set(key: String, val) -> void:
 			l["bt"] = "shorts"
 	_wr_apply(Avatar.encode(l))
 
+var _bots_prewarmed := false
+var preview_ready_id := ""   # look the lobby preview currently shows (tests wait on it)
+
 func _wr_apply(id: String) -> void:
 	selected_character_id = id
 	_save_to_profile()
-	_rebuild_preview_character()
 	_refresh_lobby_ui()
 	var sv := _drawer_scroll.scroll_vertical if _drawer_scroll else 0
 	_populate_drawer("clothes")
 	_restore_drawer_scroll(sv)
+	# Paint the new outfit on a worker thread so the UI never stalls, then
+	# swap the preview (skipped if a newer tap superseded this one).
+	var task := Avatar.prewarm_async(id)
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	if selected_character_id != id:
+		return
+	_rebuild_preview_character()
+	preview_ready_id = id
 
 func _restore_drawer_scroll(sv: int) -> void:
 	for i in 2:
