@@ -1031,3 +1031,21 @@ func _physics_process(delta: float) -> void:
 				vparts.append("%d:%d@%s" % [int(v.get("net_vid")), int(v.get("net_owner")), str((v as Node3D).global_position.snapped(Vector3.ONE * 0.1))])
 		if not vparts.is_empty():
 			print("NETDBG driven=[%s]" % ", ".join(vparts))
+
+# Alive fighters the local player can watch after dying: teammates first.
+# Each entry: {"node": Node3D, "name": String, "mate": bool}.
+func spectate_targets() -> Array:
+	var mates: Array = []
+	var others: Array = []
+	for id in _avatars:
+		var av: Variant = _avatars[id]
+		if is_instance_valid(av) and alive.get(id, false):
+			var e := {"node": av, "name": _name_of(id), "mate": is_teammate(id)}
+			(mates if e["mate"] else others).append(e)
+	for id in bot_nodes:
+		var b: Variant = bot_nodes[id]
+		if is_instance_valid(b) and alive.get(id, false):
+			var dn: Variant = (b as Node).get("display_name")
+			var e2 := {"node": b, "name": str(dn) if dn != null else "Bot", "mate": is_friendly(b)}
+			(mates if e2["mate"] else others).append(e2)
+	return mates + others

@@ -1073,7 +1073,8 @@ func report_death(node: Node3D) -> void:
 		if match_active and node.is_in_group("player") and not _end_screen_shown:
 			# Keep the world running (the host runs the bots): watch until
 			# one team is left, then everyone gets results together.
-			kill_feed.emit("ELIMINATED — spectating until the match ends")
+			kill_feed.emit("ELIMINATED")
+			add_child(SpectateUI.new(self))
 		return
 	alive_count_changed.emit(alive_count)
 
