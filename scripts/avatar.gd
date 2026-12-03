@@ -187,55 +187,62 @@ static func bot_name() -> String:
 static func _r(y: float, rx: float, rzf: float, rzb: float, zo: float = 0.0, sq: float = 0.10) -> Dictionary:
 	return {"y": y, "rx": rx, "rz_f": rzf, "rz_b": rzb, "z_off": zo, "sq": sq}
 
+# Trunk / limb cross-sections. Male: V-taper (deltoid width 0.39 m down to
+# a 0.26 m waist), sloping trapezius into the neck. Female: narrow waist,
+# fuller hips and thighs, softer shoulders.
 static func _torso_rings(g: String) -> Array:
 	if g == "f":
-		return [_r(-0.30, 0.150, 0.100, 0.112, -0.006, 0.12), _r(-0.22, 0.138, 0.092, 0.100, -0.002, 0.14),
-			_r(-0.12, 0.117, 0.082, 0.086, 0.002, 0.14), _r(-0.02, 0.125, 0.088, 0.088, 0.003, 0.16),
-			_r(0.06, 0.139, 0.110, 0.092, 0.004, 0.18), _r(0.11, 0.149, 0.130, 0.094, 0.004, 0.20),
-			_r(0.17, 0.155, 0.110, 0.094, 0.000, 0.18), _r(0.23, 0.158, 0.088, 0.088, -0.006, 0.12),
-			_r(0.28, 0.112, 0.068, 0.072, -0.006, 0.06), _r(0.33, 0.046, 0.045, 0.048, -0.004, 0.04)]
-	return [_r(-0.30, 0.150, 0.096, 0.104, -0.004, 0.12), _r(-0.22, 0.145, 0.094, 0.098, 0.000, 0.14),
-		_r(-0.12, 0.137, 0.090, 0.090, 0.004, 0.16), _r(-0.02, 0.147, 0.100, 0.096, 0.005, 0.18),
-		_r(0.06, 0.166, 0.114, 0.104, 0.004, 0.20), _r(0.13, 0.181, 0.122, 0.106, 0.002, 0.20),
-		_r(0.20, 0.191, 0.110, 0.104, -0.004, 0.18), _r(0.26, 0.166, 0.088, 0.090, -0.008, 0.10),
-		_r(0.30, 0.094, 0.070, 0.072, -0.006, 0.06), _r(0.33, 0.050, 0.049, 0.052, -0.004, 0.04)]
+		return [_r(-0.30, 0.154, 0.100, 0.114, -0.006, 0.12), _r(-0.22, 0.138, 0.092, 0.102, -0.002, 0.14),
+			_r(-0.12, 0.110, 0.080, 0.084, 0.002, 0.14), _r(-0.02, 0.120, 0.087, 0.087, 0.003, 0.16),
+			_r(0.06, 0.137, 0.110, 0.092, 0.004, 0.18), _r(0.11, 0.148, 0.131, 0.094, 0.004, 0.20),
+			_r(0.17, 0.156, 0.110, 0.094, 0.000, 0.18), _r(0.225, 0.156, 0.088, 0.088, -0.006, 0.12),
+			_r(0.265, 0.110, 0.068, 0.072, -0.006, 0.07), _r(0.298, 0.056, 0.048, 0.050, -0.004, 0.05),
+			_r(0.325, 0.040, 0.042, 0.044, -0.003, 0.04)]
+	return [_r(-0.30, 0.150, 0.096, 0.104, -0.004, 0.12), _r(-0.22, 0.141, 0.094, 0.098, 0.000, 0.14),
+		_r(-0.12, 0.129, 0.090, 0.090, 0.004, 0.16), _r(-0.02, 0.143, 0.102, 0.096, 0.005, 0.18),
+		_r(0.06, 0.166, 0.117, 0.106, 0.004, 0.20), _r(0.13, 0.184, 0.125, 0.108, 0.002, 0.20),
+		_r(0.20, 0.197, 0.110, 0.104, -0.004, 0.18), _r(0.243, 0.178, 0.090, 0.092, -0.008, 0.12),
+		_r(0.283, 0.120, 0.074, 0.077, -0.007, 0.07), _r(0.312, 0.064, 0.056, 0.058, -0.005, 0.05),
+		_r(0.335, 0.047, 0.050, 0.052, -0.004, 0.04)]
 
 static func _pelvis_rings(g: String) -> Array:
 	if g == "f":
-		return [_r(-0.075, 0.140, 0.090, 0.104, 0.0, 0.10), _r(-0.03, 0.155, 0.096, 0.114, 0.0, 0.12),
-			_r(0.02, 0.157, 0.098, 0.112, 0.0, 0.14), _r(0.085, 0.150, 0.098, 0.110, -0.004, 0.14)]
+		return [_r(-0.075, 0.146, 0.092, 0.108, 0.0, 0.10), _r(-0.03, 0.163, 0.098, 0.120, 0.0, 0.12),
+			_r(0.02, 0.164, 0.099, 0.116, 0.0, 0.14), _r(0.085, 0.154, 0.099, 0.112, -0.004, 0.14)]
 	return [_r(-0.075, 0.132, 0.086, 0.094, 0.0, 0.10), _r(-0.03, 0.144, 0.094, 0.102, 0.0, 0.12),
 		_r(0.02, 0.148, 0.096, 0.102, 0.0, 0.14), _r(0.085, 0.146, 0.095, 0.098, 0.0, 0.14)]
 
 static func _thigh_rings(g: String) -> Array:
 	if g == "f":
-		return [_r(-0.425, 0.044, 0.045, 0.044, 0.0, 0.08), _r(-0.31, 0.058, 0.062, 0.060, 0.0, 0.08),
-			_r(-0.165, 0.073, 0.078, 0.080, 0.0, 0.10), _r(-0.04, 0.087, 0.090, 0.096, -0.004, 0.12),
-			_r(0.032, 0.083, 0.086, 0.092, -0.004, 0.08)]
-	return [_r(-0.425, 0.047, 0.048, 0.047, 0.0, 0.08), _r(-0.31, 0.063, 0.066, 0.063, 0.0, 0.08),
-		_r(-0.165, 0.074, 0.080, 0.078, 0.0, 0.10), _r(-0.04, 0.083, 0.088, 0.090, 0.0, 0.12),
-		_r(0.032, 0.078, 0.082, 0.086, 0.0, 0.08)]
+		return [_r(-0.425, 0.042, 0.043, 0.042, 0.0, 0.08), _r(-0.36, 0.048, 0.052, 0.050, 0.0, 0.08),
+			_r(-0.26, 0.062, 0.068, 0.066, 0.0, 0.10), _r(-0.14, 0.078, 0.082, 0.086, 0.0, 0.10),
+			_r(-0.04, 0.092, 0.092, 0.102, -0.004, 0.12), _r(0.032, 0.088, 0.088, 0.098, -0.004, 0.08)]
+	return [_r(-0.425, 0.046, 0.047, 0.046, 0.0, 0.08), _r(-0.36, 0.052, 0.058, 0.054, 0.0, 0.08),
+		_r(-0.26, 0.067, 0.076, 0.068, 0.0, 0.10), _r(-0.14, 0.079, 0.089, 0.082, 0.0, 0.10),
+		_r(-0.04, 0.086, 0.091, 0.092, 0.0, 0.12), _r(0.032, 0.080, 0.084, 0.088, 0.0, 0.08)]
 
 static func _shin_rings(g: String) -> Array:
 	var k := 0.90 if g == "f" else 1.0
-	return [_r(-0.395, 0.043 * k, 0.044 * k, 0.044 * k, 0.0, 0.10), _r(-0.345, 0.041 * k, 0.041 * k, 0.043 * k, 0.0, 0.08),
-		_r(-0.215, 0.050 * k, 0.047 * k, 0.056 * k, 0.0, 0.08), _r(-0.095, 0.056 * k, 0.053 * k, 0.066 * k, 0.0, 0.08),
-		_r(0.025, 0.046 * k, 0.047 * k, 0.045 * k, 0.0, 0.08)]
+	return [_r(-0.395, 0.040 * k, 0.041 * k, 0.042 * k, 0.0, 0.10), _r(-0.345, 0.037 * k, 0.038 * k, 0.040 * k, 0.0, 0.08),
+		_r(-0.25, 0.046 * k, 0.045 * k, 0.056 * k, 0.0, 0.08), _r(-0.13, 0.057 * k, 0.052 * k, 0.073 * k, 0.0, 0.08),
+		_r(-0.045, 0.053 * k, 0.050 * k, 0.061 * k, 0.0, 0.08), _r(0.025, 0.045 * k, 0.046 * k, 0.044 * k, 0.0, 0.08)]
 
 static func _uarm_rings(g: String) -> Array:
 	var k := 0.84 if g == "f" else 1.0
 	var out := []
-	for a in [[-0.285, 0.035, 0.035, 0.036, 0.04], [-0.190, 0.046, 0.048, 0.049, 0.06], [-0.095, 0.050, 0.052, 0.052, 0.08],
-			[-0.020, 0.056, 0.058, 0.060, 0.08], [0.015, 0.052, 0.054, 0.055, 0.06], [0.040, 0.041, 0.042, 0.042, 0.04],
-			[0.056, 0.022, 0.022, 0.022, 0.02], [0.063, 0.004, 0.004, 0.004, 0.0]]:
+	# y, rx, rz front (biceps), rz back (triceps), squareness — the top is a
+	# low deltoid cap that tucks into the shoulder instead of poking above it.
+	for a in [[-0.285, 0.034, 0.034, 0.035, 0.04], [-0.200, 0.043, 0.047, 0.048, 0.06], [-0.120, 0.049, 0.057, 0.054, 0.08],
+			[-0.040, 0.054, 0.056, 0.059, 0.08], [0.012, 0.054, 0.056, 0.057, 0.06], [0.034, 0.045, 0.047, 0.047, 0.04],
+			[0.048, 0.027, 0.027, 0.027, 0.02], [0.054, 0.005, 0.005, 0.005, 0.0]]:
 		out.append(_r(a[0], a[1] * k, a[2] * k, a[3] * k, 0.0, a[4]))
 	return out
 
 static func _farm_rings(g: String) -> Array:
 	var k := 0.86 if g == "f" else 1.0
 	var out := []
-	for a in [[-0.258, 0.028, 0.023, 0.023, 0.12], [-0.230, 0.030, 0.025, 0.025, 0.12], [-0.145, 0.037, 0.035, 0.035, 0.08],
-			[-0.055, 0.044, 0.045, 0.046, 0.08], [0.000, 0.041, 0.041, 0.042, 0.04], [0.028, 0.031, 0.031, 0.031, 0.02],
+	for a in [[-0.258, 0.027, 0.022, 0.022, 0.12], [-0.230, 0.029, 0.024, 0.024, 0.12], [-0.150, 0.035, 0.033, 0.034, 0.08],
+			[-0.060, 0.045, 0.046, 0.045, 0.08], [0.000, 0.041, 0.041, 0.042, 0.04], [0.028, 0.031, 0.031, 0.031, 0.02],
 			[0.042, 0.010, 0.010, 0.010, 0.0]]:
 		out.append(_r(a[0], a[1] * k, a[2] * k, a[3] * k, 0.0, a[4]))
 	return out
@@ -623,15 +630,9 @@ static func _head_mat(l: Dictionary) -> StandardMaterial3D:
 	var key := _head_key(l)
 	if _mat_cache.has(key):
 		return _mat_cache[key]
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(_head_image(l))
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.58
-	m.disable_receive_shadows = true
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
-	m.rim_enabled = true
-	m.rim = 0.20
-	m.rim_tint = 0.72
+	# Same shading as the body segments so the neck joins without a seam.
+	var m := _tex_mat(ImageTexture.create_from_image(_head_image(l)))
+	m.roughness = 0.62
 	_mat_cache[key] = m
 	return m
 
@@ -643,63 +644,7 @@ static func _head_image(l: Dictionary) -> Image:
 	if cached:
 		return cached
 	var hs: String = hair_opts(l["g"])[l["hs"]][0]
-	var skin: Color = SKIN_TONES[l["sk"]]
-	var hair: Color = HAIR_COLS[l["hc"]]
-	var fem: bool = l["g"] == "f"
-	var size := 128
-	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
-	var noise := FastNoiseLite.new()
-	noise.seed = 4242
-	noise.frequency = 0.07
-	var lip_col := skin.lerp(Color(0.66, 0.26, 0.30), 0.55) if fem else skin.lerp(Color(0.50, 0.25, 0.22), 0.38)
-	var cheek_col := skin.lerp(Color(0.86, 0.44, 0.42), 0.22 if fem else 0.10)
-	var shadow_col := skin.darkened(0.16)
-	var base_hair_v := 0.745 if fem else 0.735
-	if hs == "fade":
-		base_hair_v = 0.75
-	for py in size:
-		var v := float(py) / float(size - 1) # v = 0 at the neck, 1 at the crown
-		for px in size:
-			var u := float(px) / float(size - 1)
-			var adu := absf(u - 0.5)
-			var nv := noise.get_noise_2d(float(px) * 1.6, float(py) * 1.6)
-			var col := skin.lightened(clampf(nv * 0.016, -0.018, 0.018))
-			col = col.lerp(cheek_col, clampf(exp(-pow((v - 0.45) / 0.06, 2.0) - pow((adu - 0.09) / 0.05, 2.0)) * 0.55, 0.0, 0.55))
-			col = col.lerp(shadow_col, clampf(exp(-pow((v - 0.515) / 0.040, 2.0) - pow((adu - 0.058) / 0.030, 2.0)) * 0.45, 0.0, 0.45))
-			col = col.lerp(skin.lightened(0.10), clampf(exp(-pow((v - 0.465) / 0.048, 2.0) - pow(adu / 0.014, 2.0)) * 0.40, 0.0, 0.40))
-			col = col.lerp(shadow_col, clampf(exp(-pow((v - 0.17) / 0.048, 2.0)) * clampf(1.0 - adu * 1.8, 0.15, 1.0) * 0.5, 0.0, 0.5))
-			var lips := exp(-pow((v - 0.360) / 0.011, 2.0) - pow(adu / 0.034, 2.0)) + exp(-pow((v - 0.332) / 0.013, 2.0) - pow(adu / 0.031, 2.0))
-			col = col.lerp(lip_col, clampf(lips * 0.75, 0.0, 0.75))
-			col = col.lerp(skin.darkened(0.38), clampf(exp(-pow((v - 0.347) / 0.0045, 2.0) - pow(adu / 0.036, 2.0)) * 0.7, 0.0, 0.7))
-			if fem: # soft eyeliner / lash line
-				col = col.lerp(hair.darkened(0.3), clampf(exp(-pow((v - 0.533) / 0.006, 2.0) - pow((adu - 0.056) / 0.022, 2.0)) * 0.6, 0.0, 0.6))
-			# Hairline
-			var temple := exp(-pow((adu - 0.165) / 0.048, 2.0)) * (0.03 if fem else 0.06)
-			var back_drop := smoothstep(0.18, 0.44, adu) * 0.47
-			var thr := base_hair_v - temple - back_drop + nv * 0.014
-			var hair_a := smoothstep(thr - 0.025, thr + 0.025, v)
-			if not fem:
-				hair_a = maxf(hair_a, exp(-pow((adu - 0.215) / 0.016, 2.0)) * smoothstep(0.47, 0.52, v) * smoothstep(0.64, 0.58, v) * 0.6)
-			if hs == "fade":
-				hair_a *= 0.82 # buzzed: scalp shows through
-			col = col.lerp(hair.lightened(clampf(nv * 0.08, -0.05, 0.05)), clampf(hair_a, 0.0, 1.0))
-			# Facial hair
-			var fh := 0.0
-			match int(l["bd"]):
-				1:
-					fh = smoothstep(0.40, 0.34, v) * smoothstep(0.19, 0.24, v) * smoothstep(0.24, 0.16, adu) * 0.30
-					fh = maxf(fh, exp(-pow((v - 0.384) / 0.012, 2.0) - pow(adu / 0.044, 2.0)) * 0.35)
-				2:
-					fh = exp(-pow((v - 0.384) / 0.012, 2.0) - pow(adu / 0.046, 2.0)) * 0.92
-				3:
-					var jaw := smoothstep(0.42, 0.36, v) * smoothstep(0.18, 0.23, v) * smoothstep(0.25, 0.17, adu)
-					var stache := exp(-pow((v - 0.384) / 0.012, 2.0) - pow(adu / 0.046, 2.0))
-					var lip_gap := exp(-pow((v - 0.346) / 0.02, 2.0) - pow(adu / 0.04, 2.0))
-					fh = clampf(maxf(jaw * (1.0 - lip_gap * 0.9), stache) * 0.9, 0.0, 0.9)
-			if fh > 0.01:
-				col = col.lerp(hair.lightened(clampf(nv * 0.10, -0.05, 0.08)), fh)
-			img.set_pixel(px, py, col)
-	img.generate_mipmaps()
+	var img := AvatarHead.paint(l["g"] == "f", SKIN_TONES[l["sk"]], HAIR_COLS[l["hc"]], int(l["bd"]), hs == "fade")
 	_store_img(key, img)
 	return img
 
@@ -708,53 +653,39 @@ static func _build_face(l: Dictionary, head: Node3D) -> void:
 	var skin: Color = SKIN_TONES[l["sk"]]
 	var hair: Color = HAIR_COLS[l["hc"]]
 	var mp := Characters._mesh_part
-	var head_mesh := Characters._build_human_head_mesh("head_av_f" if fem else "head_av_m", 0.90 if fem else 1.03, 0.78 if fem else 0.98)
-	head.add_child(mp.call(head_mesh, Vector3.ZERO, _head_mat(l)))
-	var ear_mat := Characters._skin_mat(skin.darkened(0.06))
-	var ear_in := Characters._skin_mat(skin.darkened(0.18))
-	var es := 0.9 if fem else 1.0
+	head.add_child(mp.call(AvatarHead.mesh(fem), Vector3.ZERO, _head_mat(l)))
+	# Ears: rim + inner bowl, set against the side of the skull.
+	var ear_mat := Characters._skin_mat(skin.darkened(0.04))
+	var ear_in := Characters._skin_mat(skin.darkened(0.20))
+	var es := 0.92 if fem else 1.0
+	var ear_x: float = AvatarHead.base_point(0.121, PI * 0.5, AvatarHead._shape(fem)).x * (0.955 if fem else 1.0)
 	for side in [-1.0, 1.0]:
-		head.add_child(mp.call(Characters._sphere(0.021 * es, 12), Vector3(side * 0.074, 0.134, -0.008), ear_mat, Vector3(-10, side * -18, 0), Vector3(0.32, 1.02, 0.66)))
-		head.add_child(mp.call(Characters._sphere(0.011 * es, 10), Vector3(side * 0.076, 0.132, -0.006), ear_in, Vector3(-10, side * -18, 0), Vector3(0.24, 0.82, 0.48)))
-	# Eyes: almond-shaped, slightly narrower with a fuller upper lid.
-	var sclera := Characters._mat(Color(0.90, 0.88, 0.85), 0.0, 0.25)
-	var iris := Characters._mat(Color(0.10, 0.06, 0.04), 0.12, 0.16)
-	var pupil := Characters._mat(Color(0.02, 0.02, 0.02), 0.2, 0.10)
-	var lid := Characters._skin_mat(skin.darkened(0.10))
-	var lash := Characters._mat(hair.darkened(0.4), 0.0, 0.6)
-	var brow := Characters._hair_mat(hair)
+		var ep := Vector3(side * (ear_x + 0.004), 0.121 * (0.955 if fem else 1.0), -0.012)
+		head.add_child(mp.call(Characters._sphere(0.024 * es, 14), ep, ear_mat, Vector3(-8, side * -22, side * -4), Vector3(0.30, 1.0, 0.62)))
+		head.add_child(mp.call(Characters._sphere(0.013 * es, 10), ep + Vector3(side * 0.0035, -0.002, 0.003), ear_in, Vector3(-8, side * -22, 0), Vector3(0.22, 0.78, 0.46)))
+		head.add_child(mp.call(Characters._sphere(0.008 * es, 10), ep + Vector3(side * 0.001, -0.021 * es, 0.004), ear_mat, Vector3.ZERO, Vector3(0.45, 0.9, 0.7))) # lobe
+	# Eyes sit in the sockets; only an almond of each eyeball shows.
+	var sclera := Characters._mat(Color(0.84, 0.80, 0.76), 0.0, 0.18)
+	var iris := Characters._mat(Color(0.16, 0.09, 0.05), 0.1, 0.12)
+	var pupil := Characters._mat(Color(0.02, 0.015, 0.012), 0.2, 0.06)
 	for side in [-1.0, 1.0]:
-		var ex: float = side * 0.029
-		var ey := 0.144
-		var ez := 0.074
-		head.add_child(mp.call(Characters._sphere(0.0126, 14), Vector3(ex, ey, ez), sclera, Vector3(0, 0, side * -6), Vector3(1.14, 0.66, 0.80)))
-		head.add_child(mp.call(Characters._sphere(0.0066, 12), Vector3(ex, ey - 0.0005, ez + 0.0068), iris, Vector3.ZERO, Vector3(1.0, 0.92, 0.55)))
-		head.add_child(mp.call(Characters._sphere(0.0031, 8), Vector3(ex, ey - 0.0005, ez + 0.0098), pupil))
-		head.add_child(mp.call(Characters._capsule(0.0046, 0.026, 10), Vector3(ex, ey + 0.0058, ez + 0.0058), lid, Vector3(10, side * -14, 90 - side * 7)))
-		if fem:
-			head.add_child(mp.call(Characters._capsule(0.0016, 0.028, 8), Vector3(ex + side * 0.002, ey + 0.0062, ez + 0.0098), lash, Vector3(8, side * -14, 90 - side * 12)))
-		var bw: float = 0.0026 if fem else 0.0040
-		var tilt: float = 90.0 - side * (11.0 if fem else 5.0)
-		head.add_child(mp.call(Characters._capsule(bw, 0.028, 10), Vector3(ex, ey + (0.0195 if fem else 0.0175), ez + 0.0115), brow, Vector3(0, side * -12, tilt)))
-	# Nose: softer, lower bridge; lips fuller on the female face.
-	var nose := Characters._skin_mat(skin.lightened(0.02))
-	var nostril := Characters._skin_mat(skin.darkened(0.10))
-	var nk := 0.88 if fem else 1.0
-	head.add_child(mp.call(Characters._sphere(0.0105 * nk, 12), Vector3(0, 0.114, 0.081), nose, Vector3(-14, 0, 0), Vector3(0.74, 2.1, 0.80)))
-	head.add_child(mp.call(Characters._sphere(0.0115 * nk, 12), Vector3(0, 0.095, 0.0895), nose, Vector3.ZERO, Vector3(1.05, 0.86, 0.92)))
-	for s2 in [-1.0, 1.0]:
-		head.add_child(mp.call(Characters._sphere(0.0080 * nk, 10), Vector3(s2 * 0.0112 * nk, 0.0915, 0.0835), nostril, Vector3.ZERO, Vector3(1.0, 0.8, 0.9)))
-	var lip := Characters._skin_mat(skin.lerp(Color(0.66, 0.26, 0.30), 0.55) if fem else skin.lerp(Color(0.52, 0.26, 0.24), 0.40))
-	head.add_child(mp.call(Characters._capsule(0.0050 if fem else 0.0045, 0.031, 10), Vector3(0, 0.0735, 0.0845), lip, Vector3(0, 0, 90), Vector3(1.0, 1.0, 0.78)))
-	head.add_child(mp.call(Characters._capsule(0.0060 if fem else 0.0050, 0.027, 10), Vector3(0, 0.0652, 0.083), lip, Vector3(0, 0, 90), Vector3(1.0, 1.0, 0.82)))
+		var fp := AvatarHead.face_point(side * 0.031 * (0.955 if fem else 1.0), 0.138 * (0.955 if fem else 1.0), fem)
+		# Eyeball pokes ~5 mm out of the socket skin: the visible part is a
+		# ~28 x 10 mm almond (narrower on the Asian eye), outer corner lifted.
+		var c := fp + Vector3(0, 0, -0.0035)
+		var tilt := Vector3(0, 0, side * -5)
+		head.add_child(mp.call(Characters._sphere(0.0118, 18), c, sclera, tilt, Vector3(1.30, 0.44 if not fem else 0.47, 0.70)))
+		head.add_child(mp.call(Characters._sphere(0.0056, 16), c + Vector3(0, 0.0003, 0.0076), iris, tilt, Vector3(1.0, 1.0, 0.30)))
+		head.add_child(mp.call(Characters._sphere(0.0024, 10), c + Vector3(0, 0.0003, 0.0090), pupil, tilt, Vector3(1.0, 1.0, 0.25)))
 
 static func _build_hair(l: Dictionary, head: Node3D) -> void:
 	var fem: bool = l["g"] == "f"
 	var hs: String = hair_opts(l["g"])[l["hs"]][0]
-	var hm := Characters._hair_mat(HAIR_COLS[l["hc"]])
+	var hm := Characters._hair_mat(HAIR_COLS[l["hc"]]).duplicate() as StandardMaterial3D
+	hm.normal_scale = 0.16 # soft strand sheen, not plastic grooves
+	hm.roughness = 0.58
 	var mp := Characters._mesh_part
-	if hs != "fade":
-		head.add_child(mp.call(Characters._build_scalp_hair("av_f" if fem else "av_m", false), Vector3.ZERO, hm))
+	head.add_child(mp.call(AvatarHead.hair_mesh(fem, hs), Vector3.ZERO, hm))
 	var hatted: bool = l["ht"] != "none"
 	var dbl := hm.duplicate() as StandardMaterial3D
 	dbl.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -775,9 +706,6 @@ static func _build_hair(l: Dictionary, head: Node3D) -> void:
 				_r(lerpf(y_end, 0.10, 0.5), 0.090, -0.03, 0.078 if fem else 0.098, -0.04 if fem else -0.02, 0.08),
 				_r(0.10, 0.086, -0.02, 0.104, -0.012, 0.08), _r(0.20, 0.080, -0.01, 0.108, -0.008, 0.08)]
 			head.add_child(mp.call(Characters._loft_mesh("av_long_" + l["g"], rings, 20, false, false), Vector3.ZERO, dbl))
-			if fem: # locks falling in front of the shoulders
-				for side in [-1.0, 1.0]:
-					head.add_child(mp.call(Characters._capsule(0.018, 0.20, 10), Vector3(side * 0.078, 0.02, 0.0), hm, Vector3(-8, 0, side * 6), Vector3(0.8, 1.0, 1.0)))
 		"ponytail":
 			head.add_child(mp.call(Characters._sphere(0.016, 10), Vector3(0, 0.185, -0.103), hm))
 			head.add_child(mp.call(Characters._capsule(0.024, 0.22, 12), Vector3(0, 0.08, -0.128), hm, Vector3(-14, 0, 0), Vector3(1.0, 1.0, 0.85)))
@@ -909,15 +837,15 @@ static func _build_hand(elbow: Node3D, side_sign: float, skin_m: Material, fem: 
 	wrist.position = Characters.WRIST_PT
 	elbow.add_child(wrist)
 	var wp: Vector3 = Characters.WRIST_PT
-	var k := 0.88 if fem else 1.0
-	var palm := [{"y": 0.0, "rx": 0.021 * k, "rz_f": 0.030 * k, "rz_b": 0.030 * k, "sq": 0.20},
-		{"y": -0.042, "rx": 0.015 * k, "rz_f": 0.036 * k, "rz_b": 0.036 * k, "sq": 0.28},
-		{"y": -0.074, "rx": 0.013 * k, "rz_f": 0.034 * k, "rz_b": 0.034 * k, "sq": 0.30}]
+	var k := 0.90 if fem else 1.04
+	var palm := [{"y": 0.0, "rx": 0.020 * k, "rz_f": 0.028 * k, "rz_b": 0.028 * k, "sq": 0.20},
+		{"y": -0.040, "rx": 0.016 * k, "rz_f": 0.037 * k, "rz_b": 0.037 * k, "sq": 0.28},
+		{"y": -0.080, "rx": 0.014 * k, "rz_f": 0.036 * k, "rz_b": 0.036 * k, "sq": 0.30}]
 	wrist.add_child(mp.call(Characters._loft_mesh("av_palm_" + str(k), palm, 14, true, true), Vector3(0, -0.252, 0.004) - wp, skin_m))
 	var fin := [{"y": 0.0, "rx": 0.011 * k, "rz_f": 0.031 * k, "rz_b": 0.031 * k, "sq": 0.32},
-		{"y": -0.034, "rx": 0.009 * k, "rz_f": 0.029 * k, "rz_b": 0.029 * k, "z_off": 0.006, "sq": 0.30},
-		{"y": -0.066, "rx": 0.006 * k, "rz_f": 0.024 * k, "rz_b": 0.024 * k, "z_off": 0.012, "sq": 0.22}]
-	wrist.add_child(mp.call(Characters._loft_mesh("av_fing_" + str(k), fin, 14, true, true), Vector3(side_sign * -0.004, -0.322, 0.008) - wp, skin_m, Vector3(0, 0, side_sign * -6)))
+		{"y": -0.040, "rx": 0.009 * k, "rz_f": 0.030 * k, "rz_b": 0.030 * k, "z_off": 0.007, "sq": 0.30},
+		{"y": -0.078, "rx": 0.006 * k, "rz_f": 0.024 * k, "rz_b": 0.024 * k, "z_off": 0.014, "sq": 0.22}]
+	wrist.add_child(mp.call(Characters._loft_mesh("av_fing_" + str(k), fin, 14, true, true), Vector3(side_sign * -0.004, -0.328, 0.008) - wp, skin_m, Vector3(0, 0, side_sign * -6)))
 	wrist.add_child(mp.call(Characters._capsule(0.009 * k, 0.046 * k, 10), Vector3(-side_sign * 0.015, -0.298, 0.036) - wp, skin_m, Vector3(28, 0, side_sign * 16)))
 	return wrist
 
