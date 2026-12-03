@@ -25,7 +25,7 @@ static var LANDMARKS: Array = [
 	{"name": "Statue of Raja Bhoj", "kind": "raja_bhoj", "pos": Vector2(-356.7, 441.9), "size": Vector2(10.0, 10.0), "angle": 0.0000},
 	{"name": "Sadar Manzil", "kind": "sadar_manzil", "pos": Vector2(59.2, 377.2), "size": Vector2(46.0, 30.0), "angle": 0.0000},
 	{"name": "Gauhar Mahal", "kind": "gauhar_mahal", "pos": Vector2(95.8, 566.7), "size": Vector2(40.0, 34.0), "angle": 0.0000},
-	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(500.0, 193.2), "size": Vector2(9.0, 28.0), "angle": 0.0000},
+	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(93.2, 289.9), "size": Vector2(9.0, 28.0), "angle": -0.3086},
 	{"name": "Bhopal Talkies", "kind": "bhopal_talkies", "pos": Vector2(470.0, -596.0), "size": Vector2(34.0, 30.0), "angle": -0.3075},
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
 ]

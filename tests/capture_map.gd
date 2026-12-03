@@ -37,9 +37,9 @@ const SHOTS := [
 	["z5_ibrahimpura", Vector3(560, 1.9, 330), Vector3(565, 7, 230)],
 	# Zone 4: Peer Gate + Peetal Nagri (city centre)
 	["z4_top", Vector3(330, 75, 120.5), Vector3(330, 0, 120)],
-	["z4_gate_west", Vector3(478, 2.0, 193.0), Vector3(500, 6, 193.2)],
-	["z4_gate_east", Vector3(522, 2.0, 193.0), Vector3(500, 6, 193.2)],
-	["z4_gate_aerial", Vector3(455, 35, 235), Vector3(500, 6, 193)],
+	["z4_gate_west", Vector3(64.6, 2.0, 280.8), Vector3(93.2, 6, 289.9)],
+	["z4_gate_east", Vector3(115, 2.0, 297), Vector3(93.2, 6, 289.9)],
+	["z4_gate_aerial", Vector3(60, 35, 330), Vector3(95, 6, 290)],
 	["z4_peetal", Vector3(329, 2.0, 137), Vector3(342, 3, 108)],
 	# Zone 2: Aliganj + Jumerati (north, Hamidia Road)
 	["z2_cinema", Vector3(481, 2.0, -628), Vector3(474, 7, -606)],
@@ -48,6 +48,10 @@ const SHOTS := [
 	["z2_aliganj", Vector3(257, 1.9, -258), Vector3(275, 3, -337)],
 	["z2_jumerati", Vector3(518, 1.9, -180), Vector3(531, 3, -252)],
 	["z2_aerial", Vector3(420, 90, -150), Vector3(380, 0, -320)],
+	# Zone 3: Gandhi Medical College + Hamidia Hospital campus (west)
+	["z3_aerial", Vector3(-320, 70, 120), Vector3(-440, 0, 210)],
+	["z3_hospital_road", Vector3(-395, 1.9, 274), Vector3(-460, 5, 252)],
+	["z3_campus", Vector3(-560, 12, 120), Vector3(-470, 3, 180)],
 	# Zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 	["z7_aerial", Vector3(-250, 60, 330), Vector3(-380, 0, 440)],
 	["z7_statue", Vector3(-343, 9, 418), Vector3(-357, 13, 442)],

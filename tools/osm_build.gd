@@ -63,8 +63,9 @@ func _in_clear_rect(p: Vector2) -> bool:
 const MANUAL_LANDMARKS := [
 	# Peer Gate: one of the old walled city's gates (with Imami, Jumerati, Itwara,
 	# Budhwara). No description of it survives in our sources, so it is drawn as
-	# a typical old-Bhopal darwaza on the road into the Chowk; position approximate.
-	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(500.0, 193.2), "size": Vector2(9.0, 28.0), "angle": 0.0},
+	# a typical old-Bhopal darwaza. Placed by the four-way junction inside OSM's
+	# "Peer Gate" area (by Nakkar Khana), on its west road; position approximate.
+	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(93.2, 289.9), "size": Vector2(9.0, 28.0), "angle": -0.3086},
 	# Bhopal Talkies: the old cinema by Bhopal Talkies Square on Hamidia Road
 	# (OSM node at 469,-584). Its look is undocumented in our sources, so it is
 	# a typical single-screen picture house fronting the road; footprint approximate.
@@ -748,6 +749,7 @@ const STREET_DETAIL_RECTS := [
 	Rect2(-650.0, 150.0, 490.0, 500.0), # zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 	Rect2(150.0, -80.0, 260.0, 370.0),  # zone 4: Peer Gate + Peetal Nagri (city centre)
 	Rect2(-150.0, -650.0, 800.0, 590.0), # zone 2: Aliganj + Jumerati (north, Hamidia Road)
+	Rect2(-650.0, -150.0, 800.0, 440.0), # zone 3: Hamidia Hospital campus (west)
 ]
 # Bazaar cores: cloth canopies over the lanes, kerbside stalls, more handcarts.
 const BAZAAR_RECTS := [
@@ -759,6 +761,10 @@ const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85
 const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
 const BIKE_COLS := [Color(0.08, 0.08, 0.09), Color(0.70, 0.10, 0.10), Color(0.15, 0.25, 0.60), Color(0.62, 0.62, 0.64)]
 const RAIL_COL := Color(0.88, 0.88, 0.85)
+# Zone 3: the medical-college campus (OSM amenity=hospital area).
+const CAMPUS_NAME := "Gandhi Medical College and Hamidia Hospital"
+const HOSPITAL_C := Vector2(-430.0, 210.0) # main hospital block (largest footprint on campus)
+const TREE_COLS := [Color(0.20, 0.38, 0.15), Color(0.26, 0.42, 0.17), Color(0.17, 0.33, 0.14), Color(0.30, 0.44, 0.20)]
 # Peetal Nagri ("brass town"): stalls piled with brass and copper vessels.
 const BRASS_RECT := Rect2(240.0, 50.0, 130.0, 130.0)
 const BRASS_COLS := [Color(0.80, 0.62, 0.22), Color(0.72, 0.42, 0.20), Color(0.86, 0.70, 0.30), Color(0.62, 0.36, 0.18)]
@@ -872,6 +878,36 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 			var q := Geometry2D.get_closest_point_to_segment(p, s[0], s[1])
 			best = minf(best, p.distance_to(q) - float(s[2]))
 		return best
+	# --- Gandhi Medical College + Hamidia Hospital campus: shade trees ---
+	var campus := PackedVector2Array()
+	for w in ways:
+		if String((w["tags"] as Dictionary).get("name", "")) == CAMPUS_NAME:
+			campus = _closed_poly(w)
+	var trees := 0
+	if campus.size() >= 3:
+		var crng := RandomNumberGenerator.new()
+		crng.seed = 4242
+		var bb := Rect2(campus[0], Vector2.ZERO)
+		for cp in campus:
+			bb = bb.expand(cp)
+		var tx := bb.position.x
+		while tx < bb.end.x:
+			var tz := bb.position.y
+			while tz < bb.end.y:
+				var tp := Vector2(tx + crng.randf_range(-4.5, 4.5), tz + crng.randf_range(-4.5, 4.5))
+				tz += 13.0
+				if not Geometry2D.is_point_in_polygon(tp, campus) or road_gap.call(tp) < 2.5:
+					continue
+				var clear := true
+				for o in [Vector2.ZERO, Vector2(3, 0), Vector2(-3, 0), Vector2(0, 3), Vector2(0, -3)]:
+					if inside_bld.call(tp + o):
+						clear = false
+						break
+				if clear:
+					var ts := crng.randf_range(0.85, 1.35)
+					put.call("tree", Vector3(tp.x, 0.0, tp.y), crng.randf() * TAU, 0.0, Vector3(ts, ts, ts), TREE_COLS[crng.randi() % TREE_COLS.size()])
+					trees += 1
+			tx += 13.0
 	# --- Shop fronts on walls facing a road ---
 	var shops := 0
 	for b in zone_blds:
@@ -912,6 +948,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 	var carts := 0
 	var canopies := 0
 	var stalls := 0
+	var ambulances := 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 6061
 	for rd in roads:
@@ -977,6 +1014,10 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 						continue
 					if baz:
 						r = r * 0.62 # bazaar: bikes and carts more often
+					if p2.distance_to(HOSPITAL_C) < 80.0 and r < 0.3 and not inside_bld.call(bp):
+						put.call("ambulance", Vector3(bp.x, 0.0, bp.y), yaw2 + rng.randf_range(-0.08, 0.08), 0.0, Vector3.ONE, Color.WHITE)
+						ambulances += 1
+						continue
 					if r < 0.35 and not inside_bld.call(bp):
 						put.call("bike", Vector3(bp.x, 0.0, bp.y), yaw2 + PI * 0.5 + rng.randf_range(-0.35, 0.35), 0.0, Vector3.ONE, BIKE_COLS[rng.randi() % BIKE_COLS.size()])
 						bikes += 1
@@ -998,7 +1039,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		node.set_meta("xf", xs)
 		props.add_child(node)
 		node.owner = root
-	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d lamps=%d" % [shops, poles, bikes, carts, shore, canopies, stalls, lamps])
+	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d lamps=%d trees=%d ambulances=%d" % [shops, poles, bikes, carts, shore, canopies, stalls, lamps, trees, ambulances])
 
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)

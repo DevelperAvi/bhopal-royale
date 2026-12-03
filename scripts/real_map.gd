@@ -220,7 +220,7 @@ static func build_street_props(map_root: Node) -> void:
 	var props := map_root.get_node_or_null("StreetProps")
 	if props == null:
 		return
-	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh(), "lamp": _promenade_lamp_mesh()}
+	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh(), "lamp": _promenade_lamp_mesh(), "tree": _tree_mesh(), "ambulance": _ambulance_mesh()}
 	var count := 0
 	for node in props.get_children():
 		if not node.has_meta("xf"):
@@ -309,6 +309,68 @@ static func _bike_mesh() -> ArrayMesh:
 	dark.append_from(fork, 0, Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(0, 0.66, 0.62)))
 	dark.commit(mesh)
 	mesh.surface_set_material(1, _mat(Color(0.06, 0.06, 0.06), 0.6))
+	return mesh
+
+# Campus shade tree: trunk + two leaf clumps; instance colour tints the leaves.
+static func _tree_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var bark := SurfaceTool.new()
+	bark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.18
+	trunk.bottom_radius = 0.3
+	trunk.height = 3.2
+	trunk.radial_segments = 6
+	trunk.rings = 1
+	bark.append_from(trunk, 0, Transform3D(Basis(), Vector3(0, 1.6, 0)))
+	bark.commit(mesh)
+	mesh.surface_set_material(0, _mat(Color(0.33, 0.24, 0.16), 0.95))
+	var leaf := SurfaceTool.new()
+	leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for spec in [[2.3, Vector3(0, 4.3, 0)], [1.6, Vector3(1.0, 3.7, 0.6)], [1.5, Vector3(-0.9, 3.9, -0.5)]]:
+		var s := SphereMesh.new()
+		s.radius = spec[0]
+		s.height = float(spec[0]) * 1.5
+		s.radial_segments = 8
+		s.rings = 4
+		leaf.append_from(s, 0, Transform3D(Basis(), spec[1]))
+	leaf.commit(mesh)
+	mesh.surface_set_material(1, _tinted(Color.WHITE, 0.9))
+	return mesh
+
+# Parked ambulance (Indian van style): white body, red stripe, light bar, wheels.
+static func _ambulance_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var parts := [
+		[Color(0.95, 0.95, 0.93), 0.5, [[Vector3(1.9, 1.9, 4.6), Vector3(0, 1.35, 0)]]],                            # body
+		[Color(0.80, 0.12, 0.10), 0.6, [[Vector3(1.94, 0.3, 4.62), Vector3(0, 1.25, 0)], [Vector3(0.9, 0.3, 0.06), Vector3(0, 1.8, 2.32)]]], # stripe + front cross bar
+		[Color(0.10, 0.14, 0.18), 0.3, [[Vector3(1.7, 0.7, 0.06), Vector3(0, 1.85, 2.31)]]],                         # windscreen
+		[Color(0.15, 0.35, 0.95), 0.4, [[Vector3(1.2, 0.18, 0.3), Vector3(0, 2.4, 1.6)]]],                           # light bar
+	]
+	var si := 0
+	for p in parts:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for bx in p[2]:
+			var b := BoxMesh.new()
+			b.size = bx[0]
+			st.append_from(b, 0, Transform3D(Basis(), bx[1]))
+		st.commit(mesh)
+		mesh.surface_set_material(si, _mat(p[0], p[1]))
+		si += 1
+	var wheels := SurfaceTool.new()
+	wheels.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for wx in [-0.9, 0.9]:
+		for wz in [-1.5, 1.5]:
+			var w := CylinderMesh.new()
+			w.top_radius = 0.38
+			w.bottom_radius = 0.38
+			w.height = 0.25
+			w.radial_segments = 8
+			w.rings = 1
+			wheels.append_from(w, 0, Transform3D(Basis(Vector3(0, 0, 1), PI * 0.5), Vector3(wx, 0.38, wz)))
+	wheels.commit(mesh)
+	mesh.surface_set_material(si, _mat(Color(0.06, 0.06, 0.06), 0.8))
 	return mesh
 
 # Ornamental lakeside lamp post: dark iron column on a plinth, a scrolled
