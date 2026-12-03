@@ -74,16 +74,19 @@ func _build() -> void:
 	var controls_scroll := ScrollContainer.new()
 	controls_scroll.name = "Controls"
 	tabs.add_child(controls_scroll)
+	TouchScroll.attach(controls_scroll)
 	_build_controls_tab(controls_scroll)
 
 	var keybind_scroll := ScrollContainer.new()
 	keybind_scroll.name = "Keybinds"
 	tabs.add_child(keybind_scroll)
+	TouchScroll.attach(keybind_scroll)
 	_build_keybinds_tab(keybind_scroll)
 
 	var graphics_scroll := ScrollContainer.new()
 	graphics_scroll.name = "Graphics"
 	tabs.add_child(graphics_scroll)
+	TouchScroll.attach(graphics_scroll)
 	_build_graphics_tab(graphics_scroll)
 
 	var bottom := HBoxContainer.new()

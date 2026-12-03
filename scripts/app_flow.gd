@@ -1212,6 +1212,7 @@ func _build_lobby() -> void:
 	_drawer_scroll = ScrollContainer.new()
 	_drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	drawer_vb.add_child(_drawer_scroll)
+	TouchScroll.attach(_drawer_scroll)
 
 	_drawer_content = VBoxContainer.new()
 	_drawer_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2808,6 +2809,7 @@ func _build_online_panel() -> void:
 	scroll.custom_minimum_size = Vector2(0, 150)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_online_live_box.add_child(scroll)
+	TouchScroll.attach(scroll)
 	_friends_list = VBoxContainer.new()
 	_friends_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_friends_list.add_theme_constant_override("separation", 3)

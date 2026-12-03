@@ -1314,6 +1314,7 @@ func _open_builtin_settings_ui() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(520, 440)
 	root_vb.add_child(scroll)
+	TouchScroll.attach(scroll)
 
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
