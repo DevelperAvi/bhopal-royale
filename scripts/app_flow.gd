@@ -37,16 +37,23 @@ const MAPS := [
 
 # Garage: the ride shown next to your fighter in the lobby. Stats are relative
 # to the fastest / toughest vehicle (see BhopalVehicle._ready).
-const VEHICLE_CATALOG := [
-	{"id": "bhopal_jeep", "title": "BHOPAL 4x4 JEEP", "tag": "TOUGHEST",
-		"desc": "Open-top 4x4 with the most armour — climbs anything around the Upper Lake.", "speed": 26.5, "armor": 950.0},
-	{"id": "motorcycle", "title": "ROYAL ENFIELD", "tag": "FASTEST",
-		"desc": "Thumping single-cylinder bike — top speed king, but zero cover.", "speed": 29.0, "armor": 420.0},
-	{"id": "auto_rickshaw", "title": "AUTO-RICKSHAW", "tag": "CITY RUNNER",
-		"desc": "Bhopal's three-wheeler: nimble through the Chowk lanes and old-city gullies.", "speed": 19.5, "armor": 550.0},
-	{"id": "boat", "title": "LAKE FERRY BOAT", "tag": "UPPER LAKE",
-		"desc": "Cross the Upper Lake while everyone else takes the long road around.", "speed": 14.5, "armor": 750.0},
-]
+# Land vehicles come from VehicleModels.MODELS (one entry per model).
+var VEHICLE_CATALOG: Array = _make_vehicle_catalog()
+
+static func _make_vehicle_catalog() -> Array:
+	var out: Array = []
+	for id in VehicleModels.MODELS:
+		var m: Dictionary = VehicleModels.MODELS[id]
+		out.append({"id": id, "class": m["class"], "title": m["title"], "tag": m["tag"],
+			"desc": m["desc"], "speed": m["speed"], "armor": m["armor"]})
+	out.append({"id": "boat", "class": "boat", "title": "LAKE FERRY BOAT", "tag": "UPPER LAKE",
+		"desc": "Cross the Upper Lake while everyone else takes the long road around.", "speed": 14.5, "armor": 750.0})
+	return out
+
+static func _vehicle_class(id: String) -> String:
+	if id == "boat":
+		return "boat"
+	return String(VehicleModels.MODELS.get(id, {}).get("class", "bhopal_jeep"))
 
 const WEAPON_CATALOG := [
 	{"id": "", "title": "UNARMED DROP", "tag": "LOOT ON LANDING", "desc": "Drop empty-handed and scavenge weapons from Bhopal crates."},
@@ -73,7 +80,7 @@ var player_name: String = "Guest%d" % (randi() % 90000 + 10000)
 var selected_character_id: String = "nawab_e_bhopal"
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
-var selected_vehicle_id: String = "bhopal_jeep"
+var selected_vehicle_id: String = "thar"
 
 var _logo_tex: Texture2D = null
 var _root: Control
@@ -1575,7 +1582,8 @@ func _rebuild_preview_vehicle() -> void:
 	spin.name = "Spin"
 	_preview_vehicle_root.add_child(spin)
 	var veh := BhopalVehicle.new()
-	veh.vehicle_variant = selected_vehicle_id
+	veh.vehicle_variant = _vehicle_class(selected_vehicle_id)
+	veh.model_id = "" if selected_vehicle_id == "boat" else selected_vehicle_id
 	veh.showcase = true
 	if selected_vehicle_id == "boat":
 		veh.position.y = 0.2 # hull rests on the floor, not in it
@@ -2010,8 +2018,8 @@ func _build_drawer_garage() -> void:
 		var bars := HBoxContainer.new()
 		bars.add_theme_constant_override("separation", 10)
 		vb.add_child(bars)
-		_add_stat_bar(bars, "SPEED", float(opt["speed"]) / 29.0, UITheme.COL_GOLD)
-		_add_stat_bar(bars, "ARMOR", float(opt["armor"]) / 950.0, UITheme.COL_HEAL)
+		_add_stat_bar(bars, "SPEED", float(opt["speed"]) / 32.0, UITheme.COL_GOLD)
+		_add_stat_bar(bars, "ARMOR", float(opt["armor"]) / 1100.0, UITheme.COL_HEAL)
 
 func _build_drawer_career() -> void:
 	var profile: Node = get_node_or_null("/root/PlayerProfile")

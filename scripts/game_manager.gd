@@ -582,16 +582,21 @@ func _spawn_extra_vehicles(boat_count: int = -1) -> void:
 	if not spawns_parent:
 		spawns_parent = self
 	var v_script: Script = load("res://scripts/bhopal_vehicle.gd")
-	var variants := ["auto_rickshaw", "bhopal_jeep", "motorcycle"]
+	var order: Array = VehicleModels.SPAWN_ORDER
+	# Rotate the fleet each match (global RNG is seeded per match, so every
+	# LAN peer picks the same models in the same order).
+	var off := randi() % order.size()
 	for i in range(effective_vehicle_count):
 		var pos := get_random_safe_spawn(true)
 		var veh := VehicleBody3D.new()
-		var variant: String = variants[i % variants.size()]
-		veh.name = "%s_%d" % [variant, i + 1]
+		var model: String = order[(i + off) % order.size()]
+		var variant: String = VehicleModels.MODELS[model]["class"]
+		veh.name = "%s_%d" % [model, i + 1]
 		veh.position = pos + Vector3(0, 0.5, 0)
 		veh.rotation.y = randf_range(0.0, TAU)
 		veh.set_script(v_script)
 		veh.set("vehicle_variant", variant)
+		veh.set("model_id", model)
 		veh.set("net_vid", net_vehicles.size())
 		net_vehicles.append(veh)
 		spawns_parent.add_child(veh)

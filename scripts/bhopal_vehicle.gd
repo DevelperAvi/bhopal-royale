@@ -1,7 +1,8 @@
 extends VehicleBody3D
 class_name BhopalVehicle
 
-@export var vehicle_variant: String = "auto_rickshaw"
+@export var vehicle_variant: String = "auto_rickshaw" # physics class: bhopal_jeep / motorcycle / auto_rickshaw / boat
+@export var model_id: String = "" # look + stats (VehicleModels.MODELS); "" = the class default
 @export var engine_power: float = 780.0
 @export var max_steer: float = 0.56
 @export var brake_power: float = 26.0
@@ -69,13 +70,6 @@ func _ready() -> void:
 			max_steer = 0.48
 			max_hp = 950.0
 			max_speed_mps = 26.5
-			_build_jeep_body()
-			_build_jeep_wheels()
-			_build_jeep_lights()
-			# Driving pose puts the hips 0.42 m above the rig origin, so seat
-			# markers sit 0.42 m below the cushion top (feet were on the cushion).
-			# Right-hand drive (India): driver on the right = -X when facing +Z.
-			driver_seat.position = Vector3(-0.40, 0.67, -0.05)
 		"motorcycle":
 			mass = 115.0
 			center_of_mass = Vector3(0.0, -0.28, -0.05)
@@ -86,10 +80,6 @@ func _ready() -> void:
 			max_speed_mps = 29.0
 			axis_lock_angular_z = true
 			angular_damp = 2.5
-			_build_motorcycle_body()
-			_build_motorcycle_wheels()
-			_build_motorcycle_lights()
-			driver_seat.position = Vector3(0.0, 0.415, -0.24) # saddle top 0.815
 		"boat":
 			mass = 260.0
 			gravity_scale = 0.0
@@ -110,10 +100,10 @@ func _ready() -> void:
 			max_steer = 0.56
 			max_hp = 550.0
 			max_speed_mps = 19.5
-			_build_rickshaw_body()
-			_build_rickshaw_wheels()
-			_build_rickshaw_lights()
-			driver_seat.position = Vector3(0.0, 0.20, 0.10) # cushion top 0.59
+	if vehicle_variant != "boat":
+		# Body, wheels, lights, seat (cushion top - 0.42: the driving pose puts
+		# the hips 0.42 m above the seat marker) and per-model speed / armour.
+		_build_model()
 
 	hp = max_hp
 	if showcase:
@@ -140,15 +130,10 @@ func _ready() -> void:
 			light.shadow_enabled = false
 
 func get_display_name() -> String:
-	match vehicle_variant:
-		"bhopal_jeep":
-			return "Bhopal 4x4 Jeep"
-		"motorcycle":
-			return "Bhopal Royal Enfield"
-		"boat":
-			return "Lake Ferry Boat"
-		_:
-			return "Auto-Rickshaw"
+	if vehicle_variant == "boat":
+		return "Lake Ferry Boat"
+	var spec: Dictionary = VehicleModels.MODELS.get(model_id, {})
+	return String(spec.get("title", "Vehicle")).capitalize()
 
 func get_speed_kmh() -> float:
 	return linear_velocity.length() * 3.6
@@ -197,318 +182,89 @@ func _add_cyl(r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material,
 		add_child(mi)
 	return mi
 
-# ---------- AUTO-RICKSHAW ----------
+# ---------- LAND VEHICLES: procedural models (scripts/vehicle_models.gd) ----------
 
-func _build_rickshaw_body() -> void:
+# Suspension per physics class (tuned earlier for each class; see git history).
+const WHEEL_TUNE := {
+	"bhopal_jeep": {"rest": 0.18, "stiff": 62.0, "travel": 0.25, "comp": 1.8, "relax": 2.2, "slip_f": 2.3, "slip_r": 2.3},
+	"motorcycle": {"rest": 0.15, "stiff": 58.0, "travel": 0.22, "comp": 1.6, "relax": 2.0, "slip_f": 3.8, "slip_r": 4.2},
+	"auto_rickshaw": {"rest": 0.16, "stiff": 62.0, "travel": 0.22, "comp": 1.6, "relax": 2.0, "slip_f": 3.2, "slip_r": 3.6},
+}
+var _ram_half := Vector2(0.75, 1.6)
+
+func _build_model() -> void:
+	if model_id == "" or not VehicleModels.MODELS.has(model_id):
+		model_id = VehicleModels.model_for_class(vehicle_variant)
+	var info: Dictionary = VehicleModels.build(model_id)
+	var spec: Dictionary = VehicleModels.MODELS[model_id]
+	max_speed_mps = float(spec["speed"])
+	max_hp = float(spec["armor"])
+	engine_power = float(spec["power"])
+
 	var collision := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(1.36, 1.38, 2.45)
+	box.size = info["col_size"]
 	collision.shape = box
-	collision.position = Vector3(0, 1.03, 0)
+	collision.position = info["col_pos"]
 	add_child(collision)
 
-	var green := _mat(Color(0.07, 0.45, 0.16), 0.25, 0.30)
-	var yellow := _mat(Color(0.96, 0.78, 0.08), 0.15, 0.35)
-	var canopy_mat := _mat(Color(0.95, 0.82, 0.12), 0.05, 0.75)
-	var dark_trim := _mat(Color(0.10, 0.10, 0.12), 0.2, 0.6)
-	var chrome := _mat(Color(0.85, 0.88, 0.90), 0.9, 0.18)
-	var seat_mat := _mat(Color(0.18, 0.15, 0.13), 0.05, 0.8)
-	var glass := _mat(Color(0.55, 0.78, 0.88, 0.35), 0.2, 0.1)
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	body.mesh = info["mesh"]
+	var pal: Array = spec.get("paints", [])
+	var paint: Color = pal[0] if pal.size() > 0 else Color(0.5, 0.5, 0.5)
+	if not showcase and pal.size() > 1:
+		paint = pal[absi(hash(String(name))) % pal.size()]
+	VehicleModels.apply_paint(body, model_id, paint)
+	var surf: Dictionary = (body.mesh as ArrayMesh).get_meta("surf", {})
+	if surf.has("tail"): # own tail-lamp material so the brake glow is per vehicle
+		var tm: StandardMaterial3D = (VehicleModels.mat("tail") as StandardMaterial3D).duplicate()
+		body.set_surface_override_material(int(surf["tail"]), tm)
+		_brake_mats.append(tm)
+	body_root.add_child(body)
 
-	# Floorboard chassis & lower tub
-	_add_box(Vector3(1.28, 0.16, 2.35), Vector3(0, 0.34, -0.05), dark_trim)
-	_add_box(Vector3(1.30, 0.48, 1.35), Vector3(0, 0.64, -0.45), green)
-	_add_box(Vector3(1.33, 0.10, 1.36), Vector3(0, 0.86, -0.45), yellow)
-	# Side safety rails
-	for side in [-1.0, 1.0]:
-		_add_cyl(0.024, 0.024, 0.72, Vector3(side * 0.64, 0.92, -0.05), chrome, Vector3(90, 0, 0), 8)
-		_add_box(Vector3(0.06, 0.38, 0.60), Vector3(side * 0.62, 0.56, 0.22), green)
-
-	# Sloped front cowl shield + front wheel mudguard
-	_add_box(Vector3(0.92, 0.66, 0.55), Vector3(0, 0.66, 0.78), green, Vector3(-16, 0, 0))
-	_add_box(Vector3(0.95, 0.12, 0.56), Vector3(0, 0.96, 0.72), yellow, Vector3(-16, 0, 0))
-	_add_cyl(0.38, 0.38, 0.26, Vector3(0, 0.40, 0.98), yellow, Vector3(0, 0, 90), 12)
-	# Windshield frame + tinted glass + wiper
-	_add_box(Vector3(0.86, 0.54, 0.04), Vector3(0, 1.24, 0.58), glass, Vector3(-18, 0, 0))
-	_add_box(Vector3(0.92, 0.05, 0.06), Vector3(0, 1.49, 0.50), dark_trim, Vector3(-18, 0, 0))
-	for side in [-1.0, 1.0]:
-		_add_box(Vector3(0.05, 0.54, 0.06), Vector3(side * 0.44, 1.24, 0.58), dark_trim, Vector3(-18, 0, 0))
-	_add_box(Vector3(0.32, 0.025, 0.02), Vector3(0.08, 1.10, 0.65), dark_trim, Vector3(-18, 0, 22))
-
-	# Interior: Driver seat, handlebar & fare meter + Rear passenger bench
-	_add_box(Vector3(0.46, 0.14, 0.38), Vector3(0, 0.52, 0.16), seat_mat)
-	_add_box(Vector3(0.44, 0.34, 0.10), Vector3(0, 0.70, -0.02), seat_mat, Vector3(-10, 0, 0))
-	_add_cyl(0.022, 0.022, 0.64, Vector3(0, 0.96, 0.50), chrome, Vector3(0, 0, 90), 8)
-	_add_box(Vector3(0.14, 0.14, 0.10), Vector3(-0.28, 0.96, 0.56), dark_trim) # Fare meter
-	_add_box(Vector3(0.10, 0.06, 0.02), Vector3(-0.28, 0.98, 0.50), _mat(Color(0.2, 0.95, 0.3), 0, 0.3, 1.2))
-	_add_box(Vector3(1.18, 0.16, 0.44), Vector3(0, 0.54, -0.78), seat_mat)
-	_add_box(Vector3(1.18, 0.44, 0.12), Vector3(0, 0.80, -1.00), seat_mat)
-
-	# Contoured rexine canopy roof & 4 support pillars
-	_add_box(Vector3(1.36, 0.12, 1.65), Vector3(0, 1.68, -0.26), canopy_mat)
-	_add_box(Vector3(1.22, 0.08, 1.48), Vector3(0, 1.76, -0.26), dark_trim)
-	_add_box(Vector3(1.30, 0.58, 0.08), Vector3(0, 1.38, -1.08), canopy_mat) # Rear flap
-	_add_box(Vector3(0.68, 0.24, 0.10), Vector3(0, 1.38, -1.08), glass) # Rear window
-	for side in [-1.0, 1.0]:
-		_add_cyl(0.028, 0.028, 0.84, Vector3(side * 0.62, 1.26, -1.04), dark_trim, Vector3(0, 0, 0), 8)
-		_add_cyl(0.028, 0.028, 0.78, Vector3(side * 0.50, 1.32, 0.46), dark_trim, Vector3(-16, 0, 0), 8)
-
-	# Rear license plate & tail lights
-	_add_box(Vector3(0.36, 0.16, 0.04), Vector3(0, 0.52, -1.14), yellow)
-	for side in [-1.0, 1.0]:
-		_add_box(Vector3(0.14, 0.08, 0.05), Vector3(side * 0.52, 0.62, -1.13), _mat(Color(0.95, 0.1, 0.1), 0.1, 0.2, 1.4))
-
-	camera_mount = Node3D.new()
-	camera_mount.name = "CameraMount"
-	camera_mount.position = Vector3(0, 1.95, 0.0)
-	camera_mount.rotation_degrees = Vector3(0, 180, 0)
-	add_child(camera_mount)
-
-	exit_point = Node3D.new()
-	exit_point.name = "ExitPoint"
-	exit_point.position = Vector3(1.6, 0.5, 0)
-	add_child(exit_point)
-
-func _build_rickshaw_wheels() -> void:
-	var front := VehicleWheel3D.new()
-	front.position = Vector3(0, 0.42, 0.98)
-	front.wheel_radius = 0.35
-	front.wheel_rest_length = 0.16
-	front.use_as_steering = true
-	front.suspension_stiffness = 65.0
-	front.suspension_travel = 0.22
-	front.damping_compression = 1.6
-	front.damping_relaxation = 2.0
-	front.wheel_friction_slip = 3.2
-	front.wheel_roll_influence = 0.04
-	add_child(front)
-	_wheels.append(front)
-	_build_wheel_visual(front, true, 0.35, Color(0.95, 0.78, 0.10))
-
-	for side in [-1.0, 1.0]:
+	var tune: Dictionary = WHEEL_TUNE.get(vehicle_variant, WHEEL_TUNE["bhopal_jeep"])
+	for w in info["wheels"]:
+		var p: Vector3 = w["pos"]
+		var r: float = w["r"]
 		var wheel := VehicleWheel3D.new()
-		wheel.position = Vector3(side * 0.66, 0.42, -0.72)
-		wheel.wheel_radius = 0.35
-		wheel.wheel_rest_length = 0.16
-		wheel.use_as_traction = true
-		wheel.suspension_stiffness = 60.0
-		wheel.suspension_travel = 0.22
-		wheel.damping_compression = 1.6
-		wheel.damping_relaxation = 2.0
-		wheel.wheel_friction_slip = 3.6
+		wheel.wheel_radius = r
+		wheel.wheel_rest_length = tune["rest"]
+		wheel.position = Vector3(p.x, r + float(tune["rest"]) * 0.4, p.z)
+		wheel.use_as_steering = w["steer"]
+		wheel.use_as_traction = w["drive"]
+		wheel.suspension_stiffness = tune["stiff"]
+		wheel.suspension_travel = tune["travel"]
+		wheel.damping_compression = tune["comp"]
+		wheel.damping_relaxation = tune["relax"]
+		wheel.wheel_friction_slip = tune["slip_f"] if p.z > 0.0 else tune["slip_r"]
 		wheel.wheel_roll_influence = 0.04
 		add_child(wheel)
 		_wheels.append(wheel)
-		_build_wheel_visual(wheel, false, 0.35, Color(0.95, 0.78, 0.10))
+		_build_wheel_visual(wheel, bool(w["steer"]), r, float(w["w"]), String(w["style"]))
 
-func _build_rickshaw_lights() -> void:
-	# Central round chrome headlight + side amber turn indicators
-	_add_cyl(0.13, 0.14, 0.10, Vector3(0, 0.80, 1.04), _mat(Color(0.85, 0.88, 0.90), 0.9, 0.15), Vector3(90, 0, 0), 14)
-	_add_cyl(0.10, 0.10, 0.04, Vector3(0, 0.80, 1.09), _mat(Color(1.0, 0.98, 0.85), 0.0, 0.1, 2.0), Vector3(90, 0, 0), 14)
-	for side in [-1.0, 1.0]:
-		_add_box(Vector3(0.08, 0.06, 0.06), Vector3(side * 0.38, 0.76, 0.98), _mat(Color(1.0, 0.6, 0.05), 0.1, 0.2, 1.0))
-		var brake_m := _mat(Color(0.9, 0.12, 0.10), 0.1, 0.2, 0.8)
-		_brake_mats.append(brake_m)
-		_add_box(Vector3(0.12, 0.07, 0.04), Vector3(side * 0.46, 0.62, -1.24), brake_m)
-
-	var spot := SpotLight3D.new()
-	spot.position = Vector3(0, 0.82, 1.15)
-	spot.rotation_degrees = Vector3(0, 180, 0)
-	spot.spot_range = 28.0
-	spot.light_energy = 0.0
-	spot.light_color = Color(1.0, 0.95, 0.8)
-	add_child(spot)
-	_headlights.append(spot)
-
-# ---------- BHOPAL 4x4 SAFARI / PATROL JEEP ----------
-
-func _build_jeep_body() -> void:
-	var collision := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(1.85, 1.32, 3.35)
-	collision.shape = box
-	collision.position = Vector3(0, 1.14, 0)
-	add_child(collision)
-
-	var body_col := _mat(Color(0.18, 0.28, 0.18), 0.22, 0.45)
-	var stripe_col := _mat(Color(0.88, 0.72, 0.20), 0.3, 0.4)
-	var dark := _mat(Color(0.09, 0.09, 0.11), 0.25, 0.6)
-	var chrome := _mat(Color(0.82, 0.85, 0.88), 0.9, 0.2)
-	var glass := _mat(Color(0.55, 0.78, 0.88, 0.38), 0.2, 0.1)
-
-	# Lower tub, hood & grille
-	_add_box(Vector3(1.72, 0.55, 3.25), Vector3(0, 0.72, 0), body_col)
-	_add_box(Vector3(1.76, 0.10, 3.28), Vector3(0, 0.82, 0), stripe_col)
-	_add_box(Vector3(1.48, 0.44, 1.15), Vector3(0, 1.02, 0.98), body_col)
-	_add_box(Vector3(1.84, 0.18, 0.22), Vector3(0, 0.56, 1.68), dark) # Front bullbar bumper
-	_add_box(Vector3(1.84, 0.18, 0.20), Vector3(0, 0.56, -1.66), dark)
-	# Vertical front grille slats
-	for gx in [-0.36, -0.18, 0.0, 0.18, 0.36]:
-		_add_box(Vector3(0.06, 0.34, 0.04), Vector3(gx, 0.98, 1.58), chrome)
-	# Fender flares
-	for sz in [-1.05, 1.05]:
-		for sx in [-0.88, 0.88]:
-			_add_box(Vector3(0.22, 0.12, 0.72), Vector3(sx, 0.82, sz), dark)
-
-	# Windshield + Roll cage + Roof rack
-	_add_box(Vector3(1.50, 0.52, 0.05), Vector3(0, 1.44, 0.38), glass, Vector3(-16, 0, 0))
-	_add_box(Vector3(1.60, 0.06, 0.08), Vector3(0, 1.70, 0.30), dark, Vector3(-16, 0, 0))
-	for side in [-1.0, 1.0]:
-		_add_cyl(0.04, 0.04, 0.75, Vector3(side * 0.76, 1.36, 0.38), dark, Vector3(-16, 0, 0), 8)
-		_add_cyl(0.04, 0.04, 0.75, Vector3(side * 0.76, 1.36, -1.42), dark, Vector3(0, 0, 0), 8)
-		_add_cyl(0.04, 0.04, 1.80, Vector3(side * 0.76, 1.72, -0.52), dark, Vector3(90, 0, 0), 8)
-	_add_box(Vector3(1.56, 0.09, 1.75), Vector3(0, 1.75, -0.54), dark)
-	# Bucket seats on top of the tub (the driver used to sit on bare body).
-	var jseat := _mat(Color(0.20, 0.17, 0.14), 0.05, 0.8)
-	for sx in [-0.40, 0.40]:
-		_add_box(Vector3(0.50, 0.10, 0.50), Vector3(sx, 1.04, -0.05), jseat)            # cushion (top 1.09)
-		_add_box(Vector3(0.50, 0.48, 0.09), Vector3(sx, 1.31, -0.33), jseat, Vector3(-8, 0, 0)) # backrest
-	# Steering wheel in front of the right-hand driver seat.
-	_add_cyl(0.19, 0.19, 0.04, Vector3(-0.40, 1.30, 0.30), dark, Vector3(-60, 0, 0), 16)
-	# Roof beacon bar
-	_add_box(Vector3(0.85, 0.08, 0.18), Vector3(0, 1.83, 0.10), _mat(Color(1.0, 0.65, 0.1), 0.1, 0.2, 1.2))
-	# Rear spare wheel
-	_add_cyl(0.36, 0.36, 0.24, Vector3(0, 0.96, -1.72), dark, Vector3(90, 0, 0), 14)
-	_add_cyl(0.20, 0.20, 0.26, Vector3(0, 0.96, -1.72), chrome, Vector3(90, 0, 0), 10)
-
+	driver_seat.position = info["seat"]
 	camera_mount = Node3D.new()
 	camera_mount.name = "CameraMount"
-	camera_mount.position = Vector3(0, 2.25, 0.0)
+	camera_mount.position = info["cam"]
 	camera_mount.rotation_degrees = Vector3(0, 180, 0)
 	add_child(camera_mount)
-
 	exit_point = Node3D.new()
 	exit_point.name = "ExitPoint"
-	exit_point.position = Vector3(1.85, 0.6, 0)
+	exit_point.position = info["exit"]
 	add_child(exit_point)
+	_damage_smoke.position = info["smoke"]
+	_ram_half = info["half"]
 
-func _build_jeep_wheels() -> void:
-	for sz in [1.05, -1.05]:
-		var is_front: bool = sz > 0.0
-		for side in [-1.0, 1.0]:
-			var wheel := VehicleWheel3D.new()
-			wheel.position = Vector3(side * 0.88, 0.50, sz)
-			wheel.wheel_radius = 0.43
-			wheel.wheel_rest_length = 0.18
-			wheel.use_as_steering = is_front
-			wheel.use_as_traction = true
-			wheel.suspension_stiffness = 62.0
-			wheel.suspension_travel = 0.25
-			wheel.damping_compression = 1.8
-			wheel.damping_relaxation = 2.2
-			wheel.wheel_friction_slip = 2.3 # was 3.8: gripped hard enough to roll the tall jeep
-			wheel.wheel_roll_influence = 0.04
-			add_child(wheel)
-			_wheels.append(wheel)
-			_build_wheel_visual(wheel, is_front, 0.43, Color(0.75, 0.78, 0.80))
-
-func _build_jeep_lights() -> void:
-	for side in [-1.0, 1.0]:
-		_add_cyl(0.11, 0.11, 0.06, Vector3(side * 0.56, 0.96, 1.60), _mat(Color(1.0, 0.98, 0.85), 0.0, 0.1, 2.0), Vector3(90, 0, 0), 12)
-		var bmat := _mat(Color(0.95, 0.1, 0.1), 0.1, 0.2, 1.4)
-		_brake_mats.append(bmat)
-		_add_box(Vector3(0.18, 0.09, 0.05), Vector3(side * 0.66, 0.84, -1.64), bmat)
+	for lp in info["lamps"]:
 		var light := SpotLight3D.new()
-		light.position = Vector3(side * 0.56, 0.96, 1.65)
+		light.position = lp
 		light.rotation_degrees = Vector3(0, 180, 0)
-		light.spot_range = 32.0
+		light.spot_range = 30.0 if vehicle_variant == "bhopal_jeep" else 26.0
 		light.light_energy = 0.0
 		light.light_color = Color(1.0, 0.95, 0.8)
 		add_child(light)
 		_headlights.append(light)
-
-# ---------- MOTORCYCLE (ROYAL ENFIELD) ----------
-
-func _build_motorcycle_body() -> void:
-	var collision := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(0.58, 0.88, 1.88)
-	collision.shape = box
-	collision.position = Vector3(0, 0.80, 0)
-	add_child(collision)
-
-	var body_col := _mat(Color(0.75, 0.08, 0.08), 0.35, 0.3)
-	var dark := _mat(Color(0.08, 0.08, 0.09), 0.3, 0.6)
-	var chrome := _mat(Color(0.85, 0.87, 0.9), 0.9, 0.15)
-	var leather := _mat(Color(0.24, 0.14, 0.08), 0.05, 0.75)
-
-	# Frame spine & teardrop tank
-	_add_box(Vector3(0.22, 0.20, 1.28), Vector3(0, 0.58, -0.05), dark)
-	_add_cyl(0.16, 0.19, 0.46, Vector3(0, 0.84, 0.26), body_col, Vector3(82, 0, 0), 12)
-	_add_box(Vector3(0.32, 0.04, 0.46), Vector3(0, 0.84, 0.26), chrome)
-	# Engine cooling fins & chrome crankcase
-	_add_box(Vector3(0.28, 0.32, 0.34), Vector3(0, 0.48, 0.04), chrome)
-	_add_box(Vector3(0.32, 0.18, 0.24), Vector3(0, 0.54, 0.04), dark)
-	# Leather rider + pillion saddle
-	_add_box(Vector3(0.30, 0.11, 0.48), Vector3(0, 0.76, -0.22), leather)
-	_add_box(Vector3(0.26, 0.09, 0.34), Vector3(0, 0.81, -0.60), leather)
-	# Twin chrome front forks + wide cruiser handlebars + mirrors
-	for sx in [-0.11, 0.11]:
-		_add_cyl(0.024, 0.024, 0.76, Vector3(sx, 0.68, 0.64), chrome, Vector3(-22, 0, 0), 8)
-	_add_cyl(0.02, 0.02, 0.66, Vector3(0, 1.06, 0.48), chrome, Vector3(0, 0, 90), 8)
-	_add_box(Vector3(0.12, 0.04, 0.04), Vector3(-0.30, 1.06, 0.48), dark)
-	_add_box(Vector3(0.12, 0.04, 0.04), Vector3(0.30, 1.06, 0.48), dark)
-	# Peashooter chrome exhaust pipe along right side (-X)
-	_add_cyl(0.042, 0.036, 1.05, Vector3(-0.20, 0.36, -0.35), chrome, Vector3(90, 0, 0), 10)
-	# Mudguards
-	_add_box(Vector3(0.16, 0.05, 0.42), Vector3(0, 0.68, 0.74), body_col, Vector3(14, 0, 0))
-	_add_box(Vector3(0.18, 0.05, 0.48), Vector3(0, 0.72, -0.76), body_col, Vector3(-16, 0, 0))
-
-	camera_mount = Node3D.new()
-	camera_mount.name = "CameraMount"
-	camera_mount.position = Vector3(0, 1.55, -0.15)
-	camera_mount.rotation_degrees = Vector3(0, 180, 0)
-	add_child(camera_mount)
-
-	exit_point = Node3D.new()
-	exit_point.name = "ExitPoint"
-	exit_point.position = Vector3(0.95, 0.4, 0)
-	add_child(exit_point)
-
-func _build_motorcycle_wheels() -> void:
-	var front := VehicleWheel3D.new()
-	front.position = Vector3(0, 0.40, 0.78)
-	front.wheel_radius = 0.33
-	front.wheel_rest_length = 0.15
-	front.use_as_steering = true
-	front.suspension_stiffness = 58.0
-	front.suspension_travel = 0.22
-	front.damping_compression = 1.6
-	front.damping_relaxation = 2.0
-	front.wheel_friction_slip = 3.8
-	front.wheel_roll_influence = 0.04
-	add_child(front)
-	_wheels.append(front)
-	_build_wheel_visual(front, true, 0.33, Color(0.85, 0.85, 0.88))
-
-	var rear := VehicleWheel3D.new()
-	rear.position = Vector3(0, 0.40, -0.68)
-	rear.wheel_radius = 0.33
-	rear.wheel_rest_length = 0.15
-	rear.use_as_traction = true
-	rear.suspension_stiffness = 58.0
-	rear.suspension_travel = 0.22
-	rear.damping_compression = 1.6
-	rear.damping_relaxation = 2.0
-	rear.wheel_friction_slip = 4.2
-	rear.wheel_roll_influence = 0.04
-	add_child(rear)
-	_wheels.append(rear)
-	_build_wheel_visual(rear, false, 0.33, Color(0.85, 0.85, 0.88))
-
-func _build_motorcycle_lights() -> void:
-	_add_cyl(0.095, 0.095, 0.06, Vector3(0, 0.84, 0.72), _mat(Color(1.0, 0.98, 0.85), 0.0, 0.1, 2.0), Vector3(90, 0, 0), 12)
-	var bmat := _mat(Color(0.95, 0.1, 0.1), 0.1, 0.2, 1.4)
-	_brake_mats.append(bmat)
-	_add_box(Vector3(0.11, 0.06, 0.04), Vector3(0, 0.78, -0.96), bmat)
-	var spot := SpotLight3D.new()
-	spot.position = Vector3(0, 0.84, 0.82)
-	spot.rotation_degrees = Vector3(0, 180, 0)
-	spot.spot_range = 26.0
-	spot.light_energy = 0.0
-	spot.light_color = Color(1.0, 0.95, 0.8)
-	add_child(spot)
-	_headlights.append(spot)
 
 # ---------- LAKE FERRY BOAT ----------
 
@@ -576,104 +332,30 @@ func _build_boat_lights() -> void:
 
 # ---------- SHARED WHEEL VISUAL & PHYSICS ----------
 
-func _build_wheel_visual(wheel: VehicleWheel3D, is_steer: bool, radius: float, rim_color: Color) -> void:
+func _build_wheel_visual(wheel: VehicleWheel3D, is_steer: bool, radius: float, width: float = 0.24, style: String = "car5") -> void:
 	var steer_pivot := Node3D.new()
 	steer_pivot.position = wheel.position - Vector3(0, wheel.wheel_rest_length * 0.4, 0)
 	add_child(steer_pivot)
 	if is_steer:
 		_steer_pivots.append(steer_pivot)
-
 	var wheel_spin := Node3D.new()
 	steer_pivot.add_child(wheel_spin)
-
-	var width: float = 0.16 if vehicle_variant == "motorcycle" else 0.24
-	var tire_mat := _mat(Color(0.06, 0.06, 0.07), 0.05, 0.86)
-	var tread_mat := _mat(Color(0.11, 0.11, 0.12), 0.05, 0.92)
-	var rim_mat := _mat(rim_color, 0.75, 0.25)
-	var spoke_mat := _mat(Color(0.86, 0.88, 0.92), 0.85, 0.20)
-	var hub_mat := _mat(Color(0.18, 0.18, 0.22), 0.85, 0.22)
-	var rotor_mat := _mat(Color(0.65, 0.68, 0.72), 0.9, 0.28)
-	var caliper_mat := _mat(Color(0.88, 0.15, 0.12), 0.3, 0.35)
-
-	# Rubber tire carcass
-	var tire := MeshInstance3D.new()
-	var tcyl := CylinderMesh.new()
-	tcyl.top_radius = radius
-	tcyl.bottom_radius = radius
-	tcyl.height = width
-	tcyl.radial_segments = 20
-	tire.mesh = tcyl
-	tire.rotation_degrees = Vector3(0, 0, 90)
-	tire.material_override = tire_mat
-	wheel_spin.add_child(tire)
-
-	# 12 raised tire tread lugs so rolling velocity reads visually
-	for t_idx in range(12):
-		var ang: float = float(t_idx) * TAU / 12.0
-		var tread := MeshInstance3D.new()
-		var tbox := BoxMesh.new()
-		tbox.size = Vector3(width * 0.96, 0.025, radius * 0.22)
-		tread.mesh = tbox
-		tread.position = Vector3(0.0, cos(ang) * (radius - 0.004), sin(ang) * (radius - 0.004))
-		tread.rotation.x = ang
-		tread.material_override = tread_mat
-		wheel_spin.add_child(tread)
-
-	# Outer rim barrel + 5 distinct radial alloy spokes so wheel "reel" spin is unmistakable
-	var rim := MeshInstance3D.new()
-	var rcyl := CylinderMesh.new()
-	rcyl.top_radius = radius * 0.60
-	rcyl.bottom_radius = radius * 0.60
-	rcyl.height = width + 0.015
-	rcyl.radial_segments = 14
-	rim.mesh = rcyl
-	rim.rotation_degrees = Vector3(0, 0, 90)
-	rim.material_override = rim_mat
-	wheel_spin.add_child(rim)
-
-	for s_idx in range(5):
-		var sang: float = float(s_idx) * TAU / 5.0
-		var spoke := MeshInstance3D.new()
-		var sbox := BoxMesh.new()
-		sbox.size = Vector3(width + 0.032, radius * 0.56, radius * 0.14)
-		spoke.mesh = sbox
-		spoke.position = Vector3(0.0, cos(sang) * radius * 0.32, sin(sang) * radius * 0.32)
-		spoke.rotation.x = sang
-		spoke.material_override = spoke_mat if s_idx > 0 else _mat(Color(0.98, 0.32, 0.12), 0.4, 0.3)
-		wheel_spin.add_child(spoke)
-
-	# Brake disc rotor + hub cap
-	var rotor := MeshInstance3D.new()
-	var rdc := CylinderMesh.new()
-	rdc.top_radius = radius * 0.44
-	rdc.bottom_radius = radius * 0.44
-	rdc.height = width + 0.022
-	rdc.radial_segments = 14
-	rotor.mesh = rdc
-	rotor.rotation_degrees = Vector3(0, 0, 90)
-	rotor.material_override = rotor_mat
-	wheel_spin.add_child(rotor)
-
-	var hub := MeshInstance3D.new()
-	var hcyl := CylinderMesh.new()
-	hcyl.top_radius = radius * 0.22
-	hcyl.bottom_radius = radius * 0.22
-	hcyl.height = width + 0.045
-	hcyl.radial_segments = 8
-	hub.mesh = hcyl
-	hub.rotation_degrees = Vector3(0, 0, 90)
-	hub.material_override = hub_mat
-	wheel_spin.add_child(hub)
-
-	# Non-rotating brake caliper mounted on steer_pivot
+	# One cached mesh per wheel type: tyre, rim, spokes, disc (4-6 surfaces).
+	var mi := MeshInstance3D.new()
+	mi.mesh = VehicleModels.wheel_mesh(radius, width, style)
+	if wheel.position.x < -0.01:
+		mi.rotation.y = PI # rim faces outboard on the right-hand side too
+	wheel_spin.add_child(mi)
+	# Brake caliper: fixed to the steering pivot, behind the spokes.
+	var bike := vehicle_variant == "motorcycle"
 	var caliper := MeshInstance3D.new()
 	var cal_box := BoxMesh.new()
-	cal_box.size = Vector3(width + 0.028, radius * 0.16, radius * 0.18)
+	cal_box.size = Vector3(0.05 if bike else 0.07, radius * 0.22, radius * 0.16)
 	caliper.mesh = cal_box
-	caliper.position = Vector3(0.0, radius * 0.32, -radius * 0.16)
-	caliper.material_override = caliper_mat
+	var out := 1.0 if wheel.position.x >= -0.01 else -1.0
+	caliper.position = Vector3(out * (width * (0.25 if bike else -0.05)), radius * (0.48 if bike else 0.46), -radius * 0.22)
+	caliper.material_override = _caliper_mat()
 	steer_pivot.add_child(caliper)
-
 	_wheel_visuals.append({
 		"wheel": wheel,
 		"steer_pivot": steer_pivot,
@@ -682,6 +364,15 @@ func _build_wheel_visual(wheel: VehicleWheel3D, is_steer: bool, radius: float, r
 		"mount_y": wheel.position.y,
 		"rest_len": wheel.wheel_rest_length,
 	})
+
+static var _cal_mat: StandardMaterial3D
+static func _caliper_mat() -> StandardMaterial3D:
+	if _cal_mat == null:
+		_cal_mat = StandardMaterial3D.new()
+		_cal_mat.albedo_color = Color(0.78, 0.12, 0.10)
+		_cal_mat.metallic = 0.3
+		_cal_mat.roughness = 0.35
+	return _cal_mat
 
 func _snap_to_ground() -> void:
 	var gm := get_tree().get_first_node_in_group("game_manager")
@@ -1045,7 +736,7 @@ const RAM_MIN_SPEED := 4.0
 func _check_ram_damage(speed: float) -> void:
 	if speed < RAM_MIN_SPEED or not driver or not is_instance_valid(driver):
 		return
-	var half: Vector2 = RAM_HALF.get(vehicle_variant, Vector2(0.75, 1.6))
+	var half: Vector2 = RAM_HALF["boat"] if vehicle_variant == "boat" else _ram_half
 	var inv := global_transform.affine_inverse()
 	var targets := get_tree().get_nodes_in_group("bot") + get_tree().get_nodes_in_group("player")
 	for t in targets:

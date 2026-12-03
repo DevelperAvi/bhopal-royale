@@ -30,7 +30,9 @@ func _init() -> void:
 		var variant: String = str(v.get("vehicle_variant"))
 		if variant != "bhopal_jeep":
 			continue
-		v.global_position = Vector3(300, 1.5, -300)
+		# Open ground outside the play walls (as test_vehicles.gd): in the city a
+		# fast SUV reached a building ~27 m ahead before the turn finished.
+		v.global_position = Vector3(-820, 1.5, 700)
 		v.global_rotation = Vector3.ZERO
 		v.linear_velocity = Vector3.ZERO
 		for i in 60:
