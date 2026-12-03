@@ -1193,7 +1193,7 @@ func _build_lobby() -> void:
 	_lobby.add_child(_drawer_panel)
 
 	var drawer_vb := VBoxContainer.new()
-	drawer_vb.add_theme_constant_override("separation", 10)
+	drawer_vb.add_theme_constant_override("separation", 6)
 	_drawer_panel.add_child(drawer_vb)
 
 	var drawer_hdr := HBoxContainer.new()
@@ -1201,13 +1201,13 @@ func _build_lobby() -> void:
 
 	_drawer_title = Label.new()
 	_drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_drawer_title.add_theme_font_size_override("font_size", 20)
+	_drawer_title.add_theme_font_size_override("font_size", 16)
 	UITheme.apply_gold_text(_drawer_title)
 	drawer_hdr.add_child(_drawer_title)
 
 	var close_drw := Button.new()
 	close_drw.text = "✕"
-	close_drw.custom_minimum_size = Vector2(36, 32)
+	close_drw.custom_minimum_size = Vector2(30, 26)
 	UITheme.apply_action_button(close_drw, UITheme.COL_DANGER, 8, 14)
 	close_drw.pressed.connect(func(): _toggle_drawer(""))
 	drawer_hdr.add_child(close_drw)
@@ -1650,6 +1650,7 @@ func _toggle_drawer(tab_id: String) -> void:
 		UITheme.apply_action_button(b, UITheme.COL_GOLD if tid == _drawer_tab else UITheme.COL_NEUTRAL, 10, 13)
 
 func _populate_drawer(tab_id: String) -> void:
+	_drawer_content.add_theme_constant_override("separation", 8)
 	for ch in _drawer_content.get_children():
 		_drawer_content.remove_child(ch)
 		ch.queue_free()
@@ -1670,6 +1671,24 @@ func _populate_drawer(tab_id: String) -> void:
 		"career":
 			_drawer_title.text = "CAREER & PARACHUTE"
 			_build_drawer_career()
+	_drawer_panel.anchor_left = 0.60 if tab_id == "clothes" else 0.50
+	_fit_drawer()
+
+# Shrink the drawer to its content (never taller than the old full height,
+# where long lists scroll instead).
+func _fit_drawer() -> void:
+	await get_tree().process_frame
+	if not is_instance_valid(_drawer_panel):
+		return
+	var vh := _drawer_panel.get_parent_area_size().y
+	if vh <= 0.0:
+		return
+	var hdr_h := _drawer_title.get_combined_minimum_size().y + 6.0
+	var sb := _drawer_panel.get_theme_stylebox("panel")
+	var pad := (sb.content_margin_top + sb.content_margin_bottom) if sb else 24.0
+	var need := _drawer_content.get_combined_minimum_size().y + hdr_h + pad + 4.0
+	_drawer_panel.anchor_bottom = minf(0.84, _drawer_panel.anchor_top + need / vh)
+	_drawer_panel.offset_bottom = 0.0
 
 # ================= visual drawer art helpers =================
 
@@ -1824,25 +1843,26 @@ func _build_drawer_maps() -> void:
 		vb.add_child(desc)
 
 func _build_drawer_clothes() -> void:
+	_drawer_content.add_theme_constant_override("separation", 4)
 	# Armor gear preview selector bar (lets player inspect Lv1/Lv2/Lv3 vest + helmet on fighter)
 	var gear_bar := PanelContainer.new()
-	UITheme.apply_card(gear_bar, false, 10)
+	UITheme.apply_card(gear_bar, false, 8); _wr_tight_panel(gear_bar)
 	_drawer_content.add_child(gear_bar)
 	var g_row := HBoxContainer.new()
 	g_row.add_theme_constant_override("separation", 6)
 	gear_bar.add_child(g_row)
 	var g_lbl := Label.new()
-	g_lbl.text = "ARMOR PREVIEW:"
-	g_lbl.add_theme_font_size_override("font_size", 11)
+	g_lbl.text = "ARMOR"
+	g_lbl.add_theme_font_size_override("font_size", 10)
 	g_lbl.add_theme_color_override("font_color", UITheme.COL_NEUTRAL)
 	g_row.add_child(g_lbl)
 	for lvl_idx in range(4):
 		var g_btn := Button.new()
 		g_btn.text = "NONE" if lvl_idx == 0 else ("LV.%d" % lvl_idx)
 		g_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		g_btn.custom_minimum_size = Vector2(54, 28)
+		g_btn.custom_minimum_size = Vector2(44, 24)
 		var is_cur: bool = (lvl_idx == _preview_armor_lvl)
-		UITheme.apply_action_button(g_btn, UITheme.COL_GOLD if is_cur else UITheme.COL_NEUTRAL, 8, 11)
+		UITheme.apply_action_button(g_btn, UITheme.COL_GOLD if is_cur else UITheme.COL_NEUTRAL, 6, 10); _wr_compact(g_btn)
 		var target_lvl: int = lvl_idx
 		g_btn.pressed.connect(func():
 			_preview_armor_lvl = target_lvl
@@ -1899,7 +1919,7 @@ func _restore_drawer_scroll(sv: int) -> void:
 func _wr_header(text: String) -> void:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_font_size_override("font_size", 10)
 	UITheme.apply_gold_text(l)
 	_drawer_content.add_child(l)
 
@@ -1907,18 +1927,18 @@ func _wr_header(text: String) -> void:
 func _wr_options(title: String, key: String, opts: Array, cur: String) -> void:
 	_wr_header(title)
 	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
 	_drawer_content.add_child(grid)
 	for o in opts:
 		var oid: String = o[0]
 		var b := Button.new()
 		b.text = o[1]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 38)
+		b.custom_minimum_size = Vector2(0, 26)
 		var sel := oid == cur
-		UITheme.apply_action_button(b, UITheme.COL_GOLD if sel else UITheme.COL_NEUTRAL, 8, 12)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if sel else UITheme.COL_NEUTRAL, 6, 10); _wr_compact(b)
 		b.pressed.connect(func(): _wr_set(key, oid))
 		grid.add_child(b)
 
@@ -1929,16 +1949,16 @@ func _wr_options_i(title: String, key: String, opts: Array, cur: int) -> void:
 		as_s.append([str(i), opts[i][1]])
 	_wr_header(title)
 	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
 	_drawer_content.add_child(grid)
 	for i in opts.size():
 		var b := Button.new()
 		b.text = opts[i][1]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 38)
-		UITheme.apply_action_button(b, UITheme.COL_GOLD if i == cur else UITheme.COL_NEUTRAL, 8, 12)
+		b.custom_minimum_size = Vector2(0, 26)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if i == cur else UITheme.COL_NEUTRAL, 6, 10); _wr_compact(b)
 		var idx := i
 		b.pressed.connect(func(): _wr_set(key, idx))
 		grid.add_child(b)
@@ -1948,16 +1968,17 @@ func _wr_swatches(title: String, key: String, cols: Array, cur: int) -> void:
 	if title != "":
 		_wr_header(title)
 	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 6)
-	flow.add_theme_constant_override("v_separation", 6)
+	flow.add_theme_constant_override("h_separation", 3)
+	flow.add_theme_constant_override("v_separation", 4)
 	_drawer_content.add_child(flow)
 	for i in cols.size():
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(40, 40)
+		b.custom_minimum_size = Vector2(24, 24)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = cols[i]
-		sb.set_corner_radius_all(20)
+		sb.set_corner_radius_all(12)
 		sb.set_border_width_all(3 if i == cur else 1)
+		sb.set_content_margin_all(0)
 		sb.border_color = UITheme.COL_GOLD if i == cur else Color(1, 1, 1, 0.35)
 		for st in ["normal", "hover", "pressed", "focus"]:
 			b.add_theme_stylebox_override(st, sb)
@@ -1978,14 +1999,14 @@ func _build_wardrobe() -> void:
 	var g: String = l["g"]
 	# Section tabs
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 4)
+	tabs.add_theme_constant_override("separation", 3)
 	_drawer_content.add_child(tabs)
 	for t in [["body", "BODY"], ["tops", "TOPS"], ["bottoms", "BOTTOMS"], ["shoes", "SHOES"], ["extras", "EXTRAS"]]:
 		var b := Button.new()
 		b.text = t[1]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 36)
-		UITheme.apply_action_button(b, UITheme.COL_GOLD if _wr_tab == t[0] else UITheme.COL_UTILITY, 8, 11)
+		b.custom_minimum_size = Vector2(0, 26)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if _wr_tab == t[0] else UITheme.COL_UTILITY, 6, 10); _wr_compact(b)
 		var tid: String = t[0]
 		b.pressed.connect(func():
 			_wr_tab = tid
@@ -2024,10 +2045,10 @@ func _build_wardrobe() -> void:
 	row.add_theme_constant_override("separation", 6)
 	_drawer_content.add_child(row)
 	var rnd := Button.new()
-	rnd.text = "RANDOM OUTFIT"
+	rnd.text = "RANDOM"
 	rnd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rnd.custom_minimum_size = Vector2(0, 38)
-	UITheme.apply_action_button(rnd, UITheme.COL_UTILITY, 8, 11)
+	rnd.custom_minimum_size = Vector2(0, 26)
+	UITheme.apply_action_button(rnd, UITheme.COL_UTILITY, 6, 10); _wr_compact(rnd)
 	rnd.pressed.connect(func():
 		var r := Avatar.decode(Avatar.random_id(randi()))
 		var cur := _wr_look()
@@ -2038,10 +2059,10 @@ func _build_wardrobe() -> void:
 		_wr_apply(Avatar.encode(r)))
 	row.add_child(rnd)
 	var rst := Button.new()
-	rst.text = "BASE OUTFIT"
+	rst.text = "RESET"
 	rst.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rst.custom_minimum_size = Vector2(0, 38)
-	UITheme.apply_action_button(rst, UITheme.COL_NEUTRAL, 8, 11)
+	rst.custom_minimum_size = Vector2(0, 26)
+	UITheme.apply_action_button(rst, UITheme.COL_NEUTRAL, 6, 10); _wr_compact(rst)
 	rst.pressed.connect(func():
 		var cur := _wr_look()
 		var b := Avatar.DEFAULTS.duplicate()
@@ -3128,3 +3149,27 @@ func _ensure_invite_popup() -> void:
 	dec.pressed.connect(func(): _invite_popup.visible = false)
 	r.add_child(dec)
 	pop.visible = false
+
+# Wardrobe: strip the roomy default padding so each control is only as big
+# as its label (buttons stay >= 26 px tall for a finger).
+func _wr_compact(b: Button) -> void:
+	for st in ["normal", "hover", "pressed", "disabled"]:
+		var sb := b.get_theme_stylebox(st)
+		if sb == null:
+			continue
+		var c := sb.duplicate() as StyleBox
+		c.content_margin_top = 2
+		c.content_margin_bottom = 2
+		c.content_margin_left = 4
+		c.content_margin_right = 4
+		b.add_theme_stylebox_override(st, c)
+
+func _wr_tight_panel(p: PanelContainer) -> void:
+	var sb := p.get_theme_stylebox("panel")
+	if sb:
+		var c := sb.duplicate() as StyleBox
+		c.content_margin_top = 4
+		c.content_margin_bottom = 4
+		c.content_margin_left = 6
+		c.content_margin_right = 6
+		p.add_theme_stylebox_override("panel", c)
