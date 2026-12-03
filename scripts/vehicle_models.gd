@@ -600,7 +600,7 @@ static func _spec_harrier() -> Dictionary:
 	var s := _base_spec()
 	s.merge({"L": 4.60, "W": 1.89, "H": 1.71, "wb": 2.74, "track": 1.60, "R": 0.37, "fo": 0.90,
 		"clr": 0.31, "belt": 1.08, "hood_f": 1.00, "hood_len": 1.24, "ws_run": 0.74, "rear_run": 0.40, "rear_inset": 0.22,
-		"tumble": 0.15, "shoulder_r": 0.11, "roof_key": "gloss", "pillar_key": "gloss", "roof_drop": 0.09, "belt_rise": 0.10, "crease2": true,
+		"tumble": 0.15, "shoulder_r": 0.11, "roof_key": "gloss", "pillar_key": "gloss", "roof_drop": 0.09, "belt_rise": 0.10,
 		"seat_y": 0.78, "wheel_style": "car_twin", "front": "harrier", "rear": "harrier"}, true)
 	return s
 
@@ -617,7 +617,7 @@ static func _spec_nexon() -> Dictionary:
 	s.merge({"L": 3.99, "W": 1.80, "H": 1.62, "wb": 2.50, "track": 1.54, "R": 0.33, "tw": 0.22, "fo": 0.74,
 		"clr": 0.29, "belt": 0.98, "hood_f": 0.92, "hood_len": 1.02, "ws_run": 0.70, "rear_run": 0.52, "rear_inset": 0.30,
 		"tumble": 0.15, "shoulder_r": 0.12, "nose_taper": 0.12, "tail_taper": 0.08, "flare": 0.05,
-		"roof_key": "accent", "pillar_key": "gloss", "roof_drop": 0.10, "belt_rise": 0.13, "crease2": true, "seat_y": 0.66, "wheel_style": "car5", "front": "nexon", "rear": "nexon"}, true)
+		"roof_key": "accent", "pillar_key": "gloss", "roof_drop": 0.10, "belt_rise": 0.13, "seat_y": 0.66, "wheel_style": "car5", "front": "nexon", "rear": "nexon"}, true)
 	return s
 
 # ---------------------------------------------------------------------
@@ -763,7 +763,7 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 		mb.bar(pk, pt.call(sx, zb2, false), pt.call(sx, zb2, true), 0.13, 0.025)                  # B
 		if L > 4.3:
 			mb.bar(pk, pt.call(sx, zc, false), pt.call(sx, zc, true), 0.10, 0.025)                # C
-		mb.bar(pk, pt.call(sx, z_rb + 0.03, false), pt.call(sx, z_rt + 0.02, true), 0.16 if float(s["rear_run"]) > 0.2 else 0.12, 0.028)  # D
+		mb.bar(pk, pt.call(sx, z_rb + 0.09, false), pt.call(sx, z_rt + 0.07, true), 0.11, 0.028)  # D
 		# Window frame along the roof edge (chrome on some SUVs)
 		var n_f := 4
 		for i in n_f:
@@ -776,18 +776,10 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 		mb.bar(wl_key, Vector3(sx * (gw + 0.012), float(belt_at.call(zb2)) + 0.005, zb2), Vector3(sx * (gw + 0.012), float(belt_at.call(z_rb + 0.05)) + 0.005, z_rb + 0.05), 0.018, 0.012, Vector3(sx, 0, 0))
 		if s.get("kink", false):
 			# Chrome sweep rising up the rear quarter glass
-			var zk0 := lerpf(zc, z_rt, 0.35)
+			var zk0 := minf(z_rt + 0.34, zc - 0.05)
 			var k0 := Vector3(sx * (gw + 0.014), float(belt_at.call(zk0)) + 0.005, zk0)
 			var k1 := Vector3(sx * (gt + 0.045), float(roof_at.call(z_rt)) - 0.10, z_rt + 0.10)
 			mb.bar("chrome", k0, k1, 0.028, 0.014, Vector3(sx, 0, 0))
-		# Shoulder crease along the body side (catches the light) + lower door scallop
-		var cz := [hl - 0.40, zb2, -hl + 0.30]
-		for i in 2:
-			var za: float = cz[i]
-			var zb_: float = cz[i + 1]
-			mb.bar("paint", Vector3(sx * (hw + 0.002), float(belt_at.call(za)) - 0.13, za), Vector3(sx * (hw + 0.002), float(belt_at.call(zb_)) - 0.13, zb_), 0.026, 0.012, Vector3(sx, 0, 0))
-		if s.get("crease2", false):
-			mb.bar("paint", Vector3(sx * (hw + 0.004), clr + 0.26, zf - ra - 0.1), Vector3(sx * (hw + 0.004), clr + 0.36, zr + ra + 0.1), 0.03, 0.014, Vector3(sx, 0, 0))
 		if s["hardtop"]:
 			# Hard-top side panel over the rear quarter (only a small window)
 			mb.box("gloss", Vector3(0.025, roof - belt - 0.06, (zb2 - 0.08) - (z_rb + 0.02)), Vector3(sx * float(side_x.call((roof + belt) * 0.5, zb2)), (roof + belt) * 0.5 - 0.01, ((zb2 - 0.08) + (z_rb + 0.02)) * 0.5), Vector3(0, 0, sx * rad_to_deg(atan2(gw - gt, roof - belt))))
