@@ -736,11 +736,37 @@ func _add_roof_props(root: Node3D, blds: Array) -> void:
 const STREET_DETAIL_RECTS := [
 	Rect2(-160.0, 290.0, 570.0, 370.0),  # zone 6: royal quadrangle
 	Rect2(-650.0, -650.0, 500.0, 500.0), # zone 1: Taj-ul-Masajid + talabs
+	Rect2(410.0, -60.0, 240.0, 460.0),  # zone 5: Chowk bazaar (Jama Masjid, Azad Market, Ibrahimpura)
+]
+# Bazaar cores: cloth canopies over the lanes, kerbside stalls, more handcarts.
+const BAZAAR_RECTS := [
+	Rect2(440.0, -40.0, 210.0, 360.0),  # Chowk round Jama Masjid + Azad Market
 ]
 const STREET_CELL := 65.0 # small groups so street props cull tightly (~140 m)
 const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85, 0.42, 0.12), Color(0.72, 0.16, 0.14), Color(0.90, 0.75, 0.20), Color(0.55, 0.25, 0.55)]
 const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
 const BIKE_COLS := [Color(0.08, 0.08, 0.09), Color(0.70, 0.10, 0.10), Color(0.15, 0.25, 0.60), Color(0.62, 0.62, 0.64)]
+
+const CANOPY_COLS := [Color(0.80, 0.16, 0.14), Color(0.95, 0.55, 0.12), Color(0.92, 0.80, 0.25), Color(0.18, 0.40, 0.72), Color(0.86, 0.84, 0.78), Color(0.16, 0.52, 0.34), Color(0.70, 0.20, 0.50)]
+
+func _in_bazaar(p: Vector2) -> bool:
+	for r in BAZAAR_RECTS:
+		if (r as Rect2).has_point(p):
+			return true
+	return false
+
+# Kerbside stall: wooden counter piled with goods, two poles and a sloping
+# cloth canopy. `out` = unit direction from the road towards the kerb.
+func _put_stall(put: Callable, p: Vector2, out: Vector2, rng: RandomNumberGenerator) -> void:
+	var yaw := atan2(out.x, out.y)      # local +Z = away from the road
+	var along := Vector2(out.y, -out.x)
+	put.call("box", Vector3(p.x, 0.45, p.y), yaw, 0.0, Vector3(1.9, 0.9, 1.0), Color(0.40, 0.27, 0.16))
+	var goods: Color = [Color(0.85, 0.30, 0.15), Color(0.90, 0.75, 0.25), Color(0.35, 0.60, 0.25), Color(0.80, 0.78, 0.70), Color(0.55, 0.25, 0.45)][rng.randi() % 5]
+	put.call("box", Vector3(p.x, 1.02, p.y), yaw, 0.0, Vector3(1.7, 0.24, 0.8), goods)
+	for s in [-1.0, 1.0]:
+		var q: Vector2 = p + along * (s * 0.9) - out * 0.45
+		put.call("box", Vector3(q.x, 1.15, q.y), yaw, 0.0, Vector3(0.06, 2.3, 0.06), Color(0.30, 0.22, 0.14))
+	put.call("box", Vector3(p.x, 2.35, p.y), yaw, -0.2, Vector3(2.3, 0.05, 1.7), CANOPY_COLS[rng.randi() % CANOPY_COLS.size()])
 
 func _in_detail_zone(p: Vector2) -> bool:
 	for r in STREET_DETAIL_RECTS:
@@ -849,6 +875,8 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 	var poles := 0
 	var bikes := 0
 	var carts := 0
+	var canopies := 0
+	var stalls := 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 6061
 	for rd in roads:
@@ -856,6 +884,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		var hw: float = float(rd["w"]) * 0.5
 		var since_pole := 14.0
 		var since_bike := 0.0
+		var since_canopy := 0.0
 		var last_pole := Vector3.INF
 		for i in pts2.size() - 1:
 			var a2: Vector2 = pts2[i]
@@ -891,11 +920,28 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 						last_pole = pole
 						poles += 1
 					since_pole = 0.0
-				if since_bike >= 9.0:
+				var baz := _in_bazaar(p2)
+				if baz and hw <= 3.5:
+					since_canopy += step
+					if since_canopy >= 6.0:
+						since_canopy = 0.0
+						if rng.randf() < 0.5: # cloth canopy strung across the lane
+							var cc: Color = CANOPY_COLS[rng.randi() % CANOPY_COLS.size()]
+							put.call("box", Vector3(p2.x, 4.3 + rng.randf_range(0.0, 0.5), p2.y), yaw2 + rng.randf_range(-0.12, 0.12), rng.randf_range(-0.08, 0.08), Vector3(hw * 2.0 + 1.4, 0.05, rng.randf_range(2.6, 3.6)), cc)
+							canopies += 1
+				if since_bike >= (6.0 if baz else 9.0):
 					since_bike = 0.0
 					var r := rng.randf()
 					var sgn := 1.0 if rng.randf() < 0.5 else -1.0
 					var bp := p2 + side * sgn * (hw + 0.7)
+					if baz and hw >= 3.0 and r < 0.3:
+						var spos := p2 + side * sgn * (hw + 1.0)
+						if not inside_bld.call(spos) and not inside_bld.call(p2 + side * sgn * (hw + 1.9)):
+							_put_stall(put, spos, side * sgn, rng)
+							stalls += 1
+						continue
+					if baz:
+						r = r * 0.62 # bazaar: bikes and carts more often
 					if r < 0.35 and not inside_bld.call(bp):
 						put.call("bike", Vector3(bp.x, 0.0, bp.y), yaw2 + PI * 0.5 + rng.randf_range(-0.35, 0.35), 0.0, Vector3.ONE, BIKE_COLS[rng.randi() % BIKE_COLS.size()])
 						bikes += 1
@@ -917,7 +963,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		node.set_meta("xf", xs)
 		props.add_child(node)
 		node.owner = root
-	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d" % [shops, poles, bikes, carts, shore])
+	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d" % [shops, poles, bikes, carts, shore, canopies, stalls])
 
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)

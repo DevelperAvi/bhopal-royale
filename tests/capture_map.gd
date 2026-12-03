@@ -27,6 +27,14 @@ const SHOTS := [
 	["z1_taj_aerial", Vector3(-230, 85, -140), Vector3(-385, 10, -290)],
 	["z1_taj_court", Vector3(-345, 3.2, -300), Vector3(-430, 18, -265)],
 	["z1_talab", Vector3(-325, 12, -350), Vector3(-470, 0, -480)],
+	# Zone 5: Chowk bazaar (Jama Masjid, Azad Market, Ibrahimpura)
+	["z5_top", Vector3(560, 110, 200.5), Vector3(560, 0, 200)],
+	["z5_aerial", Vector3(700, 90, 300), Vector3(565, 5, 200)],
+	["z5_jama_front", Vector3(557, 2.2, 150), Vector3(566, 9, 202)],
+	["z5_jama_east", Vector3(612, 2.2, 232), Vector3(590, 4, 204)],
+	["z5_jama_court", Vector3(575, 9, 214), Vector3(540, 12, 200)],
+	["z5_azad", Vector3(557, 1.9, 150), Vector3(557, 3, 60)],
+	["z5_ibrahimpura", Vector3(560, 1.9, 330), Vector3(565, 7, 230)],
 ]
 func _init() -> void:
 	var out: String = OS.get_cmdline_user_args()[0]

@@ -601,6 +601,13 @@ static func _landmark_mats() -> Dictionary:
 			"iron": _mat(Color(0.12, 0.12, 0.13), 0.5, 0.6),
 			"water": _water_mat(),
 			"lamp": _lamp_mat(),
+			# Chowk bazaar (zone 5): shop awnings and rolling shutters
+			"cloth_red": _mat(Color(0.74, 0.14, 0.12), 0.9),
+			"cloth_blue": _mat(Color(0.16, 0.34, 0.66), 0.9),
+			"cloth_yellow": _mat(Color(0.90, 0.72, 0.18), 0.9),
+			"cloth_green": _mat(Color(0.14, 0.50, 0.32), 0.9),
+			"cloth_orange": _mat(Color(0.92, 0.48, 0.12), 0.9),
+			"shutter": _mat(Color(0.46, 0.47, 0.49), 0.55, 0.4),
 		}
 		# Close-up surface detail (tools/make_facades.gd; 1 tile = 1 m, world
 		# triplanar so it needs no UVs on the merged landmark meshes).
@@ -995,18 +1002,158 @@ static func _iqbal_maidan(k: Kit, s: Vector2) -> void:
 	k.box(Vector3(6.0, 1.0, 10.0), Vector3(L * 0.5 - 8.0, 0.5, 0), "sandstone")
 	k.box(Vector3(1.0, 0.5, 4.0), Vector3(L * 0.5 - 11.5, 0.25, 0), "sandstone")
 
-# Jama Masjid: red sandstone on a raised plinth, gold-capped minarets.
+# Jama Masjid (Qudsia Begum, 1830s) in the Chowk: the mosque stands on a high
+# plinth whose outer walls are bazaar shops, with streets running round it. A
+# broad stair on the east climbs through a gateway to the courtyard and its
+# ablution tank; the red-sandstone prayer hall on the west has a cusped
+# arcade, a tall central arch and three white domes, flanked by two squat
+# minarets crowned with gold spikes. Proportions are approximate.
 static func _jama(k: Kit, s: Vector2) -> void:
-	var w := clampf(s.x * 0.8, 30.0, 56.0)
-	var d := clampf(s.y * 0.8, 26.0, 42.0)
-	k.box(Vector3(w, 0.9, d), Vector3(0, 0.45, 0), "stone")
-	k.box(Vector3(12.0, 12.0, d * 0.8), Vector3(-w * 0.5 + 6.0, 6.9, 0), "red")
-	k.dome(5.2, Vector3(-w * 0.5 + 6.0, 12.9, 0), "white")
-	k.finial(Vector3(-w * 0.5 + 6.0, 18.8, 0), 2.4)
+	var w := clampf(s.x - 4.0, 46.0, 66.0)   # east-west (local x; -x = west)
+	var d := clampf(s.y - 4.0, 36.0, 48.0)   # north-south
+	var ph := 3.6                            # plinth = one storey of shops
+	k.box(Vector3(w, ph, d), Vector3(0, ph * 0.5, 0), "sandstone")
+	k.box(Vector3(w + 0.7, 0.4, d + 0.7), Vector3(0, ph - 0.1, 0), "cream", false)   # cornice
+	k.box(Vector3(w - 0.4, 0.06, d - 0.4), Vector3(0, ph + 0.03, 0), "paving", false)
+	var sw := 12.0                           # east stair width
+	k.box(Vector3(w + 12.0 + 7.2, 0.05, d + 12.0), Vector3(3.6, 0.025, 0), "paving", false) # paved apron round the plinth
+	# Shops in all four plinth walls (gaps where the stairs come down).
+	_shop_bays(k, Vector3(w * 0.5, 0, 0), PI * 0.5, d, sw * 0.5 + 0.6, ph)
+	_shop_bays(k, Vector3(-w * 0.5, 0, 0), -PI * 0.5, d, 0.0, ph)
+	_shop_bays(k, Vector3(0, 0, d * 0.5), 0.0, w, 3.4, ph)
+	_shop_bays(k, Vector3(0, 0, -d * 0.5), PI, w, 3.4, ph)
+	_stair(k, Vector3(w * 0.5, 0, 0), PI * 0.5, sw, ph, "sandstone")
+	_stair(k, Vector3(w * 0.25, 0, d * 0.5), 0.0, 5.0, ph, "sandstone")
+	_stair(k, Vector3(w * 0.25, 0, -d * 0.5), PI, 5.0, ph, "sandstone")
+	# Courtyard enclosure: arcaded screen walls, with doorways over the side
+	# stairs and the gateway over the east stair.
+	var top := ph + 0.06
+	var wh := 3.2
+	var gx := w * 0.5 - 2.5   # east gateway centre (x)
+	var gw := 6.0             # its opening
+	var dx := w * 0.25        # side doorways (x)
 	for side in [-1.0, 1.0]:
-		k.dome(3.4, Vector3(-w * 0.5 + 6.0, 12.9, side * d * 0.24), "white")
-		k.minaret(Vector3(-w * 0.5 + 6.0, 0.9, side * (d * 0.4 + 2.2)), 30.0, 2.0, "red", "gold")
-	k.box(Vector3(0.8, 4.0, d), Vector3(w * 0.5, 2.9, 0), "red") # low east screen wall
+		var z: float = side * (d * 0.5 - 0.5)
+		for span in [Vector2(-w * 0.5 + 1.0, dx - 2.2), Vector2(dx + 2.2, w * 0.5 - 1.0)]:
+			var L: float = span.y - span.x
+			var cx: float = (span.x + span.y) * 0.5
+			k.box(Vector3(L, wh, 0.9), Vector3(cx, top + wh * 0.5, z), "red")
+			k.box(Vector3(L + 0.3, 0.3, 1.3), Vector3(cx, top + wh + 0.15, z), "cream", false)
+			k.arcade(Vector3(cx, top, z - side * 0.45), PI if side > 0.0 else 0.0, L - 2.0, maxi(1, int(L / 3.6)), 0.0, 1.6, 2.4)
+		for px in [-1.0, 1.0]: # doorway piers + hood
+			k.box(Vector3(0.8, wh + 1.2, 1.4), Vector3(dx + px * 2.2, top + (wh + 1.2) * 0.5, z), "red")
+		k.box(Vector3(5.2, 0.9, 1.4), Vector3(dx, top + wh + 0.75, z), "red", false)
+		k.box(Vector3(5.6, 0.25, 2.0), Vector3(dx, top + wh + 1.3, z), "cream", false)
+		var e0 := gw * 0.5 + 3.0
+		var seg := d * 0.5 - 1.0 - e0
+		k.box(Vector3(0.9, wh, seg), Vector3(w * 0.5 - 0.5, top + wh * 0.5, side * (e0 + seg * 0.5)), "red")
+		k.box(Vector3(1.3, 0.3, seg + 0.3), Vector3(w * 0.5 - 0.5, top + wh + 0.15, side * (e0 + seg * 0.5)), "cream", false)
+	# East gateway over the stair: two piers, a lintel, chhatris and a dome.
+	var gh := 7.0
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(5.0, gh + 2.6, 3.0), Vector3(gx, top + (gh + 2.6) * 0.5, side * (gw * 0.5 + 1.5)), "red")
+		k.arch(Vector3(gx + 2.5, top + 1.0, side * (gw * 0.5 + 1.5)), 1.4, 4.0, PI * 0.5)       # niches
+		k.chhatri(Vector3(gx, top + gh + 2.9, side * (gw * 0.5 + 1.5)), 1.1, "cream", "white")
+		k.cyl(0.35, 0.45, gh + 3.6, Vector3(gx + 2.6, top + (gh + 3.6) * 0.5, side * (gw * 0.5 + 2.9)), "cream", 8) # corner turrets
+		k.finial(Vector3(gx + 2.6, top + gh + 3.6, side * (gw * 0.5 + 2.9)), 1.2)
+	k.box(Vector3(5.0, 2.6, gw + 0.2), Vector3(gx, top + gh + 1.3, 0), "red")
+	k.box(Vector3(5.2, 0.25, gw + 0.4), Vector3(gx, top + gh - 0.12, 0), "cream", false)
+	k.box(Vector3(5.6, 0.35, gw + 6.8), Vector3(gx, top + gh + 2.6, 0), "cream", false)
+	k.dome(2.2, Vector3(gx, top + gh + 2.8, 0), "white", 1.3)
+	k.finial(Vector3(gx, top + gh + 2.8 + 2.9, 0), 1.6)
+	# Prayer hall on the west.
+	var hd := 14.0
+	var hl := minf(d * 0.78, d - 4.0)
+	var hx := -w * 0.5 + hd * 0.5 + 0.6
+	var hh := 10.0
+	k.box(Vector3(hd, hh, hl), Vector3(hx, top + hh * 0.5, 0), "red")
+	k.box(Vector3(hd + 0.8, 0.45, hl + 0.8), Vector3(hx, top + hh, 0), "cream", false)
+	k.box(Vector3(hd + 0.3, 0.3, hl + 0.3), Vector3(hx, top + 5.0, 0), "cream", false)
+	var fx := hx + hd * 0.5
+	k.arcade(Vector3(fx, top, 0), PI * 0.5, hl - 4.0, 7, 0.0, 3.0, 6.4)
+	for i in int(hl / 1.6): # kangura battlements along the front
+		k.box(Vector3(0.4, 0.7, 0.8), Vector3(fx - 0.1, top + hh + 0.8, -hl * 0.5 + 0.8 + float(i) * 1.6), "cream", false)
+	k.box(Vector3(1.4, hh + 4.0, 10.0), Vector3(fx + 0.5, top + (hh + 4.0) * 0.5, 0), "red")   # pishtaq
+	k.box(Vector3(1.8, 0.5, 10.6), Vector3(fx + 0.5, top + hh + 4.0, 0), "cream", false)
+	k.box(Vector3(0.12, hh + 2.6, 7.6), Vector3(fx + 1.2, top + (hh + 2.6) * 0.5, 0), "cream", false) # frame
+	k.arch(Vector3(fx + 1.27, top, 0), 6.0, 11.0, PI * 0.5)
+	for side in [-1.0, 1.0]:
+		k.chhatri(Vector3(fx + 0.5, top + hh + 4.25, side * 4.2), 0.8, "cream", "gold")
+	k.cyl(5.0, 5.2, 2.6, Vector3(hx, top + hh + 1.3, 0), "red", 20)
+	k.cyl(5.5, 5.5, 0.35, Vector3(hx, top + hh + 2.6, 0), "cream", 20)
+	k.dome(5.4, Vector3(hx, top + hh + 2.6, 0), "white", 1.3)
+	k.finial(Vector3(hx, top + hh + 2.6 + 7.0, 0), 3.0)
+	for side in [-1.0, 1.0]:
+		var dz: float = side * hl * 0.31
+		k.cyl(3.4, 3.6, 1.8, Vector3(hx, top + hh + 0.9, dz), "red", 16)
+		k.dome(3.7, Vector3(hx, top + hh + 1.8, dz), "white", 1.3)
+		k.finial(Vector3(hx, top + hh + 1.8 + 4.8, dz), 2.2)
+	# Two squat octagonal minarets with gold spikes at the hall's front corners.
+	for side in [-1.0, 1.0]:
+		var mp := Vector3(fx + 1.4, top, side * (hl * 0.5 + 1.6))
+		var mh := 20.0
+		k.cyl(1.6, 2.1, mh, mp + Vector3(0, mh * 0.5, 0), "red", 8, true)
+		for f in [0.45, 0.78]:
+			k.cyl(2.7, 2.3, 0.6, mp + Vector3(0, mh * f, 0), "cream", 8)
+			k.cyl(2.75, 2.75, 0.7, mp + Vector3(0, mh * f + 0.65, 0), "red", 8)
+		for i in 8: # open kiosk
+			var a := TAU * float(i) / 8.0
+			k.box(Vector3(0.25, 2.4, 0.25), mp + Vector3(cos(a) * 1.4, mh + 1.2, sin(a) * 1.4), "cream", false)
+		k.cyl(2.2, 2.2, 0.35, mp + Vector3(0, mh + 2.55, 0), "cream", 8)
+		k.cyl(0.0, 1.5, 5.5, mp + Vector3(0, mh + 2.7 + 2.75, 0), "gold", 8)  # the gold spike
+		k.sphere(0.35, mp + Vector3(0, mh + 2.7 + 5.7, 0), "gold", 1.0, 8)
+	# Ablution tank in the courtyard.
+	var tx := (fx + gx) * 0.5
+	k.box(Vector3(9.0, 0.55, 6.5), Vector3(tx, top + 0.27, 0), "marble")
+	k.box(Vector3(8.0, 0.06, 5.5), Vector3(tx, top + 0.57, 0), "water", false)
+
+# Row of shop bays along a plinth wall (outward rotation ry, centre `face` at
+# ground level): dark openings, some with rolling shutters down, coloured cloth
+# awnings and stone pilasters. Leaves a 2*gap metre opening in the middle.
+static func _shop_bays(k: Kit, face: Vector3, ry: float, length: float, gap: float, ph: float) -> void:
+	var b := Basis(Vector3.UP, ry)
+	var along := b * Vector3(1, 0, 0)
+	var bay := 3.4
+	var n := int((length - 1.0) / bay)
+	var cloth := ["cloth_red", "cloth_blue", "cloth_yellow", "cloth_green", "cloth_orange"]
+	for i in n:
+		var t := (float(i) + 0.5) * bay - float(n) * bay * 0.5
+		if absf(t) < gap + bay * 0.5 - 0.2:
+			continue
+		var c := face + along * t
+		var hv := absi(int(face.x * 7.0 + face.z * 13.0) + i * 31)
+		var op := BoxMesh.new()
+		op.size = Vector3(bay - 0.7, 2.6, 0.1)
+		k.add(op, "shadow", Transform3D(b, c + Vector3(0, 1.3, 0) + b * Vector3(0, 0, 0.06)))
+		if hv % 3 == 0: # shutter down
+			var sh := BoxMesh.new()
+			sh.size = Vector3(bay - 0.8, 2.5, 0.08)
+			k.add(sh, "shutter", Transform3D(b, c + Vector3(0, 1.25, 0) + b * Vector3(0, 0, 0.13)))
+		var aw := BoxMesh.new()
+		aw.size = Vector3(bay - 0.3, 0.06, 1.3)
+		k.add(aw, cloth[hv % cloth.size()], Transform3D(b * Basis(Vector3.RIGHT, 0.32), c + Vector3(0, 2.75, 0) + b * Vector3(0, 0, 0.62)))
+		var pil := BoxMesh.new()
+		pil.size = Vector3(0.45, ph - 0.3, 0.3)
+		k.add(pil, "stone", Transform3D(b, c + along * (bay * 0.5) + Vector3(0, (ph - 0.3) * 0.5, 0) + b * Vector3(0, 0, 0.1)))
+
+# Straight stair down from a raised edge (outward rotation ry; `edge` = top
+# edge centre at ground level), with a hidden ramp collider so characters
+# walk up it smoothly.
+static func _stair(k: Kit, edge: Vector3, ry: float, width: float, rise: float, key: String) -> void:
+	var n := int(ceil(rise / 0.3))
+	var sr := rise / float(n)
+	var tread := 0.6
+	var b := Basis(Vector3.UP, ry)
+	for i in n:
+		var h := rise - float(i) * sr
+		var bm := BoxMesh.new()
+		bm.size = Vector3(width, h, tread)
+		k.add(bm, key, Transform3D(b, edge + b * Vector3(0, h * 0.5, tread * (float(i) + 0.5))))
+	var run := tread * float(n)
+	var rb := b * Basis(Vector3.RIGHT, atan2(rise, run))
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(width, 0.3, sqrt(run * run + rise * rise))
+	k.shapes.append([bs, Transform3D(rb, edge + b * Vector3(0, rise * 0.5, run * 0.5) - rb * Vector3(0, 0.15, 0))])
 
 # Raja Bhoj statue: stepped plinth in the lake, bronze king with raised sword.
 static func _statue(k: Kit) -> void:
