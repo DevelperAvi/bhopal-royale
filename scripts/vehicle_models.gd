@@ -470,12 +470,15 @@ static func wheel_mesh(radius: float, width: float, style: String) -> ArrayMesh:
 		rim_key = "yellow"
 	var face := hw * (0.35 if bike else 0.62)
 	# Rim lip and barrel
-	mb.lathe(rim_key, [Vector2(rr + 0.008, face + 0.012), Vector2(rr - 0.012, face + 0.012), Vector2(rr - 0.022, face - 0.01)], segs)
+	var lip := 0.038 if bike else 0.022 # bikes: a clearly visible rim band
+	mb.lathe(rim_key, [Vector2(rr + 0.008, face + 0.012), Vector2(rr - 0.012, face + 0.012), Vector2(rr - lip, face - 0.01)], segs)
+	if bike: # same band on the far face, so the rim reads from both sides
+		mb.lathe(rim_key, [Vector2(rr - lip, -face + 0.01), Vector2(rr - 0.012, -face - 0.012), Vector2(rr + 0.008, -face - 0.012)], segs)
 	mb.lathe(rim_key, [Vector2(rr - 0.012, -face - 0.01), Vector2(rr - 0.012, face - 0.01)], segs) # barrel (inside)
 	# Deep dark dish behind the spokes
 	mb.lathe("gloss", [Vector2(rr - 0.012, -face * 0.6), Vector2(0.0, -face * 0.6)], segs)
 	# Brake disc (behind the spokes on cars, outboard carrier on bikes)
-	var disc_r: float = R * (0.62 if bike else 0.5)
+	var disc_r: float = R * (0.46 if bike else 0.5)
 	if style == "scooter":
 		disc_r = R * 0.5
 	var dx := -face * 0.25 if not bike else face * 0.55
@@ -582,7 +585,7 @@ static func _spec_thar() -> Dictionary:
 		"clr": 0.40, "belt": 1.20, "hood_f": 1.13, "hood_len": 1.12, "ws_run": 0.24, "rear_run": 0.02, "rear_inset": 0.04,
 		"tumble": 0.05, "shoulder_r": 0.05, "nose_taper": 0.03, "tail_taper": 0.02, "arch_extra": 0.07, "flare": 0.11,
 		"roof_key": "gloss", "pillar_key": "gloss", "spare": true, "step": true, "hardtop": true,
-		"seat_y": 0.98, "wheel_style": "offroad", "front": "thar", "rear": "thar"}, true)
+		"square_arch": true, "nose_drop": 0.04, "seat_y": 0.98, "wheel_style": "offroad", "front": "thar", "rear": "thar"}, true)
 	return s
 
 static func _spec_scorpio() -> Dictionary:
@@ -590,14 +593,14 @@ static func _spec_scorpio() -> Dictionary:
 	s.merge({"L": 4.66, "W": 1.92, "H": 1.87, "wb": 2.75, "track": 1.62, "R": 0.38, "tw": 0.26, "fo": 0.86,
 		"clr": 0.34, "belt": 1.17, "hood_f": 1.09, "hood_len": 1.28, "ws_run": 0.56, "rear_run": 0.10, "rear_inset": 0.12,
 		"tumble": 0.10, "shoulder_r": 0.07, "nose_taper": 0.06, "rails": true, "flare": 0.07,
-		"roof_key": "paint", "pillar_key": "gloss", "seat_y": 0.95, "wheel_style": "car_twin", "front": "scorpio", "rear": "scorpio"}, true)
+		"roof_key": "paint", "pillar_key": "gloss", "kink": true, "dlo_chrome": true, "belt_rise": 0.03, "nose_drop": 0.06, "seat_y": 0.95, "wheel_style": "car_twin", "front": "scorpio", "rear": "scorpio"}, true)
 	return s
 
 static func _spec_harrier() -> Dictionary:
 	var s := _base_spec()
 	s.merge({"L": 4.60, "W": 1.89, "H": 1.71, "wb": 2.74, "track": 1.60, "R": 0.37, "fo": 0.90,
 		"clr": 0.31, "belt": 1.08, "hood_f": 1.00, "hood_len": 1.24, "ws_run": 0.74, "rear_run": 0.40, "rear_inset": 0.22,
-		"tumble": 0.15, "shoulder_r": 0.11, "roof_key": "gloss", "pillar_key": "gloss",
+		"tumble": 0.15, "shoulder_r": 0.11, "roof_key": "gloss", "pillar_key": "gloss", "roof_drop": 0.09, "belt_rise": 0.10, "crease2": true,
 		"seat_y": 0.78, "wheel_style": "car_twin", "front": "harrier", "rear": "harrier"}, true)
 	return s
 
@@ -605,7 +608,7 @@ static func _spec_safari() -> Dictionary:
 	var s := _base_spec()
 	s.merge({"L": 4.67, "W": 1.89, "H": 1.79, "wb": 2.74, "track": 1.60, "R": 0.37, "fo": 0.88,
 		"clr": 0.31, "belt": 1.10, "hood_f": 1.02, "hood_len": 1.24, "ws_run": 0.72, "rear_run": 0.14, "rear_inset": 0.10,
-		"roof_step": 0.05, "tumble": 0.12, "shoulder_r": 0.10, "rails": true, "roof_key": "gloss", "pillar_key": "gloss",
+		"roof_step": 0.05, "tumble": 0.12, "shoulder_r": 0.10, "rails": true, "roof_key": "gloss", "pillar_key": "gloss", "kink": true, "dlo_chrome": true, "belt_rise": 0.04,
 		"seat_y": 0.80, "wheel_style": "car5", "front": "safari", "rear": "safari"}, true)
 	return s
 
@@ -614,7 +617,7 @@ static func _spec_nexon() -> Dictionary:
 	s.merge({"L": 3.99, "W": 1.80, "H": 1.62, "wb": 2.50, "track": 1.54, "R": 0.33, "tw": 0.22, "fo": 0.74,
 		"clr": 0.29, "belt": 0.98, "hood_f": 0.92, "hood_len": 1.02, "ws_run": 0.70, "rear_run": 0.52, "rear_inset": 0.30,
 		"tumble": 0.15, "shoulder_r": 0.12, "nose_taper": 0.12, "tail_taper": 0.08, "flare": 0.05,
-		"roof_key": "accent", "pillar_key": "gloss", "seat_y": 0.66, "wheel_style": "car5", "front": "nexon", "rear": "nexon"}, true)
+		"roof_key": "accent", "pillar_key": "gloss", "roof_drop": 0.10, "belt_rise": 0.13, "crease2": true, "seat_y": 0.66, "wheel_style": "car5", "front": "nexon", "rear": "nexon"}, true)
 	return s
 
 # ---------------------------------------------------------------------
@@ -641,10 +644,34 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 	z_rb = maxf(z_rt - float(s["rear_run"]), -hl + 0.03)
 	var roof: float = H - 0.05
 	var step: float = s["roof_step"]
+	var drop: float = s.get("roof_drop", 0.0)        # roof falls toward the tail
+	var rise: float = s.get("belt_rise", 0.0)        # window line rises toward the tail
+	var nose_drop: float = s.get("nose_drop", 0.12)  # bonnet falls to the nose
+	var square: bool = s.get("square_arch", false)
+	var zst := lerpf(z_wt, z_rt, 0.45)               # roof step position
+	var zb2 := lerpf(z_wt, z_rt, 0.30 if s["hardtop"] else 0.36)  # B-pillar
+	var belt_at := func(z: float) -> float:
+		return belt + rise * smoothstep(zb2, -hl + 0.3, z)
+	var roof_at := func(z: float) -> float:
+		var r := roof - (step if z > zst else 0.0)
+		if drop > 0.0:
+			r -= drop * pow(clampf((z_wt - z) / maxf(z_wt - z_rt, 0.1), 0.0, 1.0), 1.6)
+		return r
+	# Wheel-arch opening: round, or the 4x4's squared-off trapezoid.
+	var arch_y := func(dz: float) -> float:
+		var a := absf(dz)
+		if a >= ra:
+			return -1.0
+		if square:
+			return lerpf(R - 0.02, R + ra * 0.9, clampf((ra - a) / (ra * 0.42), 0.0, 1.0))
+		return R + sqrt(ra * ra - dz * dz)
 
 	# ---- lower body (bumper to bumper, with wheel arches cut out) ----
-	var top_keys := [[-hl, belt - 0.16], [-hl + 0.10, belt - 0.02], [-hl + 0.25, belt], [z_wb, belt],
-		[lerpf(z_wb, hl, 0.6), lerpf(belt, hood_f, 0.75)], [hl - 0.10, hood_f], [hl, hood_f - 0.12]]
+	var top_keys := [[-hl, float(belt_at.call(-hl + 0.25)) - 0.16], [-hl + 0.10, float(belt_at.call(-hl + 0.25)) - 0.02]]
+	for i in 7:
+		var zk := lerpf(-hl + 0.25, z_wb, float(i) / 6.0)
+		top_keys.append([zk, belt_at.call(zk)])
+	top_keys.append_array([[lerpf(z_wb, hl, 0.6), lerpf(belt, hood_f, 0.75)], [hl - 0.10, hood_f], [hl, hood_f - nose_drop]])
 	var bot_keys := [[-hl, clr + 0.12], [-hl + 0.22, clr], [hl - 0.28, clr], [hl, clr + 0.14]]
 	var w_keys := [[-hl, hw - float(s["tail_taper"]) - 0.04], [-hl + 0.18, hw - 0.01], [hl - 0.35, hw],
 		[hl - 0.08, hw - float(s["nose_taper"]) * 0.7], [hl, hw - float(s["nose_taper"]) - 0.04]]
@@ -652,7 +679,7 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 	var zz := -hl
 	while zz < hl:
 		zs.append(zz)
-		zz += 0.14
+		zz += 0.12
 	zs.append(hl)
 	for k in [top_keys, bot_keys, w_keys]:
 		for kk in k:
@@ -661,6 +688,8 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 		for i in 17:
 			var t := -PI * 0.5 + PI * float(i) / 16.0
 			zs.append(wz + ra * sin(t) * 0.999)
+		for c in [-0.58, 0.58]:
+			zs.append(wz + ra * c)
 		zs.append(wz - ra - 0.004)
 		zs.append(wz + ra + 0.004)
 	zs.sort()
@@ -673,9 +702,7 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 		last = zf_
 		var y0 := VehicleModels.pl(bot_keys, zf_)
 		for wz in [zf, zr]:
-			var dz: float = zf_ - wz
-			if absf(dz) < ra:
-				y0 = maxf(y0, R + sqrt(ra * ra - dz * dz))
+			y0 = maxf(y0, float(arch_y.call(zf_ - wz)))
 		var y1 := VehicleModels.pl(top_keys, zf_)
 		var w := VehicleModels.pl(w_keys, zf_)
 		var end_r: float = 0.14 if (zf_ > hl - 0.12 or zf_ < -hl + 0.12) else float(s["shoulder_r"])
@@ -685,22 +712,24 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 	# ---- greenhouse (glass) ----
 	var gw := hw - 0.07
 	var gt := gw - float(s["tumble"])
-	var roof_at := func(z: float) -> float:
-		return roof - (step if z > lerpf(z_wt, z_rt, 0.45) else 0.0)
+	var gs := func(z: float, y1: float, wb_: float, wt_: float, r: float) -> Array:
+		return [z, float(belt_at.call(z)) - 0.02, y1, wb_, wt_, r, 0.01]
 	var gsecs: Array = []
-	gsecs.append([z_rb, belt - 0.02, belt + 0.01, gw - 0.02, gw - 0.04, 0.01, 0.01])
+	gsecs.append(gs.call(z_rb, float(belt_at.call(z_rb)) + 0.01, gw - 0.02, gw - 0.04, 0.01))
 	if z_rt - z_rb > 0.04:
-		gsecs.append([lerpf(z_rb, z_rt, 0.5), belt - 0.02, lerpf(belt, roof_at.call(z_rt), 0.62), gw, lerpf(gw, gt, 0.6), 0.08, 0.01])
-	gsecs.append([z_rt, belt - 0.02, roof_at.call(z_rt), gw, gt, 0.12, 0.01])
-	gsecs.append([lerpf(z_rt, z_wt, 0.5), belt - 0.02, roof_at.call(lerpf(z_rt, z_wt, 0.5)) + 0.015, gw, gt, 0.12, 0.01])
-	gsecs.append([z_wt, belt - 0.02, roof_at.call(z_wt), gw, gt, 0.12, 0.01])
-	gsecs.append([lerpf(z_wt, z_wb, 0.5), belt - 0.02, lerpf(roof_at.call(z_wt), belt, 0.5) + 0.02, gw, lerpf(gt, gw, 0.5), 0.08, 0.01])
-	gsecs.append([z_wb, belt - 0.02, belt + 0.01, gw - 0.02, gw - 0.04, 0.01, 0.01])
-	if step > 0.0: # stepped roof: split the flat at the step
-		var zst := lerpf(z_wt, z_rt, 0.45)
-		gsecs.insert(3, [zst - 0.03, belt - 0.02, roof, gw, gt, 0.12, 0.01])
-		gsecs.insert(4, [zst + 0.03, belt - 0.02, roof - step, gw, gt, 0.12, 0.01])
-		gsecs.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+		var zm := lerpf(z_rb, z_rt, 0.5)
+		gsecs.append(gs.call(zm, lerpf(float(belt_at.call(zm)), float(roof_at.call(z_rt)), 0.62), gw, lerpf(gw, gt, 0.6), 0.08))
+	for i in 7: # roof span, sampled so the falling / stepped roofline follows
+		var zr_ := lerpf(z_rt, z_wt, float(i) / 6.0)
+		if step > 0.0 and absf(zr_ - zst) < 0.04:
+			continue
+		gsecs.append(gs.call(zr_, float(roof_at.call(zr_)) + (0.012 if i > 0 and i < 6 else 0.0), gw, gt, 0.12))
+	if step > 0.0:
+		gsecs.append(gs.call(zst - 0.03, float(roof_at.call(zst - 0.03)), gw, gt, 0.12))
+		gsecs.append(gs.call(zst + 0.03, float(roof_at.call(zst + 0.03)), gw, gt, 0.12))
+	gsecs.append(gs.call(lerpf(z_wt, z_wb, 0.5), lerpf(float(roof_at.call(z_wt)), belt, 0.5) + 0.02, gw, lerpf(gt, gw, 0.5), 0.08))
+	gsecs.append(gs.call(z_wb, belt + 0.01, gw - 0.02, gw - 0.04, 0.01))
+	gsecs.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
 	mb.loft("glass", gsecs)
 
 	# ---- roof panel ----
@@ -708,7 +737,7 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 	var rsecs: Array = []
 	var rz0 := z_rt - 0.03
 	var rz1 := z_wt + 0.03
-	var n_r := 8
+	var n_r := 10
 	for i in n_r + 1:
 		var z := lerpf(rz0, rz1, float(i) / float(n_r))
 		var y := float(roof_at.call(z)) + (0.018 * sin(PI * float(i) / float(n_r)))
@@ -719,27 +748,49 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 			rsecs.append([z, y - 0.035, y + 0.03, wr, wr - 0.03, 0.05, 0.01])
 	mb.loft(rk, rsecs)
 
-	# ---- pillars (just outside the glass) ----
+	# ---- pillars, window frames, trim (just outside the glass) ----
 	var pk: String = s["pillar_key"]
-	var side_x := func(y: float) -> float:
-		return lerpf(gw, gt, clampf((y - belt) / maxf(roof - belt, 0.1), 0.0, 1.0)) + 0.008
+	var side_x := func(y: float, z: float) -> float:
+		var b := float(belt_at.call(z))
+		return lerpf(gw, gt, clampf((y - b) / maxf(roof - b, 0.1), 0.0, 1.0)) + 0.008
+	var pt := func(sx: float, z: float, top: bool) -> Vector3:
+		var y: float = float(roof_at.call(z)) if top else float(belt_at.call(z))
+		return Vector3(sx * float(side_x.call(y, z)), y, z)
+	var zc := lerpf(z_wt, z_rt, 0.72)
+	var dlo_key := "chrome" if s.get("dlo_chrome", false) else pk
 	for sx in [-1.0, 1.0]:
-		# A
-		mb.bar(pk, Vector3(sx * side_x.call(belt), belt, z_wb + 0.02), Vector3(sx * side_x.call(roof), roof_at.call(z_wt), z_wt), 0.09, 0.03)
-		# B
-		var zb := lerpf(z_wt, z_rt, 0.30 if s["hardtop"] else 0.36)
-		mb.bar(pk, Vector3(sx * side_x.call(belt), belt, zb), Vector3(sx * side_x.call(roof), roof_at.call(zb), zb), 0.11, 0.025)
-		# C / D
-		var zc := lerpf(z_wt, z_rt, 0.72)
+		mb.bar(pk, pt.call(sx, z_wb + 0.02, false), pt.call(sx, z_wt, true), 0.09, 0.03)          # A
+		mb.bar(pk, pt.call(sx, zb2, false), pt.call(sx, zb2, true), 0.13, 0.025)                  # B
 		if L > 4.3:
-			mb.bar(pk, Vector3(sx * side_x.call(belt), belt, zc), Vector3(sx * side_x.call(roof), roof_at.call(zc), zc), 0.10, 0.025)
-		var top_r := Vector3(sx * side_x.call(roof), roof_at.call(z_rt), z_rt + 0.02)
-		mb.bar(pk, Vector3(sx * side_x.call(belt), belt, z_rb + 0.03), top_r, 0.16 if float(s["rear_run"]) > 0.2 else 0.12, 0.028)
-		# Window bottom trim (chrome on SUVs, black on the 4x4)
-		mb.box("chrome" if not s["hardtop"] else "gloss", Vector3(0.012, 0.018, z_wb - z_rb - 0.1), Vector3(sx * (gw + 0.012), belt + 0.005, (z_wb + z_rb) * 0.5))
+			mb.bar(pk, pt.call(sx, zc, false), pt.call(sx, zc, true), 0.10, 0.025)                # C
+		mb.bar(pk, pt.call(sx, z_rb + 0.03, false), pt.call(sx, z_rt + 0.02, true), 0.16 if float(s["rear_run"]) > 0.2 else 0.12, 0.028)  # D
+		# Window frame along the roof edge (chrome on some SUVs)
+		var n_f := 4
+		for i in n_f:
+			var za := lerpf(z_wt, z_rt, float(i) / n_f)
+			var zb_ := lerpf(z_wt, z_rt, float(i + 1) / n_f)
+			mb.bar(dlo_key, pt.call(sx, za, true) + Vector3(sx * 0.004, -0.015, 0), pt.call(sx, zb_, true) + Vector3(sx * 0.004, -0.015, 0), 0.03, 0.012, Vector3(sx, 0, 0))
+		# Window bottom trim, following the rising waistline
+		var wl_key := "chrome" if not s["hardtop"] else "gloss"
+		mb.bar(wl_key, Vector3(sx * (gw + 0.012), float(belt_at.call(z_wb)) + 0.005, z_wb - 0.05), Vector3(sx * (gw + 0.012), float(belt_at.call(zb2)) + 0.005, zb2), 0.018, 0.012, Vector3(sx, 0, 0))
+		mb.bar(wl_key, Vector3(sx * (gw + 0.012), float(belt_at.call(zb2)) + 0.005, zb2), Vector3(sx * (gw + 0.012), float(belt_at.call(z_rb + 0.05)) + 0.005, z_rb + 0.05), 0.018, 0.012, Vector3(sx, 0, 0))
+		if s.get("kink", false):
+			# Chrome sweep rising up the rear quarter glass
+			var zk0 := lerpf(zc, z_rt, 0.35)
+			var k0 := Vector3(sx * (gw + 0.014), float(belt_at.call(zk0)) + 0.005, zk0)
+			var k1 := Vector3(sx * (gt + 0.045), float(roof_at.call(z_rt)) - 0.10, z_rt + 0.10)
+			mb.bar("chrome", k0, k1, 0.028, 0.014, Vector3(sx, 0, 0))
+		# Shoulder crease along the body side (catches the light) + lower door scallop
+		var cz := [hl - 0.40, zb2, -hl + 0.30]
+		for i in 2:
+			var za: float = cz[i]
+			var zb_: float = cz[i + 1]
+			mb.bar("paint", Vector3(sx * (hw + 0.002), float(belt_at.call(za)) - 0.13, za), Vector3(sx * (hw + 0.002), float(belt_at.call(zb_)) - 0.13, zb_), 0.026, 0.012, Vector3(sx, 0, 0))
+		if s.get("crease2", false):
+			mb.bar("paint", Vector3(sx * (hw + 0.004), clr + 0.26, zf - ra - 0.1), Vector3(sx * (hw + 0.004), clr + 0.36, zr + ra + 0.1), 0.03, 0.014, Vector3(sx, 0, 0))
 		if s["hardtop"]:
 			# Hard-top side panel over the rear quarter (only a small window)
-			mb.box("gloss", Vector3(0.025, roof - belt - 0.06, (zb - 0.08) - (z_rb + 0.02)), Vector3(sx * side_x.call((roof + belt) * 0.5), (roof + belt) * 0.5 - 0.01, ((zb - 0.08) + (z_rb + 0.02)) * 0.5), Vector3(0, 0, sx * rad_to_deg(atan2(gw - gt, roof - belt))))
+			mb.box("gloss", Vector3(0.025, roof - belt - 0.06, (zb2 - 0.08) - (z_rb + 0.02)), Vector3(sx * float(side_x.call((roof + belt) * 0.5, zb2)), (roof + belt) * 0.5 - 0.01, ((zb2 - 0.08) + (z_rb + 0.02)) * 0.5), Vector3(0, 0, sx * rad_to_deg(atan2(gw - gt, roof - belt))))
 	# Windshield cowl + wipers
 	mb.box("gloss", Vector3(gw * 2.0 - 0.05, 0.03, 0.12), Vector3(0, belt + 0.01, z_wb + 0.02))
 	for wx in [-0.32, 0.22]:
@@ -752,9 +803,25 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 			var old := mb.xf
 			mb.xf = old * Transform3D(Basis.from_scale(Vector3(sx, 1, 1)), Vector3.ZERO)
 			var x_out := hw + fl * 0.45
-			var prof := [Vector2(ra + fl, hw - 0.06), Vector2(ra + fl, x_out), Vector2(ra + 0.01, x_out + 0.005),
-				Vector2(ra, x_out - 0.02), Vector2(ra, hw - 0.42), Vector2(0.02, hw - 0.42)]
-			mb.lathe("black", prof, 16, Vector3(0, R, wz), deg_to_rad(-96.0), deg_to_rad(96.0))
+			if square:
+				# Liner only; the squared flare is built from flat segments below.
+				mb.lathe("black", [Vector2(ra, hw - 0.02), Vector2(ra, hw - 0.42), Vector2(0.02, hw - 0.42)], 16, Vector3(0, R, wz), deg_to_rad(-96.0), deg_to_rad(96.0))
+				var path := [Vector2(wz - ra - 0.01, R - 0.06), Vector2(wz - ra * 0.58, R + ra * 0.9), Vector2(wz + ra * 0.58, R + ra * 0.9), Vector2(wz + ra + 0.01, R - 0.06)]
+				var cen := Vector2(wz, R)
+				for i in 3:
+					var a: Vector2 = path[i]
+					var b: Vector2 = path[i + 1]
+					var d := (b - a).normalized()
+					var n := Vector2(-d.y, d.x)
+					if n.dot((a + b) * 0.5 - cen) < 0.0:
+						n = -n
+					var a2 := a - d * 0.03 + n * fl * 0.5
+					var b2 := b + d * 0.03 + n * fl * 0.5
+					mb.bar("black", Vector3(x_out - 0.02, a2.y, a2.x), Vector3(x_out - 0.02, b2.y, b2.x), fl, 0.07, Vector3.RIGHT)
+			else:
+				var prof := [Vector2(ra + fl, hw - 0.06), Vector2(ra + fl, x_out), Vector2(ra + 0.01, x_out + 0.005),
+					Vector2(ra, x_out - 0.02), Vector2(ra, hw - 0.42), Vector2(0.02, hw - 0.42)]
+				mb.lathe("black", prof, 16, Vector3(0, R, wz), deg_to_rad(-96.0), deg_to_rad(96.0))
 			mb.xf = old
 	# Lower body cladding strip + sills
 	for sx in [-1.0, 1.0]:
@@ -768,7 +835,6 @@ static func _car(mb: MB, s: Dictionary) -> Dictionary:
 
 	# ---- doors: shut lines, handles, mirrors ----
 	var zd_f := z_wb - 0.02
-	var zb2 := lerpf(z_wt, z_rt, 0.30 if s["hardtop"] else 0.36)
 	var zd_r := lerpf(z_wt, z_rt, 0.72) if L > 4.3 else zb2
 	for sx in [-1.0, 1.0]:
 		var xs: float = sx * (hw + 0.003)
@@ -1237,7 +1303,7 @@ static func _bike(mb: MB, id: String) -> Dictionary:
 				fr.append([z, y0, y1, w, w * 0.72, 0.07, 0.06])
 			mb.loft("paint", fr)
 			mb.rbox("gloss", Vector3(0.34, 0.12, 0.50), 0.05, Vector3(0, 0.27, 0.12)) # belly pan
-			mb.bar("glass", Vector3(0, 0.94, 0.66), Vector3(0, 1.10, 0.50), 0.26, 0.01, Vector3.RIGHT)
+			mb.bar("glass", Vector3(0, 0.94, 0.66), Vector3(0, 1.10, 0.50), 0.26, 0.01, Vector3.FORWARD)
 			mb.bar("gloss", Vector3(0, 0.90, 0.80), Vector3(0, 0.96, 0.62), 0.08, 0.012, Vector3.RIGHT) # nose spine
 			for sx in [-1.0, 1.0]:
 				# Twin projectors set into the nose, LED blades sweeping back
@@ -1255,7 +1321,7 @@ static func _bike(mb: MB, id: String) -> Dictionary:
 			mb.rbox("paint", Vector3(0.36, 0.30, 0.16), 0.08, head + Vector3(0, -0.02, 0.10), Vector3(-20, 0, 0))
 			mb.rbox("gloss", Vector3(0.26, 0.16, 0.04), 0.06, head + Vector3(0, 0.0, 0.18), Vector3(-20, 0, 0))
 			mb.disc_z("lamp", 0.08, 0.02, head + Vector3(0, 0.0, 0.20), 18)
-			mb.bar("glass", head + Vector3(0, 0.1, 0.14), head + Vector3(0, 0.26, 0.07), 0.24, 0.008)
+			mb.bar("glass", head + Vector3(0, 0.1, 0.14), head + Vector3(0, 0.26, 0.07), 0.24, 0.008, Vector3.FORWARD)
 			for sx in [-1.0, 1.0]:
 				mb.rbox("paint", Vector3(0.05, 0.22, 0.30), 0.04, Vector3(sx * 0.18, 0.78, 0.26), Vector3(0, sx * 12, 0)) # shrouds
 				mb.rbox("amber", Vector3(0.05, 0.03, 0.03), 0.01, head + Vector3(sx * 0.2, -0.02, 0.14))
@@ -1429,7 +1495,7 @@ static func _auto(mb: MB) -> Dictionary:
 		mb.lathe("black", [Vector2(R + 0.09, 0.62), Vector2(R + 0.09, 0.71), Vector2(R + 0.04, 0.71), Vector2(R + 0.04, 0.45)], 12, Vector3(0, R, zr), deg_to_rad(-90.0), deg_to_rad(90.0))
 		mb.xf = o
 	# Windshield with black frame + wiper
-	mb.bar("glass", Vector3(0, 1.06, 0.48), Vector3(0, 1.58, 0.36), 0.96, 0.01)
+	mb.bar("glass", Vector3(0, 1.06, 0.48), Vector3(0, 1.58, 0.36), 0.96, 0.01, Vector3.FORWARD)
 	for sx in [-1.0, 1.0]:
 		mb.bar("gloss", Vector3(sx * 0.49, 1.04, 0.49), Vector3(sx * 0.49, 1.62, 0.35), 0.04, 0.04)
 	mb.bar("gloss", Vector3(-0.49, 1.62, 0.35), Vector3(0.49, 1.62, 0.35), 0.05, 0.04, Vector3.UP)
