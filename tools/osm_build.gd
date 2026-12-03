@@ -737,6 +737,7 @@ const STREET_DETAIL_RECTS := [
 	Rect2(-160.0, 290.0, 570.0, 370.0),  # zone 6: royal quadrangle
 	Rect2(-650.0, -650.0, 500.0, 500.0), # zone 1: Taj-ul-Masajid + talabs
 	Rect2(410.0, -60.0, 240.0, 460.0),  # zone 5: Chowk bazaar (Jama Masjid, Azad Market, Ibrahimpura)
+	Rect2(-650.0, 150.0, 490.0, 500.0), # zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 ]
 # Bazaar cores: cloth canopies over the lanes, kerbside stalls, more handcarts.
 const BAZAAR_RECTS := [
@@ -746,6 +747,7 @@ const STREET_CELL := 65.0 # small groups so street props cull tightly (~140 m)
 const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85, 0.42, 0.12), Color(0.72, 0.16, 0.14), Color(0.90, 0.75, 0.20), Color(0.55, 0.25, 0.55)]
 const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
 const BIKE_COLS := [Color(0.08, 0.08, 0.09), Color(0.70, 0.10, 0.10), Color(0.15, 0.25, 0.60), Color(0.62, 0.62, 0.64)]
+const RAIL_COL := Color(0.88, 0.88, 0.85)
 
 const CANOPY_COLS := [Color(0.80, 0.16, 0.14), Color(0.95, 0.55, 0.12), Color(0.92, 0.80, 0.25), Color(0.18, 0.40, 0.72), Color(0.86, 0.84, 0.78), Color(0.16, 0.52, 0.34), Color(0.70, 0.20, 0.50)]
 
@@ -811,6 +813,8 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		return false
 	# --- Stone embankments + lakeside walk round the talabs ---
 	var shore := 0
+	var shore_run := 0.0 # metres of walk laid so far (spaces posts + lamps)
+	var lamps := 0
 	for wp in water:
 		var wpoly: PackedVector2Array = wp
 		for i in wpoly.size():
@@ -830,6 +834,23 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 			put.call("box", Vector3(mid.x, 0.22, mid.y), yaw, 0.0, Vector3(L + 0.35, 0.44, 0.45), Color(0.66, 0.60, 0.52))
 			var wk := mid + nrm * 1.45
 			put.call("box", Vector3(wk.x, 0.04, wk.y), yaw, 0.0, Vector3(L + 0.35, 0.08, 2.5), Color(0.74, 0.70, 0.63))
+			# White railing on the embankment, ornamental lamps along the walk.
+			var rl := mid + nrm * 0.05
+			for ry in [0.78, 1.12]:
+				put.call("box", Vector3(rl.x, ry, rl.y), yaw, 0.0, Vector3(L, 0.07, 0.07), RAIL_COL)
+			var t := fmod(shore_run, 2.5)
+			while t < L:
+				var pp := a + dvec * t + nrm * 0.05
+				put.call("box", Vector3(pp.x, 0.8, pp.y), yaw, 0.0, Vector3(0.09, 0.72, 0.09), RAIL_COL)
+				t += 2.5
+			var lt := 22.0 - fmod(shore_run, 22.0)
+			while lt < L:
+				var lp := a + dvec * lt + nrm * 2.55
+				if not inside_bld.call(lp):
+					put.call("lamp", Vector3(lp.x, 0.0, lp.y), yaw, 0.0, Vector3.ONE, Color.WHITE)
+					lamps += 1
+				lt += 22.0
+			shore_run += L
 			shore += 1
 	var road_gap := func(p: Vector2) -> float: # distance past the kerb of the nearest road
 		var best := 999.0
@@ -963,7 +984,7 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		node.set_meta("xf", xs)
 		props.add_child(node)
 		node.owner = root
-	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d" % [shops, poles, bikes, carts, shore, canopies, stalls])
+	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d lamps=%d" % [shops, poles, bikes, carts, shore, canopies, stalls, lamps])
 
 func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)

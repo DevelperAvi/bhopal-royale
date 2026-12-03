@@ -220,7 +220,7 @@ static func build_street_props(map_root: Node) -> void:
 	var props := map_root.get_node_or_null("StreetProps")
 	if props == null:
 		return
-	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh()}
+	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh(), "lamp": _promenade_lamp_mesh()}
 	var count := 0
 	for node in props.get_children():
 		if not node.has_meta("xf"):
@@ -309,6 +309,48 @@ static func _bike_mesh() -> ArrayMesh:
 	dark.append_from(fork, 0, Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(0, 0.66, 0.62)))
 	dark.commit(mesh)
 	mesh.surface_set_material(1, _mat(Color(0.06, 0.06, 0.06), 0.6))
+	return mesh
+
+# Ornamental lakeside lamp post: dark iron column on a plinth, a scrolled
+# cross-arm and two glowing lanterns.
+static func _promenade_lamp_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var iron := SurfaceTool.new()
+	iron.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base := BoxMesh.new()
+	base.size = Vector3(0.4, 0.5, 0.4)
+	iron.append_from(base, 0, Transform3D(Basis(), Vector3(0, 0.25, 0)))
+	var col := CylinderMesh.new()
+	col.top_radius = 0.06
+	col.bottom_radius = 0.11
+	col.height = 4.2
+	col.radial_segments = 6
+	col.rings = 1
+	iron.append_from(col, 0, Transform3D(Basis(), Vector3(0, 2.6, 0)))
+	var arm := BoxMesh.new()
+	arm.size = Vector3(1.3, 0.07, 0.07)
+	iron.append_from(arm, 0, Transform3D(Basis(), Vector3(0, 4.45, 0)))
+	var cap := CylinderMesh.new()
+	cap.top_radius = 0.02
+	cap.bottom_radius = 0.2
+	cap.height = 0.22
+	cap.radial_segments = 6
+	cap.rings = 1
+	for x in [-0.62, 0.62]:
+		iron.append_from(cap, 0, Transform3D(Basis(), Vector3(x, 4.62, 0)))
+	iron.commit(mesh)
+	mesh.surface_set_material(0, _mat(Color(0.10, 0.11, 0.10), 0.5, 0.6))
+	var glow := SurfaceTool.new()
+	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var globe := SphereMesh.new()
+	globe.radius = 0.17
+	globe.height = 0.36
+	globe.radial_segments = 8
+	globe.rings = 4
+	for x in [-0.62, 0.62]:
+		glow.append_from(globe, 0, Transform3D(Basis(), Vector3(x, 4.33, 0)))
+	glow.commit(mesh)
+	mesh.surface_set_material(1, _lamp_mat())
 	return mesh
 
 static func _cart_mesh() -> ArrayMesh:
@@ -655,7 +697,9 @@ static func build_landmarks(parent: Node3D) -> void:
 		var basis := Basis(Vector3.UP, float(l["angle"]))
 		var size: Vector2 = l["size"]
 		var kind := String(l["kind"])
-		if kind in FACE_MAIDAN:
+		if kind == "raja_bhoj":
+			basis = Basis(Vector3.UP, atan2(0.4, -1.0)) # faces the shore + VIP Road (north-east)
+		elif kind in FACE_MAIDAN:
 			# Local +Z (the facade) points at the maidan; x = the long side.
 			var to_m := _maidan_centre() - p
 			basis = Basis(Vector3.UP, atan2(to_m.x, to_m.y))
@@ -1155,22 +1199,70 @@ static func _stair(k: Kit, edge: Vector3, ry: float, width: float, rise: float, 
 	bs.size = Vector3(width, 0.3, sqrt(run * run + rise * rise))
 	k.shapes.append([bs, Transform3D(rb, edge + b * Vector3(0, rise * 0.5, run * 0.5) - rb * Vector3(0, 0.15, 0))])
 
-# Raja Bhoj statue: stepped plinth in the lake, bronze king with raised sword.
+# Raja Bhoj statue (2011): a 32 ft (~10 m) figure of the king standing with a
+# sword, raised on a pillar over a round bastion (burj) of the old fort wall
+# at the VIP Road corner of the Upper Lake, floodlit at night. The figure is
+# built from simple solids, so its pose and dress are approximate.
 static func _statue(k: Kit) -> void:
-	k.cyl(6.0, 6.5, 1.4, Vector3(0, 0.7, 0), "stone", 16, true)
-	k.box(Vector3(4.2, 3.0, 4.2), Vector3(0, 2.9, 0), "stone")
-	k.box(Vector3(3.2, 1.6, 3.2), Vector3(0, 5.2, 0), "stone")
-	k.cyl(0.9, 1.1, 3.2, Vector3(0, 7.6, 0), "bronze", 10)     # torso + robes
-	k.dome(0.6, Vector3(0, 9.2, 0), "bronze", 1.6)            # head + crown
-	k.finial(Vector3(0, 10.0, 0), 1.0)
-	var arm := CylinderMesh.new()
-	arm.top_radius = 0.18
-	arm.bottom_radius = 0.22
-	arm.height = 1.8
-	k.add(arm, "bronze", Transform3D(Basis(Vector3(0, 0, 1), -0.5), Vector3(0.9, 8.6, 0)))
-	var sword := BoxMesh.new()
-	sword.size = Vector3(0.12, 2.6, 0.12)
-	k.add(sword, "gold", Transform3D(Basis(Vector3(0, 0, 1), -0.25), Vector3(1.6, 10.4, 0)))
+	# Burj rising from the lake: battered round wall, arrow slits, crenellations.
+	var bt := 4.6                                   # top of the bastion
+	k.cyl(7.2, 8.2, bt + 1.5, Vector3(0, (bt - 1.5) * 0.5, 0), "sandstone", 20, true)
+	k.cyl(7.6, 7.6, 0.35, Vector3(0, bt - 0.1, 0), "stone", 20)
+	for i in 16:
+		var a := TAU * float(i) / 16.0
+		var o := Vector3(cos(a), 0, sin(a))
+		k.box(Vector3(1.2, 0.9, 0.5), o * 7.3 + Vector3(0, bt + 0.45, 0), "sandstone", false, -a + PI * 0.5)
+		if i % 2 == 0:
+			k.box(Vector3(0.35, 1.2, 0.12), o * 7.75 + Vector3(0, 2.2, 0), "shadow", false, -a + PI * 0.5)
+	k.cyl(7.0, 7.0, 0.06, Vector3(0, bt + 0.03, 0), "paving", 20)
+	# Stepped pedestal.
+	k.box(Vector3(6.0, 0.6, 6.0), Vector3(0, bt + 0.3, 0), "stone")
+	k.box(Vector3(5.0, 0.6, 5.0), Vector3(0, bt + 0.9, 0), "stone")
+	var sh := 4.4
+	k.box(Vector3(3.6, sh, 3.6), Vector3(0, bt + 1.2 + sh * 0.5, 0), "red")
+	for f in 4: # inscription panels
+		var ry := float(f) * PI * 0.5
+		k.box(Vector3(2.2, 1.6, 0.06), Vector3(0, bt + 1.2 + sh * 0.55, 0) + Basis(Vector3.UP, ry) * Vector3(0, 0, 1.83), "bronze", false, ry)
+	var top := bt + 1.2 + sh
+	k.box(Vector3(4.2, 0.45, 4.2), Vector3(0, top + 0.22, 0), "cream", false)
+	top += 0.45
+	# Floodlights at the pedestal corners.
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			k.box(Vector3(0.5, 0.35, 0.5), Vector3(cx * 2.7, bt + 1.38, cz * 2.7), "lamp", false)
+	# The king (~10 m), facing the city (+z local is turned by the caller).
+	var b := top
+	for sx in [-1.0, 1.0]: # legs in fitted trousers + feet
+		k.cyl(0.42, 0.52, 3.6, Vector3(sx * 0.55, b + 1.8, 0), "bronze", 10)
+		k.box(Vector3(0.6, 0.35, 1.1), Vector3(sx * 0.55, b + 0.17, 0.2), "bronze", false)
+	k.cyl(1.05, 1.55, 2.4, Vector3(0, b + 3.6, 0), "bronze", 14)        # flared angarkha skirt
+	k.cyl(1.0, 1.1, 0.35, Vector3(0, b + 4.85, 0), "gold", 14)          # waist sash
+	k.cyl(1.25, 0.95, 2.6, Vector3(0, b + 6.2, 0), "bronze", 14)        # chest
+	k.box(Vector3(2.9, 0.7, 1.2), Vector3(0, b + 7.25, 0), "bronze", false)   # shoulders
+	k.cyl(0.32, 0.38, 0.6, Vector3(0, b + 7.8, 0), "bronze", 8)         # neck
+	k.sphere(0.62, Vector3(0, b + 8.45, 0.05), "bronze", 1.15, 12)      # head
+	k.cyl(0.55, 0.66, 0.75, Vector3(0, b + 9.15, 0), "gold", 12)        # crown (mukut)
+	k.cyl(0.0, 0.3, 0.7, Vector3(0, b + 9.85, 0), "gold", 8)
+	var cape := BoxMesh.new()                                         # cape down the back
+	cape.size = Vector3(2.4, 5.4, 0.15)
+	k.add(cape, "bronze", Transform3D(Basis(Vector3.RIGHT, -0.12), Vector3(0, b + 4.9, -0.95)))
+	# Left arm resting on the hip; right arm raised holding the sword aloft.
+	var la := CylinderMesh.new()
+	la.top_radius = 0.28
+	la.bottom_radius = 0.24
+	la.height = 2.6
+	la.radial_segments = 8
+	k.add(la, "bronze", Transform3D(Basis(Vector3(0, 0, 1), 0.35), Vector3(1.75, b + 6.0, 0)))
+	var ra := CylinderMesh.new()
+	ra.top_radius = 0.24
+	ra.bottom_radius = 0.28
+	ra.height = 2.8
+	ra.radial_segments = 8
+	k.add(ra, "bronze", Transform3D(Basis(Vector3(0, 0, 1), 0.45) * Basis(Vector3.RIGHT, 0.25), Vector3(-1.95, b + 8.1, 0.3)))
+	var hand := Vector3(-2.55, b + 9.3, 0.62) # facing +z, the right hand is on -x
+	k.sphere(0.3, hand, "bronze", 1.0, 8)
+	k.box(Vector3(0.9, 0.14, 0.2), hand + Vector3(0, 0.22, 0), "gold", false)   # cross-guard
+	k.box(Vector3(0.16, 3.4, 0.06), hand + Vector3(0, 1.98, 0), "iron", false)  # blade
 
 # Carves the real water outlines out of the navmesh bake, so bots path
 # around the Upper Lake and ponds instead of along the lake floor.
