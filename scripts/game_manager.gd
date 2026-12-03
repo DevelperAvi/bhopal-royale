@@ -276,7 +276,9 @@ func _log_perf(delta: float) -> void:
 	if _perf_log_timer > 0.0:
 		return
 	_perf_log_timer = 2.0
-	print("PERF nav=%.1fms fps=%d proc=%.1fms phys=%.1fms draws=%d prims=%d objs=%d nodes=%d vp=%s scale=%.2f" % [
+	var pl: Node3D = get_tree().get_first_node_in_group("player") as Node3D
+	var pos := pl.global_position if pl else Vector3.INF
+	var line := "PERF nav=%.1fms fps=%d proc=%.1fms phys=%.1fms draws=%d prims=%d objs=%d nodes=%d vp=%s scale=%.2f pos=%.0f,%.0f,%.0f" % [
 		Performance.get_monitor(Performance.TIME_NAVIGATION_PROCESS) * 1000.0,
 		Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
@@ -286,7 +288,17 @@ func _log_perf(delta: float) -> void:
 		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
 		Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
 		str(get_viewport().get_visible_rect().size),
-		get_viewport().scaling_3d_scale])
+		get_viewport().scaling_3d_scale, pos.x, pos.y, pos.z]
+	print(line)
+	# Play-test trace: also kept in a file (logcat on the shared phone can be
+	# cleared or roll over). Only while a player is in the world.
+	if pl:
+		var path := "user://perf_trace.log"
+		var f := FileAccess.open(path, FileAccess.READ_WRITE) if FileAccess.file_exists(path) else FileAccess.open(path, FileAccess.WRITE)
+		if f:
+			f.seek_end()
+			f.store_line("%d %s" % [Time.get_unix_time_from_system(), line])
+			f.close()
 
 func _process(delta: float) -> void:
 	if OS.is_debug_build():
