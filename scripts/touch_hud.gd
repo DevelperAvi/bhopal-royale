@@ -31,7 +31,7 @@ const DEFAULT_LAYOUT := {
 	"med": Vector2(178, -54),
 	"bandage": Vector2(244, -54),
 	"boost": Vector2(310, -54),
-	"slots": Vector2(-189, -66),
+	"slots": Vector2(-222, -66),
 	"map": Vector2(-202, 14),
 	"eye": Vector2(-196, 132)
 }
@@ -127,6 +127,8 @@ var _eye_index: int = -1
 var _eye_last: Vector2 = Vector2.ZERO
 var _throw_card: Button
 var _throw_menu: PanelContainer
+var _heal_card: Button
+var _menu_kind: String = ""
 var _lean_l_btn: Button
 var _lean_r_btn: Button
 var _bag_btn: Button
@@ -454,10 +456,24 @@ func _build() -> void:
 	_slots_row.anchor_right = 0.5
 	_slots_row.anchor_bottom = 1.0
 	_slots_row.position = _pos("slots")
-	_slots_row.size = Vector2(378, 56)
+	_slots_row.size = Vector2(444, 56)
 	_slots_row.add_theme_constant_override("separation", 6)
 	add_child(_slots_row)
 	_register("slots", _slots_row)
+
+	# Heal slot (before the first gun): tap uses the selected item; the
+	# small arrow opens a list to switch medkit / bandage / energy drink.
+	_heal_card = Button.new()
+	_heal_card.text = ""
+	_heal_card.custom_minimum_size = Vector2(60, 52)
+	UITheme.apply_hud_button(_heal_card, UITheme.COL_HEAL, 20, 12)
+	_attach_icon_overlay(_heal_card, "med")
+	_heal_card.pressed.connect(func():
+		if not _edit_mode and player.has_method("use_active_heal"):
+			player.use_active_heal()
+	)
+	_slots_row.add_child(_heal_card)
+	_add_list_chevron(_heal_card, func(): _toggle_item_menu("heal"))
 
 	# Primary weapon slots 0 and 1 -> custom drawn weapon cards
 	for i in range(2):
@@ -487,11 +503,22 @@ func _build() -> void:
 	_throw_card.custom_minimum_size = Vector2(60, 52)
 	UITheme.apply_hud_button(_throw_card, UITheme.COL_THROW, 20, 12)
 	_attach_icon_overlay(_throw_card, "frag")
-	_throw_card.pressed.connect(func():
-		if not _edit_mode:
-			_toggle_throw_menu()
+	_throw_card.button_down.connect(func():
+		if not _edit_mode and player.has_method("start_cook_grenade"):
+			player.start_cook_grenade()
+	)
+	_throw_card.button_up.connect(func():
+		if not _edit_mode and player.has_method("release_cook_grenade"):
+			player.release_cook_grenade()
 	)
 	_slots_row.add_child(_throw_card)
+	_add_list_chevron(_throw_card, func(): _toggle_item_menu("throw"))
+
+	# Grenade / med / bandage / boost now live in the slot row: drop the old
+	# standalone buttons from the layout editor.
+	for old_key in ["grenade", "med", "bandage", "boost"]:
+		_draggables.erase(old_key)
+		_draggable_order.erase(old_key)
 
 	_build_menu_button()
 	_build_edit_overlay()
@@ -737,11 +764,11 @@ func enter_edit_mode() -> void:
 	_scope_btn.visible = true
 	_reload_btn.visible = true
 	_mode_btn.visible = true
-	_bandage_btn.visible = true
-	_grenade_btn.visible = true
+	_bandage_btn.visible = false
+	_grenade_btn.visible = false
 	_use_btn.visible = true
-	_med_btn.visible = true
-	_boost_btn.visible = true
+	_med_btn.visible = false
+	_boost_btn.visible = false
 	_crouch_btn.visible = true
 	_prone_btn.visible = true
 	_sit_btn.visible = true
@@ -1488,7 +1515,7 @@ func sync_hud(p: Node) -> void:
 		var is_auto: bool = p.fire_mode_auto.get(p.current_weapon, true)
 		_set_button_icon(_mode_btn, "mode_auto" if is_auto else "mode_single", -1, is_auto)
 
-	_bandage_btn.visible = (ms == 3)
+	_bandage_btn.visible = false # moved into the heal slot
 	_set_button_icon(_bandage_btn, "bandage", int(p.bandages))
 
 	if _sprint_lock_badge:
@@ -1498,10 +1525,10 @@ func sync_hud(p: Node) -> void:
 			_refresh_sprint_lock_badge()
 
 	if _med_btn:
-		_med_btn.visible = (ms == 3 or ms == 5)
+		_med_btn.visible = false
 		_set_button_icon(_med_btn, "med", int(p.medkits))
 
-	_grenade_btn.visible = (ms == 3)
+	_grenade_btn.visible = false # moved into the throwables slot
 	var active_throw: String = str(p.active_throwable)
 	var throw_icon := "frag"
 	if active_throw.begins_with("smok"):
@@ -1511,11 +1538,12 @@ func sync_hud(p: Node) -> void:
 	throw_icon = _throw_icon(active_throw)
 	_set_button_icon(_grenade_btn, throw_icon, int(p.throwables.get(active_throw, 0)))
 	_sync_throw_card(p)
+	_sync_heal_card(p)
 	if _eye_btn:
 		_eye_btn.visible = (ms == 3)
 
 	if _boost_btn:
-		_boost_btn.visible = (ms == 3)
+		_boost_btn.visible = false
 		var en_c: int = int(p.get("energy_drinks")) if p.get("energy_drinks") != null else 0
 		var pk_c: int = int(p.get("painkillers")) if p.get("painkillers") != null else 0
 		_set_button_icon(_boost_btn, "boost", en_c + pk_c)
@@ -1821,28 +1849,64 @@ static func _throw_icon(kind: String) -> String:
 			return t[2]
 	return "frag"
 
+const HEAL_KINDS := [["medkit", "Med Kit", "med"], ["bandage", "Bandages", "bandage"], ["energy", "Energy Drink", "boost"]]
+
+static func _heal_icon(kind: String) -> String:
+	for t in HEAL_KINDS:
+		if t[0] == kind:
+			return t[2]
+	return "med"
+
+# Small arrow tab on top of a slot card; tapping it opens that card's list.
+func _add_list_chevron(card: Button, on_tap: Callable) -> void:
+	var ch := Button.new()
+	ch.name = "ListChevron"
+	ch.text = "▴"
+	ch.focus_mode = Control.FOCUS_NONE
+	ch.add_theme_font_size_override("font_size", 13)
+	ch.anchor_left = 0.5
+	ch.anchor_right = 0.5
+	ch.offset_left = -14
+	ch.offset_right = 14
+	ch.offset_top = -16
+	ch.offset_bottom = 0
+	UITheme.apply_hud_button(ch, UITheme.COL_NEUTRAL, 7, 11)
+	ch.pressed.connect(func():
+		if not _edit_mode:
+			on_tap.call()
+	)
+	card.add_child(ch)
+
 func _toggle_throw_menu() -> void:
+	_toggle_item_menu("throw")
+
+# List popup above the heal or throwables slot.
+func _toggle_item_menu(which: String) -> void:
+	var was := _menu_kind
 	if _throw_menu and is_instance_valid(_throw_menu):
 		_throw_menu.queue_free()
-		_throw_menu = null
+	_throw_menu = null
+	_menu_kind = ""
+	if was == which or not player:
 		return
-	if not player:
-		return
+	var heal := which == "heal"
+	var accent: Color = UITheme.COL_HEAL if heal else UITheme.COL_THROW
 	_throw_menu = PanelContainer.new()
-	UITheme.apply_panel(_throw_menu, UITheme.COL_THROW, 12)
+	_menu_kind = which
+	UITheme.apply_panel(_throw_menu, accent, 12)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	_throw_menu.add_child(vb)
-	var counts: Dictionary = player.get("throwables")
-	for t in THROW_KINDS:
+	var counts: Dictionary = {} if heal else player.get("throwables")
+	var cur_kind: String = str(player.get("active_heal")) if heal else str(player.get("active_throwable"))
+	for t in (HEAL_KINDS if heal else THROW_KINDS):
 		var kind: String = t[0]
-		var n: int = int(counts.get(kind, 0))
+		var n: int = int(player.heal_count(kind)) if heal else int(counts.get(kind, 0))
 		var row := Button.new()
 		row.text = "%s   x%d" % [t[1], n]
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.custom_minimum_size = Vector2(196, 42)
-		var cur: bool = str(player.get("active_throwable")) == kind
-		UITheme.apply_hud_button(row, UITheme.COL_GOLD if cur else UITheme.COL_THROW, 12, 13)
+		UITheme.apply_hud_button(row, UITheme.COL_GOLD if cur_kind == kind else accent, 12, 13)
 		for st in ["normal", "hover", "pressed", "disabled"]:
 			var sbx := row.get_theme_stylebox(st).duplicate() as StyleBox
 			sbx.content_margin_left = 48
@@ -1853,19 +1917,28 @@ func _toggle_throw_menu() -> void:
 		ic.custom_minimum_size = Vector2(40, 0)
 		ic.size.x = 40
 		row.pressed.connect(func():
-			if player.has_method("select_throwable"):
+			if heal:
+				player.select_heal(kind)
+			elif player.has_method("select_throwable"):
 				player.select_throwable(kind)
-			_toggle_throw_menu()
+			_toggle_item_menu(which)
 		)
 		vb.add_child(row)
 	add_child(_throw_menu)
-	# Sit just above the throwable slot.
-	var r := _throw_card.get_global_rect()
-
+	var card: Button = _heal_card if heal else _throw_card
+	var r := card.get_global_rect()
 	var p := Vector2(r.position.x + r.size.x * 0.5, r.position.y)
 	_throw_menu.reset_size()
 	var sz: Vector2 = _throw_menu.get_combined_minimum_size()
-	_throw_menu.position = Vector2(p.x - sz.x * 0.5, p.y - sz.y - 8.0)
+	_throw_menu.position = Vector2(p.x - sz.x * 0.5, p.y - sz.y - 22.0)
+
+func _sync_heal_card(p: Node) -> void:
+	if not _heal_card or not p.has_method("heal_count"):
+		return
+	var kind: String = str(p.active_heal)
+	var total: int = p.heal_count("medkit") + p.heal_count("bandage") + p.heal_count("energy")
+	_set_button_icon(_heal_card, _heal_icon(kind), p.heal_count(kind), _menu_kind == "heal")
+	_heal_card.modulate.a = 1.0 if total > 0 else 0.55
 
 func _sync_throw_card(p: Node) -> void:
 	if not _throw_card:
@@ -1874,5 +1947,5 @@ func _sync_throw_card(p: Node) -> void:
 	var total := 0
 	for k in p.throwables:
 		total += int(p.throwables[k])
-	_set_button_icon(_throw_card, _throw_icon(kind), int(p.throwables.get(kind, 0)), _throw_menu != null and is_instance_valid(_throw_menu))
+	_set_button_icon(_throw_card, _throw_icon(kind), int(p.throwables.get(kind, 0)), _menu_kind == "throw")
 	_throw_card.modulate.a = 1.0 if total > 0 else 0.55

@@ -3621,3 +3621,33 @@ func select_throwable(kind: String) -> void:
 	if THROWABLE_TABLE.has(kind) and kind != active_throwable:
 		active_throwable = kind
 		Sfx.play_ui("switch_click", -6.0)
+
+# Touch HUD heal slot: the selected heal item (medkit / bandage / energy).
+var active_heal: String = "medkit"
+
+func heal_count(kind: String) -> int:
+	match kind:
+		"medkit": return medkits
+		"bandage": return bandages
+		"energy": return energy_drinks
+	return 0
+
+func select_heal(kind: String) -> void:
+	if kind != active_heal and kind in ["medkit", "bandage", "energy"]:
+		active_heal = kind
+		Sfx.play_ui("switch_click", -6.0)
+
+func use_active_heal() -> void:
+	if heal_count(active_heal) <= 0:
+		for k in ["medkit", "bandage", "energy"]:
+			if heal_count(k) > 0:
+				active_heal = k
+				break
+	match active_heal:
+		"medkit": request_medkit()
+		"bandage": request_bandage()
+		"energy":
+			if energy_drinks > 0 and boost < 100.0:
+				energy_drinks -= 1
+				boost = minf(100.0, boost + 40.0)
+				Sfx.play_ui("can_open", -6.0)

@@ -40,6 +40,21 @@ func _init() -> void:
 	for i in 10:
 		await process_frame
 	print("SELECTED ", player.active_throwable, " menu_closed=", th.get("_throw_menu") == null)
+	# heal list: open, pick bandage, use it
+	player.medkits = 1
+	player.bandages = 3
+	player.energy_drinks = 2
+	player.hp = 40.0
+	th.call("_toggle_item_menu", "heal")
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png(out.path_join("hud_2b_heal.png"))
+	var hrows := (th.get("_throw_menu") as Control).get_child(0).get_children()
+	(hrows[1] as Button).pressed.emit()
+	for i in 5:
+		await process_frame
+	(th.get("_heal_card") as Button).pressed.emit()
+	print("HEAL active=", player.active_heal, " bandages=", player.bandages, " hp=", player.hp, " old_buttons_hidden=", not (th.get("_grenade_btn") as Button).visible and not (th.get("_med_btn") as Button).visible)
 	# eye: hold + drag
 	var eye: Button = th.get("_eye_btn")
 	var c := eye.get_global_rect().get_center()
