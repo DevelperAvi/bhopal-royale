@@ -650,6 +650,10 @@ static func _landmark_mats() -> Dictionary:
 			"cloth_green": _mat(Color(0.14, 0.50, 0.32), 0.9),
 			"cloth_orange": _mat(Color(0.92, 0.48, 0.12), 0.9),
 			"shutter": _mat(Color(0.46, 0.47, 0.49), 0.55, 0.4),
+			# Bhopal Talkies (zone 2)
+			"deco": _mat(Color(0.86, 0.80, 0.66), 0.8),
+			"sign_board": _mat(Color(0.92, 0.88, 0.80), 0.6),
+			"neon": _neon_mat(),
 		}
 		# Close-up surface detail (tools/make_facades.gd; 1 tile = 1 m, world
 		# triplanar so it needs no UVs on the merged landmark meshes).
@@ -699,6 +703,8 @@ static func build_landmarks(parent: Node3D) -> void:
 		var kind := String(l["kind"])
 		if kind == "raja_bhoj":
 			basis = Basis(Vector3.UP, atan2(0.4, -1.0)) # faces the shore + VIP Road (north-east)
+		elif kind == "bhopal_talkies":
+			basis = Basis(Vector3.UP, atan2(0.302, -0.953)) # front faces Hamidia Road; x along it
 		elif kind in FACE_MAIDAN:
 			# Local +Z (the facade) points at the maidan; x = the long side.
 			var to_m := _maidan_centre() - p
@@ -724,8 +730,11 @@ static func build_landmarks(parent: Node3D) -> void:
 			"sheesh_mahal": _sheesh_mahal(kit, size)
 			"raja_bhoj": _statue(kit)
 			"peer_gate": _peer_gate(kit, size)
+			"bhopal_talkies": _bhopal_talkies(kit, size)
 			"iqbal_maidan": _iqbal_maidan(kit, size)
 		kit.build(root, String(l["kind"]))
+		if kind == "bhopal_talkies":
+			_cinema_name(root, kit.xf, size)
 
 # Taj-ul-Masajid (begun by Shah Jahan Begum; among Asia's largest mosques),
 # beside Motia Talab: a pink-sandstone prayer hall on the west with a long
@@ -1250,6 +1259,57 @@ static func _peer_gate(k: Kit, _s: Vector2) -> void:
 				k.box(Vector3(0.12, 1.0, 0.3), tp + Vector3(cos(a) * 2.75, 4.5, sin(a) * 2.75), "shadow", false, -a + PI * 0.5)
 		k.chhatri(tp + Vector3(0, th + 0.2, 0), 1.1, "cream", "cream")
 
+# Bhopal Talkies: a mid-century single-screen picture house fronting Hamidia
+# Road (local +z = the road): cream auditorium, a taller foyer front with a
+# vertical fin, a lit name sign, a marquee canopy over the doors, film-poster
+# hoardings and ticket windows, and a paved forecourt. Generic design.
+static func _bhopal_talkies(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x - 4.0, 26.0, 32.0)
+	var d := clampf(s.y - 8.0, 18.0, 24.0)
+	var ah := 11.0
+	k.box(Vector3(w, ah, d), Vector3(0, ah * 0.5, -2.0), "cream")                     # auditorium
+	k.box(Vector3(w + 0.4, 0.5, d + 0.4), Vector3(0, ah + 0.25, -2.0), "alab_trim", false)
+	for side in [-1.0, 1.0]: # side exits + vents
+		k.arcade(Vector3(side * w * 0.5, 0, -2.0), side * PI * 0.5, d - 6.0, 3, 0.0, 1.6, 2.4)
+		k.arcade(Vector3(side * w * 0.5, 0, -2.0), side * PI * 0.5, d - 6.0, 5, 8.0, 0.8, 1.0)
+	# Foyer front block.
+	var fd := 6.0
+	var fh := 13.0
+	var fz := d * 0.5 - 2.0 + fd * 0.5
+	k.box(Vector3(w + 2.0, fh, fd), Vector3(0, fh * 0.5, fz), "deco")
+	var front := fz + fd * 0.5
+	for y in [4.6, 9.0]: # horizontal deco bands
+		k.box(Vector3(w + 2.3, 0.35, 0.3), Vector3(0, y, front + 0.1), "alab_trim", false)
+	k.box(Vector3(w + 2.6, 0.6, fd + 0.6), Vector3(0, fh + 0.3, fz), "alab_trim", false)
+	# Vertical fin with the name running down it.
+	k.box(Vector3(2.4, fh + 6.0, 1.2), Vector3(0, (fh + 6.0) * 0.5, front + 0.6), "alab_trim")
+	k.box(Vector3(1.7, fh + 3.5, 0.12), Vector3(0, (fh + 3.5) * 0.5 + 2.2, front + 1.25), "neon", false)
+	# Name sign across the front, above the canopy.
+	k.box(Vector3(w * 0.38, 1.8, 0.2), Vector3(-w * 0.27, 7.4, front + 0.15), "sign_board", false)
+	k.box(Vector3(w * 0.38, 1.8, 0.2), Vector3(w * 0.27, 7.4, front + 0.15), "sign_board", false)
+	# Marquee canopy with lights underneath.
+	k.box(Vector3(w - 2.0, 0.4, 4.0), Vector3(0, 4.0, front + 2.0), "alab_trim", false)
+	k.box(Vector3(w - 2.0, 0.6, 0.15), Vector3(0, 4.3, front + 4.0), "cloth_red", false)
+	for i in 9:
+		k.box(Vector3(0.35, 0.08, 0.35), Vector3(-(w - 4.0) * 0.5 + float(i) * (w - 4.0) / 8.0, 3.78, front + 3.2), "lamp", false)
+	# Doors and ticket windows.
+	for i in 4:
+		var dx := (-1.5 + float(i)) * 3.0
+		k.box(Vector3(2.2, 2.9, 0.1), Vector3(dx, 1.45, front + 0.06), "shadow", false)
+	for side in [-1.0, 1.0]:
+		for j in 2:
+			var tx: float = side * (w * 0.5 - 1.2 - float(j) * 1.6)
+			k.box(Vector3(0.9, 0.7, 0.1), Vector3(tx, 1.6, front + 0.06), "shadow", false)
+			k.box(Vector3(1.2, 0.12, 0.4), Vector3(tx, 1.2, front + 0.2), "alab_trim", false)
+	# Film-poster hoardings either side of the fin.
+	var posters := ["cloth_red", "cloth_blue", "cloth_yellow", "cloth_green"]
+	for i in 4:
+		var px := (-1.5 + float(i)) * (w * 0.22)
+		px += signf(px) * 1.2
+		k.box(Vector3(w * 0.17 + 0.3, 3.6, 0.15), Vector3(px, 11.0, front + 0.12), "iron", false)
+		k.box(Vector3(w * 0.17, 3.3, 0.1), Vector3(px, 11.0, front + 0.22), posters[i], false)
+	k.box(Vector3(w + 6.0, 0.05, 14.0), Vector3(0, 0.025, front + 7.0), "paving", false) # forecourt
+
 # Raja Bhoj statue (2011): a 32 ft (~10 m) figure of the king standing with a
 # sword, raised on a pillar over a round bastion (burj) of the old fort wall
 # at the VIP Road corner of the Upper Lake, floodlit at night. The figure is
@@ -1336,3 +1396,29 @@ static func _water_mat() -> StandardMaterial3D:
 	var m := _mat(Color(0.16, 0.36, 0.42), 0.08, 0.2)
 	m.metallic_specular = 0.8
 	return m
+
+static func _neon_mat() -> StandardMaterial3D:
+	var m := _mat(Color(0.95, 0.25, 0.30), 0.4)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.25, 0.32)
+	m.emission_energy_multiplier = 0.8
+	return m
+
+# "BHOPAL" / "TALKIES" lettering on the cinema's two sign boards (positions
+# match _bhopal_talkies).
+static func _cinema_name(parent: Node3D, xf: Transform3D, s: Vector2) -> void:
+	var w := clampf(s.x - 4.0, 26.0, 32.0)
+	var d := clampf(s.y - 8.0, 18.0, 24.0)
+	var front := d * 0.5 + 4.0
+	for pair in [["BHOPAL", -w * 0.27], ["TALKIES", w * 0.27]]:
+		var lb := Label3D.new()
+		lb.name = "CinemaSign_" + String(pair[0])
+		lb.text = String(pair[0])
+		lb.font_size = 96
+		lb.pixel_size = 0.013
+		lb.outline_size = 0
+		lb.modulate = Color(0.62, 0.08, 0.08)
+		lb.double_sided = false
+		lb.shaded = true
+		parent.add_child(lb)
+		lb.transform = xf * Transform3D(Basis(), Vector3(float(pair[1]), 7.4, front + 0.27))

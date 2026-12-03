@@ -41,6 +41,13 @@ const SHOTS := [
 	["z4_gate_east", Vector3(522, 2.0, 193.0), Vector3(500, 6, 193.2)],
 	["z4_gate_aerial", Vector3(455, 35, 235), Vector3(500, 6, 193)],
 	["z4_peetal", Vector3(329, 2.0, 137), Vector3(342, 3, 108)],
+	# Zone 2: Aliganj + Jumerati (north, Hamidia Road)
+	["z2_cinema", Vector3(481, 2.0, -628), Vector3(474, 7, -606)],
+	["z2_cinema_aerial", Vector3(515, 30, -640), Vector3(470, 5, -598)],
+	["z2_hamidia", Vector3(430, 1.9, -636), Vector3(500, 3, -615)],
+	["z2_aliganj", Vector3(257, 1.9, -258), Vector3(275, 3, -337)],
+	["z2_jumerati", Vector3(518, 1.9, -180), Vector3(531, 3, -252)],
+	["z2_aerial", Vector3(420, 90, -150), Vector3(380, 0, -320)],
 	# Zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 	["z7_aerial", Vector3(-250, 60, 330), Vector3(-380, 0, 440)],
 	["z7_statue", Vector3(-343, 9, 418), Vector3(-357, 13, 442)],

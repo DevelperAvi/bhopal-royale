@@ -65,6 +65,10 @@ const MANUAL_LANDMARKS := [
 	# Budhwara). No description of it survives in our sources, so it is drawn as
 	# a typical old-Bhopal darwaza on the road into the Chowk; position approximate.
 	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(500.0, 193.2), "size": Vector2(9.0, 28.0), "angle": 0.0},
+	# Bhopal Talkies: the old cinema by Bhopal Talkies Square on Hamidia Road
+	# (OSM node at 469,-584). Its look is undocumented in our sources, so it is
+	# a typical single-screen picture house fronting the road; footprint approximate.
+	{"name": "Bhopal Talkies", "kind": "bhopal_talkies", "pos": Vector2(470.0, -596.0), "size": Vector2(34.0, 30.0), "angle": -0.3075},
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
 ]
 const NODE_LANDMARK_SIZE := {"sadar_manzil": Vector2(46, 30), "gauhar_mahal": Vector2(40, 34), "raja_bhoj": Vector2(10, 10)}
@@ -743,6 +747,7 @@ const STREET_DETAIL_RECTS := [
 	Rect2(410.0, -60.0, 240.0, 460.0),  # zone 5: Chowk bazaar (Jama Masjid, Azad Market, Ibrahimpura)
 	Rect2(-650.0, 150.0, 490.0, 500.0), # zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 	Rect2(150.0, -80.0, 260.0, 370.0),  # zone 4: Peer Gate + Peetal Nagri (city centre)
+	Rect2(-150.0, -650.0, 800.0, 590.0), # zone 2: Aliganj + Jumerati (north, Hamidia Road)
 ]
 # Bazaar cores: cloth canopies over the lanes, kerbside stalls, more handcarts.
 const BAZAAR_RECTS := [
