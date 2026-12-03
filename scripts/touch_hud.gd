@@ -31,8 +31,9 @@ const DEFAULT_LAYOUT := {
 	"med": Vector2(178, -54),
 	"bandage": Vector2(244, -54),
 	"boost": Vector2(310, -54),
-	"slots": Vector2(-156, -66),
-	"map": Vector2(-202, 14)
+	"slots": Vector2(-189, -66),
+	"map": Vector2(-202, 14),
+	"eye": Vector2(-196, 132)
 }
 
 const DISPLAY_NAMES := {
@@ -56,7 +57,8 @@ const DISPLAY_NAMES := {
 	"bandage": "Bandage",
 	"boost": "Boost",
 	"slots": "Weapon Slots",
-	"map": "Map"
+	"map": "Map",
+	"eye": "Free Look (Eye)"
 }
 
 var player: Node = null
@@ -120,6 +122,11 @@ var _sit_btn: Button
 var _walk_btn: Button
 var _boost_btn: Button
 var _map_btn: Button
+var _eye_btn: Button
+var _eye_index: int = -1
+var _eye_last: Vector2 = Vector2.ZERO
+var _throw_card: Button
+var _throw_menu: PanelContainer
 var _lean_l_btn: Button
 var _lean_r_btn: Button
 var _bag_btn: Button
@@ -409,6 +416,22 @@ func _build() -> void:
 	add_child(_map_btn)
 	_register("map", _map_btn)
 
+	# Free-look eye (bottom-left of the minimap): hold it and drag to look
+	# around while you keep running the same way; let go and the camera
+	# swings back behind you.
+	_eye_btn = Button.new()
+	_eye_btn.text = ""
+	_eye_btn.anchor_left = 1.0
+	_eye_btn.anchor_right = 1.0
+	_eye_btn.position = _pos("eye")
+	_eye_btn.size = Vector2(46, 40)
+	_eye_btn.set_meta("corner", 14)
+	UITheme.apply_hud_button(_eye_btn, UITheme.COL_UTILITY, 14, 13)
+	_attach_icon_overlay(_eye_btn, "eye")
+	_eye_btn.gui_input.connect(_on_eye_input)
+	add_child(_eye_btn)
+	_register("eye", _eye_btn)
+
 	# PUBG-style nearby loot list (right-centre). Rows are rebuilt only when
 	# the set of crates in reach changes.
 	_loot_list = VBoxContainer.new()
@@ -431,7 +454,7 @@ func _build() -> void:
 	_slots_row.anchor_right = 0.5
 	_slots_row.anchor_bottom = 1.0
 	_slots_row.position = _pos("slots")
-	_slots_row.size = Vector2(312, 56)
+	_slots_row.size = Vector2(378, 56)
 	_slots_row.add_theme_constant_override("separation", 6)
 	add_child(_slots_row)
 	_register("slots", _slots_row)
@@ -456,6 +479,19 @@ func _build() -> void:
 	)
 	_slots_row.add_child(fists_btn)
 	_slot_btns.append(fists_btn)
+
+	# Throwables slot (after the guns): shows the selected throwable + count;
+	# tap it for a list to switch between frag / smoke / flash.
+	_throw_card = Button.new()
+	_throw_card.text = ""
+	_throw_card.custom_minimum_size = Vector2(60, 52)
+	UITheme.apply_hud_button(_throw_card, UITheme.COL_THROW, 20, 12)
+	_attach_icon_overlay(_throw_card, "frag")
+	_throw_card.pressed.connect(func():
+		if not _edit_mode:
+			_toggle_throw_menu()
+	)
+	_slots_row.add_child(_throw_card)
 
 	_build_menu_button()
 	_build_edit_overlay()
@@ -713,6 +749,7 @@ func enter_edit_mode() -> void:
 	_lean_l_btn.visible = true
 	_lean_r_btn.visible = true
 	_map_btn.visible = true
+	_eye_btn.visible = true
 
 	if _edit_overlay:
 		_edit_overlay.visible = true
@@ -1224,6 +1261,25 @@ func _draw_button_icon(cnode: Control, btn: Button) -> void:
 			cnode.draw_rect(Rect2(c + Vector2(-r * 0.36, -r * 0.22), Vector2(r * 0.72, r * 0.96)), col, false, stroke)
 			cnode.draw_arc(c + Vector2(-r * 0.12, -r * 0.58), r * 0.24, PI * 0.4, PI * 1.8, 12, dim, 2.0)
 			cnode.draw_arc(c + Vector2(r * 0.18, -r * 0.78), r * 0.22, PI * 0.1, PI * 1.5, 12, col, 2.0)
+		"flash":
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.30, -r * 0.40), Vector2(r * 0.60, r * 1.10)), col, false, stroke)
+			cnode.draw_rect(Rect2(c + Vector2(-r * 0.14, -r * 0.62), Vector2(r * 0.28, r * 0.22)), col)
+			for k in 6:
+				var a: float = -PI * 0.5 + (k - 2.5) * 0.42
+				cnode.draw_line(c + Vector2(cos(a), sin(a)) * r * 0.80 + Vector2(0, -r * 0.30), c + Vector2(cos(a), sin(a)) * r * 1.05 + Vector2(0, -r * 0.30), UITheme.COL_GOLD, 1.6)
+		"eye":
+			var lid_top := PackedVector2Array()
+			var lid_bot := PackedVector2Array()
+			for k in 13:
+				var t: float = float(k) / 12.0
+				var x: float = lerpf(-r * 0.95, r * 0.95, t)
+				var hgt: float = sin(t * PI) * r * 0.58
+				lid_top.append(c + Vector2(x, -hgt))
+				lid_bot.append(c + Vector2(x, hgt))
+			cnode.draw_polyline(lid_top, col, stroke)
+			cnode.draw_polyline(lid_bot, col, stroke)
+			cnode.draw_arc(c, r * 0.34, 0, TAU, 20, col, stroke)
+			cnode.draw_circle(c, r * 0.15, col)
 		"molotov":
 			cnode.draw_rect(Rect2(c + Vector2(-r * 0.36, -r * 0.05), Vector2(r * 0.72, r * 0.82)), col, false, stroke)
 			cnode.draw_rect(Rect2(c + Vector2(-r * 0.16, -r * 0.48), Vector2(r * 0.32, r * 0.44)), col)
@@ -1452,7 +1508,11 @@ func sync_hud(p: Node) -> void:
 		throw_icon = "smoke"
 	elif active_throw.begins_with("mol"):
 		throw_icon = "molotov"
+	throw_icon = _throw_icon(active_throw)
 	_set_button_icon(_grenade_btn, throw_icon, int(p.throwables.get(active_throw, 0)))
+	_sync_throw_card(p)
+	if _eye_btn:
+		_eye_btn.visible = (ms == 3)
 
 	if _boost_btn:
 		_boost_btn.visible = (ms == 3)
@@ -1705,3 +1765,114 @@ func _make_loot_row(p: Node, crate: Node) -> Button:
 			_loot_list_key = ""
 	)
 	return btn
+
+# ---- free-look eye: hold + drag on the eye to orbit the camera ----
+func _on_eye_input(event: InputEvent) -> void:
+	if _edit_mode or not player:
+		return
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	var press := false
+	var release := false
+	var drag := Vector2.ZERO
+	var idx := -1
+	var pos := Vector2.ZERO
+	if event is InputEventScreenTouch:
+		idx = event.index
+		pos = event.position
+		press = event.pressed
+		release = not event.pressed
+	elif event is InputEventScreenDrag:
+		idx = event.index
+		pos = event.position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		idx = -99
+		pos = event.position
+		press = event.pressed
+		release = not event.pressed
+	elif event is InputEventMouseMotion:
+		idx = -99
+		pos = event.position
+	else:
+		return
+	if press and _eye_index == -1:
+		_eye_index = idx
+		_eye_last = pos
+		if player.has_method("set_freelook"):
+			player.set_freelook(true)
+		_set_button_icon(_eye_btn, "eye", -1, true)
+	elif release and idx == _eye_index:
+		_eye_index = -1
+		if player.has_method("set_freelook"):
+			player.set_freelook(false)
+		_set_button_icon(_eye_btn, "eye", -1, false)
+	elif idx == _eye_index and _eye_index != -1:
+		drag = pos - _eye_last
+		_eye_last = pos
+		player.apply_look_delta(drag * 1.6)
+	_eye_btn.accept_event()
+
+# ---- throwables list (opens above the throwable slot) ----
+const THROW_KINDS := [["frag", "Frag Grenade", "frag"], ["smoke", "Smoke Grenade", "smoke"], ["flashbang", "Stun / Flash", "flash"]]
+
+static func _throw_icon(kind: String) -> String:
+	for t in THROW_KINDS:
+		if t[0] == kind:
+			return t[2]
+	return "frag"
+
+func _toggle_throw_menu() -> void:
+	if _throw_menu and is_instance_valid(_throw_menu):
+		_throw_menu.queue_free()
+		_throw_menu = null
+		return
+	if not player:
+		return
+	_throw_menu = PanelContainer.new()
+	UITheme.apply_panel(_throw_menu, UITheme.COL_THROW, 12)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	_throw_menu.add_child(vb)
+	var counts: Dictionary = player.get("throwables")
+	for t in THROW_KINDS:
+		var kind: String = t[0]
+		var n: int = int(counts.get(kind, 0))
+		var row := Button.new()
+		row.text = "%s   x%d" % [t[1], n]
+		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.custom_minimum_size = Vector2(196, 42)
+		var cur: bool = str(player.get("active_throwable")) == kind
+		UITheme.apply_hud_button(row, UITheme.COL_GOLD if cur else UITheme.COL_THROW, 12, 13)
+		for st in ["normal", "hover", "pressed", "disabled"]:
+			var sbx := row.get_theme_stylebox(st).duplicate() as StyleBox
+			sbx.content_margin_left = 48
+			row.add_theme_stylebox_override(st, sbx)
+		row.disabled = n <= 0
+		var ic := _attach_icon_overlay(row, t[2])
+		ic.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+		ic.custom_minimum_size = Vector2(40, 0)
+		ic.size.x = 40
+		row.pressed.connect(func():
+			if player.has_method("select_throwable"):
+				player.select_throwable(kind)
+			_toggle_throw_menu()
+		)
+		vb.add_child(row)
+	add_child(_throw_menu)
+	# Sit just above the throwable slot.
+	var r := _throw_card.get_global_rect()
+
+	var p := Vector2(r.position.x + r.size.x * 0.5, r.position.y)
+	_throw_menu.reset_size()
+	var sz: Vector2 = _throw_menu.get_combined_minimum_size()
+	_throw_menu.position = Vector2(p.x - sz.x * 0.5, p.y - sz.y - 8.0)
+
+func _sync_throw_card(p: Node) -> void:
+	if not _throw_card:
+		return
+	var kind: String = str(p.active_throwable)
+	var total := 0
+	for k in p.throwables:
+		total += int(p.throwables[k])
+	_set_button_icon(_throw_card, _throw_icon(kind), int(p.throwables.get(kind, 0)), _throw_menu != null and is_instance_valid(_throw_menu))
+	_throw_card.modulate.a = 1.0 if total > 0 else 0.55

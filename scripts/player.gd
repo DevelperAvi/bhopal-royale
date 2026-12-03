@@ -3609,3 +3609,15 @@ func _draw_enemy_footprints(center: Vector2, scale: float) -> void:
 			_radar.draw_circle(Vector2.ZERO, 2.6, col)
 			_radar.draw_circle(Vector2(0, 3.3), 1.7, col)
 		_radar.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+# Touch HUD eye button (same as holding the free-look key).
+func set_freelook(on: bool) -> void:
+	if on and not freelook_active:
+		_freelook_heading_yaw = rotation.y
+	freelook_active = on
+
+# Touch HUD throwables list.
+func select_throwable(kind: String) -> void:
+	if THROWABLE_TABLE.has(kind) and kind != active_throwable:
+		active_throwable = kind
+		Sfx.play_ui("switch_click", -6.0)
