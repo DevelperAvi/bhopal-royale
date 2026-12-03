@@ -35,6 +35,12 @@ const SHOTS := [
 	["z5_jama_court", Vector3(575, 9, 214), Vector3(540, 12, 200)],
 	["z5_azad", Vector3(557, 1.9, 150), Vector3(557, 3, 60)],
 	["z5_ibrahimpura", Vector3(560, 1.9, 330), Vector3(565, 7, 230)],
+	# Zone 4: Peer Gate + Peetal Nagri (city centre)
+	["z4_top", Vector3(330, 75, 120.5), Vector3(330, 0, 120)],
+	["z4_gate_west", Vector3(478, 2.0, 193.0), Vector3(500, 6, 193.2)],
+	["z4_gate_east", Vector3(522, 2.0, 193.0), Vector3(500, 6, 193.2)],
+	["z4_gate_aerial", Vector3(455, 35, 235), Vector3(500, 6, 193)],
+	["z4_peetal", Vector3(329, 2.0, 137), Vector3(342, 3, 108)],
 	# Zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
 	["z7_aerial", Vector3(-250, 60, 330), Vector3(-380, 0, 440)],
 	["z7_statue", Vector3(-343, 9, 418), Vector3(-357, 13, 442)],

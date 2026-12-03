@@ -61,6 +61,10 @@ func _in_clear_rect(p: Vector2) -> bool:
 	return false
 
 const MANUAL_LANDMARKS := [
+	# Peer Gate: one of the old walled city's gates (with Imami, Jumerati, Itwara,
+	# Budhwara). No description of it survives in our sources, so it is drawn as
+	# a typical old-Bhopal darwaza on the road into the Chowk; position approximate.
+	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(500.0, 193.2), "size": Vector2(9.0, 28.0), "angle": 0.0},
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
 ]
 const NODE_LANDMARK_SIZE := {"sadar_manzil": Vector2(46, 30), "gauhar_mahal": Vector2(40, 34), "raja_bhoj": Vector2(10, 10)}
@@ -738,16 +742,21 @@ const STREET_DETAIL_RECTS := [
 	Rect2(-650.0, -650.0, 500.0, 500.0), # zone 1: Taj-ul-Masajid + talabs
 	Rect2(410.0, -60.0, 240.0, 460.0),  # zone 5: Chowk bazaar (Jama Masjid, Azad Market, Ibrahimpura)
 	Rect2(-650.0, 150.0, 490.0, 500.0), # zone 7: Upper Lake shore (VIP Road, Raja Bhoj statue)
+	Rect2(150.0, -80.0, 260.0, 370.0),  # zone 4: Peer Gate + Peetal Nagri (city centre)
 ]
 # Bazaar cores: cloth canopies over the lanes, kerbside stalls, more handcarts.
 const BAZAAR_RECTS := [
 	Rect2(440.0, -40.0, 210.0, 360.0),  # Chowk round Jama Masjid + Azad Market
+	Rect2(240.0, 50.0, 130.0, 130.0),   # Peetal Nagri brassware market
 ]
-const STREET_CELL := 65.0 # small groups so street props cull tightly (~140 m)
+const STREET_CELL := 65.0 # small groups so street props cull tightly (~120 m)
 const SHOP_COLS := [Color(0.20, 0.42, 0.75), Color(0.15, 0.55, 0.35), Color(0.85, 0.42, 0.12), Color(0.72, 0.16, 0.14), Color(0.90, 0.75, 0.20), Color(0.55, 0.25, 0.55)]
 const SIGN_COLS := [Color(0.95, 0.85, 0.20), Color(0.85, 0.15, 0.12), Color(0.15, 0.35, 0.80), Color(0.10, 0.55, 0.30), Color(0.95, 0.95, 0.92), Color(0.95, 0.50, 0.10)]
 const BIKE_COLS := [Color(0.08, 0.08, 0.09), Color(0.70, 0.10, 0.10), Color(0.15, 0.25, 0.60), Color(0.62, 0.62, 0.64)]
 const RAIL_COL := Color(0.88, 0.88, 0.85)
+# Peetal Nagri ("brass town"): stalls piled with brass and copper vessels.
+const BRASS_RECT := Rect2(240.0, 50.0, 130.0, 130.0)
+const BRASS_COLS := [Color(0.80, 0.62, 0.22), Color(0.72, 0.42, 0.20), Color(0.86, 0.70, 0.30), Color(0.62, 0.36, 0.18)]
 
 const CANOPY_COLS := [Color(0.80, 0.16, 0.14), Color(0.95, 0.55, 0.12), Color(0.92, 0.80, 0.25), Color(0.18, 0.40, 0.72), Color(0.86, 0.84, 0.78), Color(0.16, 0.52, 0.34), Color(0.70, 0.20, 0.50)]
 
@@ -763,7 +772,7 @@ func _put_stall(put: Callable, p: Vector2, out: Vector2, rng: RandomNumberGenera
 	var yaw := atan2(out.x, out.y)      # local +Z = away from the road
 	var along := Vector2(out.y, -out.x)
 	put.call("box", Vector3(p.x, 0.45, p.y), yaw, 0.0, Vector3(1.9, 0.9, 1.0), Color(0.40, 0.27, 0.16))
-	var goods: Color = [Color(0.85, 0.30, 0.15), Color(0.90, 0.75, 0.25), Color(0.35, 0.60, 0.25), Color(0.80, 0.78, 0.70), Color(0.55, 0.25, 0.45)][rng.randi() % 5]
+	var goods: Color = BRASS_COLS[rng.randi() % BRASS_COLS.size()] if BRASS_RECT.has_point(p) else [Color(0.85, 0.30, 0.15), Color(0.90, 0.75, 0.25), Color(0.35, 0.60, 0.25), Color(0.80, 0.78, 0.70), Color(0.55, 0.25, 0.45)][rng.randi() % 5]
 	put.call("box", Vector3(p.x, 1.02, p.y), yaw, 0.0, Vector3(1.7, 0.24, 0.8), goods)
 	for s in [-1.0, 1.0]:
 		var q: Vector2 = p + along * (s * 0.9) - out * 0.45

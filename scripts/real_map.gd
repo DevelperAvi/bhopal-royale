@@ -242,7 +242,7 @@ static func build_street_props(map_root: Node) -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = String(node.name) + "_mm"
 		mmi.multimesh = mm
-		mmi.visibility_range_end = 140.0 + 46.0 # + half-diagonal of a 65 m group
+		mmi.visibility_range_end = 120.0 # from the group centre: whole group shown within ~75 m, gone past 120 m (phone perf)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(node as Node3D).add_child(mmi)
 		count += n
@@ -723,6 +723,7 @@ static func build_landmarks(parent: Node3D) -> void:
 			"shaukat_mahal": _shaukat_mahal(kit, size)
 			"sheesh_mahal": _sheesh_mahal(kit, size)
 			"raja_bhoj": _statue(kit)
+			"peer_gate": _peer_gate(kit, size)
 			"iqbal_maidan": _iqbal_maidan(kit, size)
 		kit.build(root, String(l["kind"]))
 
@@ -1198,6 +1199,56 @@ static func _stair(k: Kit, edge: Vector3, ry: float, width: float, rise: float, 
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(width, 0.3, sqrt(run * run + rise * rise))
 	k.shapes.append([bs, Transform3D(rb, edge + b * Vector3(0, rise * 0.5, run * 0.5) - rb * Vector3(0, 0.15, 0))])
+
+# Peer Gate: an old-city darwaza straddling the road (passage along local x):
+# weathered lime-plastered stone, a pointed arch tall enough for trucks,
+# niches on the piers, a jharokha over the arch on each face, battlements,
+# and octagonal bastions with chhatris either side. Generic design (the real
+# gate's appearance is undocumented in our sources).
+static func _peer_gate(k: Kit, _s: Vector2) -> void:
+	var dp := 7.0             # depth along the road
+	var ow := 7.0             # opening width
+	var oh := 5.6             # straight part of the opening
+	var gh := 11.0            # gate height
+	var pw := 4.5             # pier width
+	var pz := ow * 0.5 + pw * 0.5
+	for side in [-1.0, 1.0]:
+		k.box(Vector3(dp, gh, pw), Vector3(0, gh * 0.5, side * pz), "stone")
+		for fx in [-1.0, 1.0]: # niches on both faces
+			k.arch(Vector3(fx * dp * 0.5, 1.2, side * pz), 1.6, 3.4, fx * PI * 0.5)
+			k.arch(Vector3(fx * dp * 0.5, 6.4, side * pz), 1.2, 2.2, fx * PI * 0.5)
+		# Corbelled pointed arch head.
+		for i in 4:
+			var cw := 0.55 * float(i + 1)
+			k.box(Vector3(dp, 0.55, cw), Vector3(0, oh + 0.275 + 0.55 * float(i), side * (ow * 0.5 - cw * 0.5)), "stone", false)
+	var ly := oh + 2.2
+	k.box(Vector3(dp, gh - ly, ow), Vector3(0, ly + (gh - ly) * 0.5, 0), "stone")
+	for fx in [-1.0, 1.0]:
+		var f: float = fx * (dp * 0.5 + 0.05)
+		k.box(Vector3(0.12, oh + 2.6, 0.5), Vector3(f, (oh + 2.6) * 0.5, ow * 0.5 + 0.25), "cream", false)   # arch frame
+		k.box(Vector3(0.12, oh + 2.6, 0.5), Vector3(f, (oh + 2.6) * 0.5, -ow * 0.5 - 0.25), "cream", false)
+		k.box(Vector3(0.12, 0.5, ow + 1.0), Vector3(f, oh + 2.45, 0), "cream", false)
+		k.jharokha(Vector3(fx * dp * 0.5, ly + 0.6, 0), fx * PI * 0.5, 3.0, "sandstone", "cream")
+	k.box(Vector3(dp + 0.6, 0.4, ow + pw * 2.0 + 0.6), Vector3(0, gh, 0), "cream", false)  # cornice
+	var span := ow + pw * 2.0
+	for i in int(span / 1.5): # merlons along both faces
+		var z: float = -span * 0.5 + 0.75 + float(i) * 1.5
+		for fx in [-1.0, 1.0]:
+			k.box(Vector3(0.45, 0.9, 0.75), Vector3(fx * (dp * 0.5 - 0.2), gh + 0.65, z), "stone", false)
+	k.chhatri(Vector3(0, gh + 0.2, 0), 1.3, "cream", "cream")
+	# Octagonal bastions.
+	var tz := span * 0.5 + 2.2
+	var th := gh + 2.0
+	for side in [-1.0, 1.0]:
+		var tp := Vector3(0, 0, side * tz)
+		k.cyl(2.4, 2.9, th, tp + Vector3(0, th * 0.5, 0), "stone", 8, true)
+		k.cyl(2.9, 2.9, 0.4, tp + Vector3(0, th, 0), "cream", 8)
+		for i in 8:
+			var a := TAU * (float(i) + 0.5) / 8.0
+			k.box(Vector3(0.5, 0.8, 0.9), tp + Vector3(cos(a) * 2.6, th + 0.6, sin(a) * 2.6), "stone", false, -a)
+			if i % 2 == 0:
+				k.box(Vector3(0.12, 1.0, 0.3), tp + Vector3(cos(a) * 2.75, 4.5, sin(a) * 2.75), "shadow", false, -a + PI * 0.5)
+		k.chhatri(tp + Vector3(0, th + 0.2, 0), 1.1, "cream", "cream")
 
 # Raja Bhoj statue (2011): a 32 ft (~10 m) figure of the king standing with a
 # sword, raised on a pillar over a round bastion (burj) of the old fort wall
