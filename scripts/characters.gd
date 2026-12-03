@@ -2129,26 +2129,33 @@ class BloodFXManager:
 
 # ---------------------------------------------------------------------------
 # Per-weapon holding pose.
-# The gun is placed in an "aim frame" at the right shoulder (yaw = aim, pitch
-# = aim pitch, model space), then both arms reach it with two-bone IK: the
-# right hand closes on the pistol grip, the left hand on that gun's own
-# handguard / pump / forend (or wraps the right hand on a pistol). Gun-local
-# points match weapon_models.gd (z forward along the barrel, y up).
-#   butt     stock butt-pad centre, set into the shoulder pocket
-#   grip     pistol-grip centre (right palm)
-#   sup      support-hand rail: [y, z_near, z_far] (x = side offset sx)
-#   mag      where the left hand goes mid-reload
-#   blade    torso turn (left shoulder forward) for a shouldered long gun
+# The gun sits in an "aim frame" at the right shoulder (model-space yaw = aim,
+# pitch = aim pitch). Each hand gets a target palm position AND orientation in
+# gun space; two-bone IK brings the wrist there and the wrist joint turns the
+# hand so it wraps the part it holds:
+#   right hand  palm on the right side of the pistol grip, fingers curling
+#               down-forward round its front, thumb over the top
+#   left hand   long guns: palm up under the handguard/pump, fingers along it;
+#               pistol: palm on the left side of the grip over the right fingers
+# Gun-local points match weapon_models.gd (z along the barrel, y up).
+#   butt   stock butt-pad centre, set into the shoulder pocket
+#   grip   pistol-grip centre
+#   sup    support rail [palm y, z_near, z_far]; sx = palm x
+#   mag    where the left palm goes mid-reload
+#   blade  torso turn (left shoulder forward) for a shouldered long gun
 const HOLD := {
-	"assault_rifle": {"butt": Vector3(0, -0.010, -0.30), "grip": Vector3(0, -0.068, 0.035), "sup": Vector3(-0.052, 0.32, 0.50), "sx": 0.0, "mag": Vector3(0, -0.105, 0.205), "blade": 0.42},
-	"smg": {"butt": Vector3(0, -0.015, -0.24), "grip": Vector3(0, -0.068, -0.020), "sup": Vector3(-0.054, 0.15, 0.26), "sx": 0.0, "mag": Vector3(0, -0.125, 0.083), "blade": 0.36},
-	"shotgun": {"butt": Vector3(0, -0.030, -0.31), "grip": Vector3(0, -0.070, -0.045), "sup": Vector3(-0.058, 0.33, 0.44), "sx": 0.0, "mag": Vector3(0, -0.045, 0.12), "blade": 0.42},
-	"sniper": {"butt": Vector3(0, -0.035, -0.36), "grip": Vector3(0, -0.068, -0.045), "sup": Vector3(-0.062, 0.14, 0.36), "sx": 0.0, "mag": Vector3(0.05, 0.026, 0.0), "blade": 0.46},
-	"dmr": {"butt": Vector3(0, -0.020, -0.33), "grip": Vector3(0, -0.068, 0.035), "sup": Vector3(-0.052, 0.34, 0.54), "sx": 0.0, "mag": Vector3(0, -0.10, 0.195), "blade": 0.44},
-	"lmg": {"butt": Vector3(0, -0.020, -0.35), "grip": Vector3(0, -0.068, -0.035), "sup": Vector3(-0.056, 0.36, 0.56), "sx": 0.0, "mag": Vector3(0, -0.12, 0.12), "blade": 0.48},
-	"pistol": {"grip": Vector3(0, -0.062, -0.025), "sup": Vector3(-0.070, -0.02, -0.02), "sx": -0.030, "mag": Vector3(0, -0.118, -0.03), "blade": 0.0},
+	"assault_rifle": {"butt": Vector3(0, -0.010, -0.30), "grip": Vector3(0, -0.074, 0.030), "sup": Vector3(-0.050, 0.33, 0.50), "sx": -0.010, "mag": Vector3(-0.040, -0.110, 0.200), "blade": 0.42},
+	"smg": {"butt": Vector3(0, -0.015, -0.24), "grip": Vector3(0, -0.074, -0.025), "sup": Vector3(-0.052, 0.15, 0.25), "sx": -0.010, "mag": Vector3(-0.036, -0.120, 0.083), "blade": 0.36},
+	"shotgun": {"butt": Vector3(0, -0.030, -0.31), "grip": Vector3(0, -0.072, -0.050), "sup": Vector3(-0.060, 0.34, 0.43), "sx": -0.008, "mag": Vector3(-0.030, -0.050, 0.13), "blade": 0.42},
+	"sniper": {"butt": Vector3(0, -0.035, -0.36), "grip": Vector3(0, -0.072, -0.045), "sup": Vector3(-0.060, 0.15, 0.34), "sx": -0.010, "mag": Vector3(-0.036, -0.060, 0.03), "blade": 0.46},
+	"dmr": {"butt": Vector3(0, -0.020, -0.33), "grip": Vector3(0, -0.074, 0.030), "sup": Vector3(-0.050, 0.35, 0.54), "sx": -0.010, "mag": Vector3(-0.040, -0.100, 0.195), "blade": 0.44},
+	"lmg": {"butt": Vector3(0, -0.020, -0.35), "grip": Vector3(0, -0.074, -0.040), "sup": Vector3(-0.054, 0.37, 0.55), "sx": -0.010, "mag": Vector3(-0.060, -0.110, 0.12), "blade": 0.48},
+	"pistol": {"grip": Vector3(0, -0.066, -0.030), "sup": Vector3(-0.072, -0.022, -0.022), "sx": -0.034, "mag": Vector3(-0.034, -0.110, -0.04), "blade": 0.0},
 }
 const HAND_PT := Vector3(0.0, -0.285, 0.036) # palm centre in elbow space (= weapon mount)
+const WRIST_PT := Vector3(0.0, -0.250, 0.004) # wrist pivot in elbow space
+const PALM_FROM_WRIST := Vector3(0.0, -0.058, 0.004) # palm centre in wrist space
+const GRIP_HALF := 0.036 # grip half width + half palm thickness
 
 static func current_weapon_id(w_mount: Node3D) -> String:
 	if w_mount == null:
@@ -2158,14 +2165,23 @@ static func current_weapon_id(w_mount: Node3D) -> String:
 			return String(c.name)
 	return ""
 
-# Two-bone IK: turn `shoulder` and hinge `elbow` (local X) so the palm lands on
-# target_g. pole_g = world direction the elbow should bulge towards.
-static func _ik_arm(shoulder: Node3D, elbow: Node3D, target_g: Vector3, pole_g: Vector3) -> Basis:
+# Hand basis (in gun space) from where the palm faces and where the fingers
+# point. Hand-local: X across the palm (palm faces -X on the right hand, +X on
+# the left), -Y = fingers, +Z = thumb side.
+static func _hand_basis(palm_n: Vector3, fingers: Vector3, side: float) -> Basis:
+	var x := (palm_n * -side).normalized()
+	var f := (fingers - x * fingers.dot(x)).normalized()
+	var y := -f
+	return Basis(x, y, x.cross(y))
+
+# Two-bone IK: turn `shoulder` and hinge `elbow` (local X) so the elbow-space
+# point `eff` lands on target_g; pole_g = world direction the elbow bulges to.
+static func _ik_arm(shoulder: Node3D, elbow: Node3D, target_g: Vector3, pole_g: Vector3, eff: Vector3) -> Basis:
 	var parent := shoulder.get_parent() as Node3D
 	var s_g := shoulder.global_position
 	var a: float = elbow.position.length()
-	var b: float = HAND_PT.length()
-	var alpha: float = atan2(HAND_PT.z, -HAND_PT.y)
+	var b: float = eff.length()
+	var alpha: float = atan2(eff.z, -eff.y)
 	var v := target_g - s_g
 	var d: float = clampf(v.length(), absf(a - b) + 0.02, a + b - 0.002)
 	var cos_in: float = clampf((a * a + b * b - d * d) / (2.0 * a * b), -1.0, 1.0)
@@ -2186,12 +2202,25 @@ static func _ik_arm(shoulder: Node3D, elbow: Node3D, target_g: Vector3, pole_g: 
 	elbow.rotation = Vector3(-(bend - alpha), 0.0, 0.0)
 	return pb.inverse() * r_g
 
-static func _blend_arm(shoulder: Node3D, ik_local: Basis, w: float) -> void:
+static func _blend_basis(node: Node3D, target_local: Basis, w: float) -> void:
 	if w >= 0.999:
-		shoulder.basis = ik_local
+		node.basis = target_local
 	else:
-		var q0 := shoulder.basis.orthonormalized().get_rotation_quaternion()
-		shoulder.basis = Basis(q0.slerp(ik_local.get_rotation_quaternion(), w))
+		var q0 := node.basis.orthonormalized().get_rotation_quaternion()
+		node.basis = Basis(q0.slerp(target_local.get_rotation_quaternion(), w))
+
+# Put one hand on the gun: IK to the wrist, then turn the wrist. hand_g is the
+# hand's world basis, palm_g the world palm-centre target.
+static func _place_hand(shoulder: Node3D, elbow: Node3D, wrist: Node3D, palm_g: Vector3, hand_g: Basis, pole_g: Vector3, w: float) -> void:
+	var elb_fk: float = elbow.rotation.x
+	var eff: Vector3 = WRIST_PT if wrist else HAND_PT
+	var target: Vector3 = palm_g - hand_g * PALM_FROM_WRIST if wrist else palm_g
+	var sh_local := _ik_arm(shoulder, elbow, target, pole_g, eff)
+	_blend_basis(shoulder, sh_local, w)
+	elbow.rotation.x = lerpf(elb_fk, elbow.rotation.x, w)
+	if wrist:
+		var wl: Basis = elbow.global_basis.orthonormalized().inverse() * hand_g
+		_blend_basis(wrist, wl, w)
 
 # Pose both arms + the gun for the weapon in the right hand. Called last, after
 # the stance code has set torso/pelvis (the FK arm pose is the blend source).
@@ -2201,6 +2230,8 @@ static func _apply_hold(parts: Dictionary, model_root: Node3D, armed: bool, aim_
 	var r_arm: Node3D = parts.get("right_arm") as Node3D
 	var l_elb: Node3D = parts.get("left_elbow") as Node3D
 	var r_elb: Node3D = parts.get("right_elbow") as Node3D
+	var l_wr: Node3D = parts.get("left_wrist") as Node3D
+	var r_wr: Node3D = parts.get("right_wrist") as Node3D
 	if w_mount == null or l_elb == null or r_elb == null or model_root == null:
 		return
 	var wid: String = current_weapon_id(w_mount) if armed else ""
@@ -2211,6 +2242,9 @@ static func _apply_hold(parts: Dictionary, model_root: Node3D, armed: bool, aim_
 	parts["_blade"] = float(spec.get("blade", 0.0)) * w * (1.0 - sprint) * (0.0 if prone else 1.0)
 	if wid == "" or w < 0.01:
 		w_mount.position = HAND_PT
+		for wr in [l_wr, r_wr]:
+			if wr:
+				(wr as Node3D).basis = (wr as Node3D).basis.slerp(Basis.IDENTITY, 0.25)
 		return
 	var mb := model_root.global_basis.orthonormalized()
 	var pitch: float = clampf(aim_pitch, -0.9, 0.9) * (0.5 if prone else 0.9)
@@ -2219,8 +2253,9 @@ static func _apply_hold(parts: Dictionary, model_root: Node3D, armed: bool, aim_
 	# Lowered amount: sprinting, drawing the weapon (equip_frac 1 = just drawn).
 	var low: float = clampf(maxf(sprint, equip_frac), 0.0, 1.0)
 	var reload_k: float = sin(clampf(reload_frac, 0.0, 1.0) * PI)
+	var grip: Vector3 = spec["grip"]
 	var gun_b: Basis
-	var hand_g: Vector3
+	var r_palm_g: Vector3
 	if long_gun:
 		var pocket := Vector3(-0.065, -0.03, 0.05) if scoped else Vector3(-0.045, -0.065, 0.055)
 		var cant: float = 0.0 if scoped else 0.06
@@ -2230,48 +2265,58 @@ static func _apply_hold(parts: Dictionary, model_root: Node3D, armed: bool, aim_
 		gun_b = Basis(ready_b.get_rotation_quaternion().slerp(port_b.get_rotation_quaternion(), low))
 		gun_b = gun_b * Basis.from_euler(Vector3(0.10 * reload_k, 0.0, 0.32 * reload_k)) # tip to see the mag
 		var butt_g: Vector3 = sh_g + aim_b * pocket
-		var gun_origin_ready: Vector3 = butt_g - gun_b * (spec["butt"] as Vector3)
-		var hand_ready: Vector3 = gun_origin_ready + gun_b * (spec["grip"] as Vector3)
-		var hand_port: Vector3 = sh_g + mb * Vector3(-0.07, -0.30, 0.17)
-		hand_g = hand_ready.lerp(hand_port, low)
+		var origin_ready: Vector3 = butt_g - gun_b * (spec["butt"] as Vector3)
+		var grip_ready: Vector3 = origin_ready + gun_b * grip
+		var grip_port: Vector3 = sh_g + mb * Vector3(-0.07, -0.30, 0.17)
+		r_palm_g = grip_ready.lerp(grip_port, low)
 	else:
 		# Pistol: two-handed isosceles out in front; sprint = one hand, low.
-		var hand_aim: Vector3 = sh_g + aim_b * (Vector3(-0.16, -0.045, 0.43) if scoped else Vector3(-0.15, -0.10, 0.38))
-		var hand_low: Vector3 = sh_g + mb * Vector3(0.04, -0.47, 0.10)
-		hand_g = hand_aim.lerp(hand_low, low)
+		var aim_pt: Vector3 = sh_g + aim_b * (Vector3(-0.16, -0.045, 0.43) if scoped else Vector3(-0.15, -0.10, 0.38))
+		var low_pt: Vector3 = sh_g + mb * Vector3(0.04, -0.47, 0.10)
+		r_palm_g = aim_pt.lerp(low_pt, low)
 		var low_b := mb * Basis.from_euler(Vector3(1.15, 0.0, 0.0))
 		gun_b = Basis(aim_b.get_rotation_quaternion().slerp(low_b.get_rotation_quaternion(), low))
 		gun_b = gun_b * Basis.from_euler(Vector3(-0.35 * reload_k, 0.0, 0.25 * reload_k))
-	var gun_origin: Vector3 = hand_g - gun_b * (spec["grip"] as Vector3)
+	# r_palm_g so far = where the grip centre goes; gun origin follows from it.
+	var gun_origin: Vector3 = r_palm_g - gun_b * grip
 
-	# Right (trigger) arm: elbow down and out.
-	var r_local := _ik_arm(r_arm, r_elb, hand_g, mb * Vector3(0.65, -1.0, -0.25))
-	var r_elb_ik: float = r_elb.rotation.x
-	_blend_arm(r_arm, r_local, w)
-	# Gun follows the right hand (placed exactly on the grip).
+	# Right hand: palm against the grip's right side, fingers round its front.
+	var down_fwd := Vector3(0.0, -0.60, 0.80)
+	var r_hand := gun_b * _hand_basis(Vector3(-0.92, 0.0, 0.38), Vector3(-0.40, -0.46, 0.79), 1.0)
+	var r_palm: Vector3 = gun_origin + gun_b * (grip + Vector3(GRIP_HALF - 0.004, 0.026, -0.014))
+	_place_hand(r_arm, r_elb, r_wr, r_palm, r_hand, mb * Vector3(0.65, -1.0, -0.25), w)
+	# The mount hangs off the right forearm: set it only after that arm moved.
 	w_mount.global_transform = Transform3D(gun_b, gun_origin)
 
-	# Left (support) arm: farthest point of the gun's rail that the arm reaches.
-	var sup: Vector3 = spec["sup"]
-	var reach: float = (l_elb.position.length() + HAND_PT.length()) * 0.97
-	var l_sh := l_arm.global_position
-	var sup_g: Vector3 = gun_origin + gun_b * Vector3(spec["sx"], sup.x, sup.z)
-	var steps := 8
-	for i in steps + 1:
-		var z: float = lerpf(sup.z, sup.y, float(i) / float(steps))
-		sup_g = gun_origin + gun_b * Vector3(spec["sx"], sup.x, z)
-		if sup_g.distance_to(l_sh) <= reach:
-			break
+	# Left hand.
 	var support_on: float = 1.0
 	if not long_gun:
 		support_on = 1.0 - clampf(low * 1.6, 0.0, 1.0) # one-handed while sprinting
+	var lw: float = w * support_on
+	if lw <= 0.01:
+		if l_wr:
+			l_wr.basis = l_wr.basis.slerp(Basis.IDENTITY, 0.25)
+		return
+	var sup: Vector3 = spec["sup"]
+	var l_palm_l: Vector3
+	var l_hand_l: Basis
+	if long_gun:
+		# Farthest point along the rail the arm still reaches comfortably.
+		var reach: float = (l_elb.position.length() + WRIST_PT.length()) * 0.96
+		var l_sh := l_arm.global_position
+		l_hand_l = _hand_basis(Vector3(0.30, 0.95, 0.0), Vector3(0.35, 0.0, 0.94), -1.0)
+		var off: Vector3 = l_hand_l * PALM_FROM_WRIST
+		l_palm_l = Vector3(spec["sx"], sup.x, sup.y)
+		for i in 9:
+			var p := Vector3(spec["sx"], sup.x, lerpf(sup.z, sup.y, float(i) / 8.0))
+			if (gun_origin + gun_b * (p - off)).distance_to(l_sh) <= reach:
+				l_palm_l = p
+				break
+	else:
+		l_hand_l = _hand_basis(Vector3(1, 0, 0), down_fwd + Vector3(0, -0.15, 0), -1.0)
+		l_palm_l = grip + Vector3(spec["sx"] - 0.002, -0.008, 0.006)
 	if reload_k > 0.0:
-		sup_g = sup_g.lerp(gun_origin + gun_b * (spec["mag"] as Vector3) + gun_b * Vector3(-0.03, -0.03, 0.0), reload_k)
-	if support_on > 0.01:
-		var l_elb_fk: float = l_elb.rotation.x
-		var l_local := _ik_arm(l_arm, l_elb, sup_g, mb * Vector3(-0.55, -1.0, 0.05))
-		var lw: float = w * support_on
-		_blend_arm(l_arm, l_local, lw)
-		l_elb.rotation.x = lerpf(l_elb_fk, l_elb.rotation.x, lw)
-	if w < 0.999:
-		r_elb.rotation.x = r_elb_ik # (_blend_arm only blends the shoulder)
+		l_palm_l = l_palm_l.lerp(spec["mag"], reload_k)
+		var mag_hand := _hand_basis(Vector3(1, 0, 0), Vector3(0, -0.4, 0.9), -1.0)
+		l_hand_l = Basis(l_hand_l.get_rotation_quaternion().slerp(mag_hand.get_rotation_quaternion(), reload_k))
+	_place_hand(l_arm, l_elb, l_wr, gun_origin + gun_b * l_palm_l, gun_b * l_hand_l, mb * Vector3(-0.55, -1.0, 0.05), lw)

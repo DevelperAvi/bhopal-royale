@@ -901,18 +901,25 @@ static func _build_foot(l: Dictionary, ankle: Node3D, skin_m: Material) -> void:
 				for i in 4:
 					ankle.add_child(mp.call(Characters._box(Vector3(0.034, 0.004, 0.006)), Vector3(0, -0.020 + i * 0.026, 0.068 - i * 0.012), Characters._mat(Color(0.12, 0.10, 0.08), 0.0, 0.8), Vector3(-40, 0, 0)))
 
-static func _build_hand(elbow: Node3D, side_sign: float, skin_m: Material, fem: bool) -> void:
+static func _build_hand(elbow: Node3D, side_sign: float, skin_m: Material, fem: bool) -> Node3D:
 	var mp := Characters._mesh_part
+	# Hand hangs from a wrist joint (gun holds turn it to wrap grips).
+	var wrist := Node3D.new()
+	wrist.name = "Wrist"
+	wrist.position = Characters.WRIST_PT
+	elbow.add_child(wrist)
+	var wp: Vector3 = Characters.WRIST_PT
 	var k := 0.88 if fem else 1.0
 	var palm := [{"y": 0.0, "rx": 0.021 * k, "rz_f": 0.030 * k, "rz_b": 0.030 * k, "sq": 0.20},
 		{"y": -0.042, "rx": 0.015 * k, "rz_f": 0.036 * k, "rz_b": 0.036 * k, "sq": 0.28},
 		{"y": -0.074, "rx": 0.013 * k, "rz_f": 0.034 * k, "rz_b": 0.034 * k, "sq": 0.30}]
-	elbow.add_child(mp.call(Characters._loft_mesh("av_palm_" + str(k), palm, 14, true, true), Vector3(0, -0.252, 0.004), skin_m))
+	wrist.add_child(mp.call(Characters._loft_mesh("av_palm_" + str(k), palm, 14, true, true), Vector3(0, -0.252, 0.004) - wp, skin_m))
 	var fin := [{"y": 0.0, "rx": 0.011 * k, "rz_f": 0.031 * k, "rz_b": 0.031 * k, "sq": 0.32},
 		{"y": -0.034, "rx": 0.009 * k, "rz_f": 0.029 * k, "rz_b": 0.029 * k, "z_off": 0.006, "sq": 0.30},
 		{"y": -0.066, "rx": 0.006 * k, "rz_f": 0.024 * k, "rz_b": 0.024 * k, "z_off": 0.012, "sq": 0.22}]
-	elbow.add_child(mp.call(Characters._loft_mesh("av_fing_" + str(k), fin, 14, true, true), Vector3(side_sign * -0.004, -0.322, 0.008), skin_m, Vector3(0, 0, side_sign * -6)))
-	elbow.add_child(mp.call(Characters._capsule(0.009 * k, 0.046 * k, 10), Vector3(-side_sign * 0.015, -0.298, 0.036), skin_m, Vector3(28, 0, side_sign * 16)))
+	wrist.add_child(mp.call(Characters._loft_mesh("av_fing_" + str(k), fin, 14, true, true), Vector3(side_sign * -0.004, -0.322, 0.008) - wp, skin_m, Vector3(0, 0, side_sign * -6)))
+	wrist.add_child(mp.call(Characters._capsule(0.009 * k, 0.046 * k, 10), Vector3(-side_sign * 0.015, -0.298, 0.036) - wp, skin_m, Vector3(28, 0, side_sign * 16)))
+	return wrist
 
 # Open band (collar / hood edge) built from rings that skip the front.
 static func _open_band(key: String, rows: Array, gap_deg: float) -> ArrayMesh:
@@ -1053,13 +1060,15 @@ static func build_rig(id: String, parent: Node3D) -> Dictionary:
 			elbow.get_parent().add_child(_ring_part(ua_rings, -sleeve + 0.006, 0.003, 0.014, _cloth(sleeve_c.darkened(0.08))))
 		elif sleeve >= 0.40:
 			elbow.add_child(_ring_part(fa_rings, 0.275 - sleeve + 0.012, 0.004, 0.026, _cloth(sleeve_c.darkened(0.12))))
-		_build_hand(elbow, side, skin_m, fem)
+		var wrist := _build_hand(elbow, side, skin_m, fem)
 		if side < 0.0:
 			parts["left_arm"] = shoulder
 			parts["left_elbow"] = elbow
+			parts["left_wrist"] = wrist
 		else:
 			parts["right_arm"] = shoulder
 			parts["right_elbow"] = elbow
+			parts["right_wrist"] = wrist
 
 	# Legs
 	var bd := _bot_def(l)
