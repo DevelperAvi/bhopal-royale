@@ -81,8 +81,8 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(52.0)
 	floor_snap_length = 0.25
 	hp = max_hp
-	character_id = Characters.get_ids()[randi() % Characters.get_ids().size()]
-	display_name = Characters.get_data(character_id)["display_name"] + " (Bot)"
+	character_id = Avatar.bot_id()
+	display_name = Avatar.bot_name() + " (Bot)"
 	model_root.rotation.y = PI # Rig faces +Z while look_at aligns -Z
 	rig_parts = Characters.build_character_rig(character_id, model_root)
 	_weapon_nodes = Characters.build_weapon_set(rig_parts["weapon_mount"])

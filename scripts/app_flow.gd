@@ -77,7 +77,7 @@ const LOADING_TIPS := [
 
 var game_manager: Node = null
 var player_name: String = "Guest%d" % (randi() % 90000 + 10000)
-var selected_character_id: String = "nawab_e_bhopal"
+var selected_character_id: String = Avatar.default_id()
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
 var selected_vehicle_id: String = "thar"
@@ -212,7 +212,7 @@ func _load_from_profile() -> void:
 	if saved_name != "":
 		player_name = saved_name
 	var saved_char: String = str(profile.get("selected_character_id")) if profile.get("selected_character_id") != null else ""
-	if saved_char != "" and Characters.get_ids().has(saved_char):
+	if saved_char != "" and Avatar.is_look(saved_char):
 		selected_character_id = saved_char
 	var saved_map: String = str(profile.get("selected_map_id")) if profile.get("selected_map_id") != null else ""
 	if saved_map != "":
@@ -1597,6 +1597,8 @@ func _rebuild_preview_character() -> void:
 		_preview_model_root.remove_child(ch)
 		ch.queue_free()
 	_preview_rig_parts = Characters.build_character_rig(selected_character_id, _preview_model_root)
+	if _preview_rig_parts.has("backpack"):
+		(_preview_rig_parts["backpack"] as Node3D).visible = false # lobby shows the outfit, not the gear
 	if _preview_rig_parts.has("weapon_mount"):
 		_preview_weapons = Characters.build_weapon_set(_preview_rig_parts["weapon_mount"])
 		for wkey in _preview_weapons:
@@ -1654,7 +1656,7 @@ func _populate_drawer(tab_id: String) -> void:
 			_drawer_title.text = "SELECT BATTLEGROUND"
 			_build_drawer_maps()
 		"clothes":
-			_drawer_title.text = "CLOTHES & FIGHTERS"
+			_drawer_title.text = "WARDROBE — YOUR FIGHTER"
 			_build_drawer_clothes()
 		"guns":
 			_drawer_title.text = "ARMORY — DROP WEAPON"
@@ -1846,72 +1848,192 @@ func _build_drawer_clothes() -> void:
 		)
 		g_row.add_child(g_btn)
 
-	for cid in Characters.get_ids():
-		var data := Characters.get_data(cid)
-		var is_sel: bool = (cid == selected_character_id)
-		var card := PanelContainer.new()
-		UITheme.apply_card(card, is_sel, 12)
-		_drawer_content.add_child(card)
+	_build_wardrobe()
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		card.add_child(row)
+# ---------------- wardrobe: custom fighter ----------------
+var _wr_tab := "body"
 
-		var badge := Control.new()
-		badge.custom_minimum_size = Vector2(46, 66)
-		var c1: Color = data["color_primary"]
-		var c2: Color = data["color_secondary"]
-		badge.draw.connect(func():
-			badge.draw_rect(Rect2(0, 0, badge.size.x, badge.size.y * 0.65), c1)
-			badge.draw_rect(Rect2(0, badge.size.y * 0.65, badge.size.x, badge.size.y * 0.35), c2)
-			badge.draw_rect(Rect2(Vector2.ZERO, badge.size), UITheme.COL_GOLD if is_sel else Color(1, 1, 1, 0.35), false, 1.5)
-		)
-		row.add_child(badge)
+func _wr_look() -> Dictionary:
+	return Avatar.decode(selected_character_id)
 
-		var vb := VBoxContainer.new()
-		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vb.add_theme_constant_override("separation", 3)
-		row.add_child(vb)
+func _wr_set(key: String, val) -> void:
+	var l := _wr_look()
+	l[key] = val
+	if key == "g":
+		l["hs"] = 0
+		l["bd"] = 0
+		if val == "m" and l["bt"] == "skirt":
+			l["bt"] = "shorts"
+	_wr_apply(Avatar.encode(l))
 
-		var hdr := HBoxContainer.new()
-		vb.add_child(hdr)
-		var name_l := Label.new()
-		name_l.text = "%s  [%s]" % [data["display_name"], data["perk_label"]]
-		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_l.add_theme_font_size_override("font_size", 14)
-		UITheme.apply_gold_text(name_l)
-		if not is_sel: name_l.add_theme_color_override("font_color", UITheme.TEXT)
-		hdr.add_child(name_l)
+func _wr_apply(id: String) -> void:
+	selected_character_id = id
+	_save_to_profile()
+	_rebuild_preview_character()
+	_refresh_lobby_ui()
+	var sv := _drawer_scroll.scroll_vertical if _drawer_scroll else 0
+	_populate_drawer("clothes")
+	_restore_drawer_scroll(sv)
 
-		var sel_btn := Button.new()
-		sel_btn.text = "EQUIPPED" if is_sel else "EQUIP"
-		sel_btn.custom_minimum_size = Vector2(86, 28)
-		UITheme.apply_action_button(sel_btn, UITheme.COL_GOLD if is_sel else UITheme.COL_UTILITY, 8, 11)
-		var char_id: String = cid
-		sel_btn.pressed.connect(func():
-			selected_character_id = char_id
-			_save_to_profile()
-			_rebuild_preview_character()
-			_refresh_lobby_ui()
-			_populate_drawer("clothes")
-		)
-		hdr.add_child(sel_btn)
+func _restore_drawer_scroll(sv: int) -> void:
+	for i in 2:
+		await get_tree().process_frame
+	if _drawer_scroll:
+		_drawer_scroll.scroll_vertical = sv
 
-		var desc_l := Label.new()
-		desc_l.text = data["description"]
-		desc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc_l.add_theme_font_size_override("font_size", 11)
-		desc_l.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
-		vb.add_child(desc_l)
+func _wr_header(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 12)
+	UITheme.apply_gold_text(l)
+	_drawer_content.add_child(l)
 
-		var bars_row := HBoxContainer.new()
-		bars_row.add_theme_constant_override("separation", 10)
-		vb.add_child(bars_row)
-		var spd_r: float = float(data["base_speed"]) / 6.2
-		var acc_r: float = float(data["base_accuracy"]) / 1.25
-		var sta_r: float = float(data["base_stamina"]) / 130.0
-		_add_stat_bar(bars_row, "SPEED", spd_r, UITheme.COL_GOLD)
-		_add_stat_bar(bars_row, "STAM", sta_r, UITheme.COL_HEAL)
+# A grid of text options (one selected).
+func _wr_options(title: String, key: String, opts: Array, cur: String) -> void:
+	_wr_header(title)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	_drawer_content.add_child(grid)
+	for o in opts:
+		var oid: String = o[0]
+		var b := Button.new()
+		b.text = o[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		var sel := oid == cur
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if sel else UITheme.COL_NEUTRAL, 8, 12)
+		b.pressed.connect(func(): _wr_set(key, oid))
+		grid.add_child(b)
+
+# Same, for integer-indexed options (hair style, beard).
+func _wr_options_i(title: String, key: String, opts: Array, cur: int) -> void:
+	var as_s := []
+	for i in opts.size():
+		as_s.append([str(i), opts[i][1]])
+	_wr_header(title)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	_drawer_content.add_child(grid)
+	for i in opts.size():
+		var b := Button.new()
+		b.text = opts[i][1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if i == cur else UITheme.COL_NEUTRAL, 8, 12)
+		var idx := i
+		b.pressed.connect(func(): _wr_set(key, idx))
+		grid.add_child(b)
+
+# A row of colour swatches.
+func _wr_swatches(title: String, key: String, cols: Array, cur: int) -> void:
+	if title != "":
+		_wr_header(title)
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	_drawer_content.add_child(flow)
+	for i in cols.size():
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(40, 40)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = cols[i]
+		sb.set_corner_radius_all(20)
+		sb.set_border_width_all(3 if i == cur else 1)
+		sb.border_color = UITheme.COL_GOLD if i == cur else Color(1, 1, 1, 0.35)
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, sb)
+		var idx := i
+		b.pressed.connect(func(): _wr_set(key, idx))
+		flow.add_child(b)
+
+func _wr_table(t: Dictionary, g: String) -> Array:
+	var out := []
+	for k in t:
+		if k == "skirt" and g != "f":
+			continue
+		out.append([k, Avatar.label_of(t, k, g)])
+	return out
+
+func _build_wardrobe() -> void:
+	var l := _wr_look()
+	var g: String = l["g"]
+	# Section tabs
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 4)
+	_drawer_content.add_child(tabs)
+	for t in [["body", "BODY"], ["tops", "TOPS"], ["bottoms", "BOTTOMS"], ["shoes", "SHOES"], ["extras", "EXTRAS"]]:
+		var b := Button.new()
+		b.text = t[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 36)
+		UITheme.apply_action_button(b, UITheme.COL_GOLD if _wr_tab == t[0] else UITheme.COL_UTILITY, 8, 11)
+		var tid: String = t[0]
+		b.pressed.connect(func():
+			_wr_tab = tid
+			_populate_drawer("clothes"))
+		tabs.add_child(b)
+	match _wr_tab:
+		"body":
+			_wr_options("CHARACTER", "g", [["m", "MALE"], ["f", "FEMALE"]], g)
+			_wr_swatches("SKIN TONE", "sk", Avatar.SKIN_TONES, l["sk"])
+			_wr_options_i("HAIR STYLE", "hs", Avatar.hair_opts(g), l["hs"])
+			_wr_swatches("HAIR COLOUR", "hc", Avatar.HAIR_COLS, l["hc"])
+			if g == "m":
+				_wr_options_i("FACIAL HAIR", "bd", Avatar.BEARDS, l["bd"])
+		"tops":
+			_wr_options("TOP", "tp", _wr_table(Avatar.TOPS, g), l["tp"])
+			if l["tp"] != "none":
+				_wr_swatches("", "tpc", Avatar.PALETTE, l["tpc"])
+			_wr_options("INNER WEAR", "in", _wr_table(Avatar.INNERS, g), l["in"])
+			if l["in"] != "none":
+				_wr_swatches("", "inc", Avatar.PALETTE, l["inc"])
+		"bottoms":
+			_wr_options("BOTTOMS", "bt", _wr_table(Avatar.BOTTOMS, g), l["bt"])
+			if l["bt"] != "none":
+				_wr_swatches("", "btc", Avatar.PALETTE, l["btc"])
+		"shoes":
+			_wr_options("FOOTWEAR", "sh", _wr_table(Avatar.SHOES, g), l["sh"])
+			if l["sh"] != "none":
+				_wr_swatches("", "shc", Avatar.PALETTE, l["shc"])
+		"extras":
+			_wr_options("GLASSES & GOGGLES", "ey", _wr_table(Avatar.EYES, g), l["ey"])
+			_wr_options("HATS", "ht", _wr_table(Avatar.HATS, g), l["ht"])
+			if l["ht"] != "none":
+				_wr_swatches("", "htc", Avatar.PALETTE, l["htc"])
+	# Quick actions
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	_drawer_content.add_child(row)
+	var rnd := Button.new()
+	rnd.text = "RANDOM OUTFIT"
+	rnd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rnd.custom_minimum_size = Vector2(0, 38)
+	UITheme.apply_action_button(rnd, UITheme.COL_UTILITY, 8, 11)
+	rnd.pressed.connect(func():
+		var r := Avatar.decode(Avatar.random_id(randi()))
+		var cur := _wr_look()
+		for k in ["g", "sk", "hs", "hc", "bd"]: # keep the body, change the clothes
+			r[k] = cur[k]
+		if r["g"] == "m" and r["bt"] == "skirt":
+			r["bt"] = "jeans"
+		_wr_apply(Avatar.encode(r)))
+	row.add_child(rnd)
+	var rst := Button.new()
+	rst.text = "BASE OUTFIT"
+	rst.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rst.custom_minimum_size = Vector2(0, 38)
+	UITheme.apply_action_button(rst, UITheme.COL_NEUTRAL, 8, 11)
+	rst.pressed.connect(func():
+		var cur := _wr_look()
+		var b := Avatar.DEFAULTS.duplicate()
+		for k in ["g", "sk", "hs", "hc", "bd"]:
+			b[k] = cur[k]
+		_wr_apply(Avatar.encode(b)))
+	row.add_child(rst)
 
 func _build_drawer_guns() -> void:
 	for opt in WEAPON_CATALOG:

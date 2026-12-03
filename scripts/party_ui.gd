@@ -270,6 +270,8 @@ func _sync_stage(viewport: SubViewport) -> void:
 		root.add_child(disc)
 		var char_id := str(info.get("char", "nawab_e_bhopal"))
 		var parts: Dictionary = Characters.build_character_rig(char_id, root)
+		if parts.has("backpack"):
+			(parts["backpack"] as Node3D).visible = false
 		var tag := Label3D.new()
 		tag.text = str(info.get("name", "Player"))
 		tag.position = Vector3(0, 2.15, 0)

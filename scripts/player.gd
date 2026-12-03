@@ -61,7 +61,7 @@ const PARACHUTE_MAX_MANUAL_ALT := 185.0
 const PARACHUTE_FORCE_LAND_TIMEOUT := 14.0
 const EQUIP_DURATION := 0.35
 
-@export var character_id: String = "nawab_e_bhopal"
+@export var character_id: String = Avatar.default_id()
 @export var walk_speed: float = 5.2
 @export var sprint_multiplier: float = 1.6
 @export var jump_velocity: float = 4.9

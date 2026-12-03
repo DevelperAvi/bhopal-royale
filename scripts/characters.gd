@@ -83,6 +83,8 @@ static func get_ids() -> Array:
 	return ROSTER.keys()
 
 static func get_data(id: String) -> Dictionary:
+	if Avatar.is_look(id):
+		return Avatar.data_for(id)
 	return ROSTER.get(id, ROSTER["nawab_e_bhopal"])
 
 static func _get_normal_tex(kind: String) -> ImageTexture:
@@ -1169,6 +1171,8 @@ static func _build_armor_visuals(torso: Node3D, head_pivot: Node3D, parts: Dicti
 static func build_character_rig(id: String, parent: Node3D) -> Dictionary:
 	for child in parent.get_children():
 		child.queue_free()
+	if Avatar.is_look(id):
+		return Avatar.build_rig(id, parent)
 
 	var data := get_data(id)
 	var parts := {}

@@ -15,7 +15,7 @@ var last_kills: int = 0
 var last_won: bool = false
 var permissions_granted: bool = false
 var player_name: String = ""
-var selected_character_id: String = "nawab_e_bhopal"
+var selected_character_id: String = Avatar.default_id()
 var selected_map_id: String = "bhopal_royale"
 var selected_weapon_id: String = ""
 var selected_vehicle_id: String = "thar"
@@ -39,7 +39,9 @@ func load_profile() -> void:
 		best_placement = data.get("best_placement", 999)
 		permissions_granted = bool(data.get("permissions_granted", false))
 		player_name = String(data.get("player_name", ""))
-		selected_character_id = String(data.get("selected_character_id", "nawab_e_bhopal"))
+		selected_character_id = String(data.get("selected_character_id", Avatar.default_id()))
+		if not Avatar.is_look(selected_character_id):
+			selected_character_id = Avatar.default_id() # old fixed outfits -> new fighter
 		selected_map_id = String(data.get("selected_map_id", "bhopal_royale"))
 		selected_weapon_id = String(data.get("selected_weapon_id", ""))
 		selected_vehicle_id = String(data.get("selected_vehicle_id", "thar"))

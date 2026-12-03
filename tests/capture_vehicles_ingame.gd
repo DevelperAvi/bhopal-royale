@@ -22,6 +22,9 @@ func _init() -> void:
 	paused = false
 	var player: Node3D = current_scene.get_node("Player")
 	player.call("force_eject_from_plane")
+	var look := OS.get_environment("AV_LOOK")
+	if look != "":
+		player.call("set_character", look)
 	for i in 30:
 		await physics_frame
 	for n in root.find_children("*", "CanvasLayer", true, false):
