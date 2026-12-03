@@ -65,6 +65,8 @@ const EQUIP_DURATION := 0.35
 @export var walk_speed: float = 5.2
 @export var sprint_multiplier: float = 1.6
 @export var jump_velocity: float = 4.9
+var _jump_buffer: float = 0.0 # s left on a queued jump press
+var _coyote: float = 0.0 # s left to jump after leaving the ground
 @export var mouse_sensitivity: float = 0.003
 @export var max_hp: float = 100.0
 @export var interact_range: float = 3.8
@@ -1778,10 +1780,9 @@ func request_jump() -> void:
 			if is_sitting or is_crouching:
 				_set_stance(Stance.STAND)
 				return
-			if is_on_floor():
-				velocity.y = jump_velocity
-				Sfx.play_ui("jump", -7.0)
-				_try_vault_ledge()
+			# Applied in _process_ground after the floor check (which clamps
+			# vertical speed while grounded and used to swallow the jump).
+			_jump_buffer = 0.15
 
 func _try_vault_ledge() -> void:
 	var space := get_world_3d().direct_space_state
@@ -2635,6 +2636,19 @@ func _process_ground(delta: float) -> void:
 			take_damage(fall_dmg, null)
 		_max_fall_speed_seen = 0.0
 		velocity.y = min(velocity.y, 0.0)
+
+	if is_on_floor():
+		_coyote = 0.12
+	else:
+		_coyote = maxf(0.0, _coyote - delta)
+	if _jump_buffer > 0.0:
+		_jump_buffer = maxf(0.0, _jump_buffer - delta)
+		if _coyote > 0.0 and velocity.y <= 0.5:
+			_jump_buffer = 0.0
+			_coyote = 0.0
+			velocity.y = jump_velocity
+			Sfx.play_ui("jump", -7.0)
+			_try_vault_ledge()
 
 	if global_position.y < -2.0:
 		global_position = game_manager.get_safe_spawn_position(global_position.x, global_position.z, false) if game_manager else Vector3(global_position.x, 0.25, global_position.z)
