@@ -46,12 +46,35 @@ const SHELL_LOD_RANGE := 60.0 # m: full hollow shell inside, closed block beyond
 static func convert(map_root: Node, max_count: int = 400, lake_rect: Rect2 = Rect2()) -> Array:
 	var pal: Dictionary = BhopalMap.create_architecture_palette()
 	var facade_mats: Array = pal["facade"]
-	var interior_mat := StandardMaterial3D.new()
-	interior_mat.albedo_color = Color(0.80, 0.76, 0.68)
-	interior_mat.roughness = 0.9
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.42, 0.36, 0.30)
-	floor_mat.roughness = 0.85
+	var interior_mat: Material = null
+	if ResourceLoader.exists("res://assets/shaders/interior.gdshader"):
+		var ish: Shader = load("res://assets/shaders/interior.gdshader")
+		if ish:
+			var im := ShaderMaterial.new()
+			im.shader = ish
+			interior_mat = im
+	if interior_mat == null:
+		var im_fb := StandardMaterial3D.new()
+		im_fb.albedo_color = Color(0.84, 0.80, 0.72)
+		im_fb.roughness = 0.9
+		interior_mat = im_fb
+
+	var floor_mat: Material = null
+	if ResourceLoader.exists("res://assets/shaders/interior_floor.gdshader"):
+		var fsh: Shader = load("res://assets/shaders/interior_floor.gdshader")
+		if fsh:
+			var fm := ShaderMaterial.new()
+			fm.shader = fsh
+			floor_mat = fm
+	if floor_mat == null:
+		var fm_fb := StandardMaterial3D.new()
+		fm_fb.albedo_color = Color(0.46, 0.40, 0.34)
+		fm_fb.roughness = 0.85
+		floor_mat = fm_fb
+
+	var decor_mat := StandardMaterial3D.new()
+	decor_mat.vertex_color_use_as_albedo = true
+	decor_mat.roughness = 0.72
 
 	var candidates: Array = []
 	var stack: Array = [map_root]
@@ -91,7 +114,7 @@ static func convert(map_root: Node, max_count: int = 400, lake_rect: Rect2 = Rec
 		if _overlaps_any(fp, placed):
 			continue
 		placed.append(fp)
-		var shell := _build_shell(fp, facade_mats[abs(hash(b.name)) % facade_mats.size()], interior_mat, floor_mat, abs(hash(b.name)))
+		var shell := _build_shell(fp, facade_mats[abs(hash(b.name)) % facade_mats.size()], interior_mat, floor_mat, decor_mat, abs(hash(b.name)))
 		b.get_parent().add_child(shell)
 		shell.global_transform = Transform3D(Basis(Vector3.UP, fp["angle"]), fp["center"])
 		for lp in shell.get_meta("loot_local"):
@@ -255,7 +278,7 @@ static func _orient_door(fp: Dictionary, blockers: Array, self_idx: int, seed_v:
 
 # ---------------- geometry ----------------
 
-static func _build_shell(fp: Dictionary, facade: Material, interior: Material, floor_mat: Material, seed_v: int) -> Node3D:
+static func _build_shell(fp: Dictionary, facade: Material, interior: Material, floor_mat: Material, decor_mat: Material, seed_v: int) -> Node3D:
 	var ha: float = fp["half"].x
 	var hb: float = fp["half"].y
 	var H: float = fp["height"]
@@ -350,9 +373,9 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 		var nrm := Vector3(-sin(ang), cos(ang), 0.0)
 		var mid := Vector3((x0 + x1) * 0.5, rise * 0.5, zsc) - nrm * 0.1
 		boxes.append([mid, Vector3(ramp_len + 0.3, 0.2, STAIR_W), KIND_COLLISION_ONLY, Basis(Vector3(0, 0, 1), ang)])
-		# Railings upstairs around the stairwell (open edge + foot end).
-		boxes.append([Vector3((x0 + x1) * 0.5, f2 + 0.5, zs1 + 0.04), Vector3(STAIR_RUN, 1.0, 0.08), KIND_SOLID])
-		boxes.append([Vector3(x0 - 0.04, f2 + 0.5, zsc), Vector3(0.08, 1.0, STAIR_W), KIND_SOLID])
+		# Railings upstairs around the stairwell (collision rail + open wooden balusters visually).
+		boxes.append([Vector3((x0 + x1) * 0.5, f2 + 0.5, zs1 + 0.04), Vector3(STAIR_RUN, 1.0, 0.08), KIND_COLLISION_ONLY])
+		boxes.append([Vector3(x0 - 0.04, f2 + 0.5, zsc), Vector3(0.08, 1.0, STAIR_W), KIND_COLLISION_ONLY])
 		if has_ceil2:
 			boxes.append([Vector3(0, ceil2 + 0.1, 0), Vector3(in_x, 0.2, in_z), KIND_SOLID])
 		loot_local.append(Vector3(ha * 0.3, f2 + 0.25, (front_z0 + front_z1) * 0.5))
@@ -363,7 +386,8 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	var st_ext := SurfaceTool.new()
 	var st_int := SurfaceTool.new()
 	var st_floor := SurfaceTool.new()
-	for st in [st_ext, st_int, st_floor]:
+	var st_decor := SurfaceTool.new()
+	for st in [st_ext, st_int, st_floor, st_decor]:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for bx in boxes:
 		var kind: int = bx[2]
@@ -371,6 +395,7 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 			continue
 		var is_floor: bool = kind == KIND_FLOOR or kind == KIND_VISUAL_FLOOR
 		_add_box(bx[0], bx[1], ha, hb, H, st_ext, st_floor if is_floor else st_int)
+	_add_interior_decor(st_decor, boxes, ha, hb, H, dz, door_w, door_h, windows, two_storey, x0, x1, -hb + t, f2, ceil2 if has_ceil2 else H - 0.2, seed_v)
 	var mesh := ArrayMesh.new()
 	st_ext.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, facade)
@@ -378,6 +403,10 @@ static func _build_shell(fp: Dictionary, facade: Material, interior: Material, f
 	mesh.surface_set_material(mesh.get_surface_count() - 1, interior)
 	st_floor.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, floor_mat)
+	var decor_arrs := st_decor.commit_to_arrays()
+	if not decor_arrs.is_empty() and decor_arrs[Mesh.ARRAY_VERTEX] != null and not (decor_arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, decor_arrs)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, decor_mat)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "EnterableBuilding"
@@ -494,6 +523,144 @@ static func add_fixtures(scene_root: Node) -> void:
 			hud.register_window(glass)
 	if OS.is_debug_build():
 		print("FIXTURES: %d doors, %d windows" % [hud.door_count(), hud.window_count()])
+
+# Realistic Old Bhopal interior architecture & furniture batched into one surface
+# (`decor_mat`), keeping doorways & stair corridors clear for player & BotAI nav.
+static func _add_interior_decor(st: SurfaceTool, boxes: Array, ha: float, hb: float, H: float, dz: float, door_w: float, door_h: float, windows: Array, two_storey: bool, x0: float, x1: float, z_back: float, f2: float, top_room: float, seed_v: int) -> void:
+	var wood := Color(0.32, 0.20, 0.12)
+	var wood_dark := Color(0.22, 0.14, 0.08)
+	var brass := Color(0.76, 0.62, 0.24)
+	var lamp_col := Color(0.98, 0.95, 0.84)
+	var in_x: float = ha * 2.0 - WALL_T * 2.0
+	var in_z: float = hb * 2.0 - WALL_T * 2.0
+
+	# 1. Doorway timber frame & threshold
+	var frame_t := 0.09
+	var frame_d := WALL_T + 0.05
+	_decor_box(st, Vector3(-door_w * 0.5 + frame_t * 0.5, door_h * 0.5, dz), Vector3(frame_t, door_h, frame_d), wood_dark)
+	_decor_box(st, Vector3(door_w * 0.5 - frame_t * 0.5, door_h * 0.5, dz), Vector3(frame_t, door_h, frame_d), wood_dark)
+	_decor_box(st, Vector3(0.0, door_h - frame_t * 0.5, dz), Vector3(door_w, frame_t, frame_d), wood_dark)
+
+	# 2. Timber window frames + stone sills around every window opening
+	var win_h: float = WIN_TOP - WIN_SILL
+	for w in windows:
+		var wp: Vector3 = w[0]
+		var wn: Vector3 = w[1]
+		var along_z := absf(wn.x) > 0.5
+		if along_z:
+			_decor_box(st, wp - Vector3(0, win_h * 0.5 + 0.03, 0), Vector3(WALL_T + 0.10, 0.07, WIN_W + 0.14), Color(0.56, 0.52, 0.45))
+			_decor_box(st, wp + Vector3(0, win_h * 0.5, 0), Vector3(WALL_T + 0.04, 0.07, WIN_W), wood)
+			_decor_box(st, wp + Vector3(0, 0, -WIN_W * 0.5 + 0.035), Vector3(WALL_T + 0.04, win_h, 0.07), wood)
+			_decor_box(st, wp + Vector3(0, 0, WIN_W * 0.5 - 0.035), Vector3(WALL_T + 0.04, win_h, 0.07), wood)
+		else:
+			_decor_box(st, wp - Vector3(0, win_h * 0.5 + 0.03, 0), Vector3(WIN_W + 0.14, 0.07, WALL_T + 0.10), Color(0.56, 0.52, 0.45))
+			_decor_box(st, wp + Vector3(0, win_h * 0.5, 0), Vector3(WIN_W, 0.07, WALL_T + 0.04), wood)
+			_decor_box(st, wp + Vector3(-WIN_W * 0.5 + 0.035, 0, 0), Vector3(0.07, win_h, WALL_T + 0.04), wood)
+			_decor_box(st, wp + Vector3(WIN_W * 0.5 - 0.035, 0, 0), Vector3(0.07, win_h, WALL_T + 0.04), wood)
+
+	# 3. Woven floor rug/dhurrie (thin visual layer in center of ground room)
+	if in_x >= 3.4 and in_z >= 3.4:
+		var rug_w: float = minf(in_x * 0.44, 2.8)
+		var rug_d: float = minf(in_z * 0.36, 2.1)
+		var rug_c := Vector3(0.0, 0.014, 0.35 if two_storey else 0.0)
+		var rug_pal: Array = [Color(0.56, 0.17, 0.16), Color(0.16, 0.38, 0.42), Color(0.62, 0.44, 0.18), Color(0.24, 0.36, 0.22)]
+		var rc: Color = rug_pal[seed_v % rug_pal.size()]
+		_decor_box(st, rug_c, Vector3(rug_w, 0.012, rug_d), Color(0.86, 0.80, 0.66))
+		_decor_box(st, rug_c + Vector3(0, 0.004, 0), Vector3(rug_w - 0.28, 0.010, rug_d - 0.28), rc)
+
+	# 4. Ceiling fan + lamp fixture (downstairs, and upstairs on 2-storey rooms)
+	var fan_ceil: float = (CEIL_Y if (two_storey or H > CEIL_Y + 0.8) else H - 0.2)
+	var fan_z: float = 0.55 if two_storey else 0.0
+	if in_x >= 3.2 and fan_ceil >= 2.7:
+		_decor_box(st, Vector3(0, fan_ceil - 0.14, fan_z), Vector3(0.06, 0.28, 0.06), brass)
+		_decor_box(st, Vector3(0, fan_ceil - 0.28, fan_z), Vector3(0.24, 0.09, 0.24), lamp_col)
+		_decor_box(st, Vector3(0, fan_ceil - 0.26, fan_z), Vector3(1.15, 0.025, 0.11), wood)
+		_decor_box(st, Vector3(0, fan_ceil - 0.26, fan_z), Vector3(0.11, 0.025, 1.15), wood)
+
+	# 5. Open stairwell timber balustrade on 2-storey buildings
+	if two_storey:
+		var zs1: float = z_back + STAIR_W
+		var zsc: float = z_back + STAIR_W * 0.5
+		_decor_box(st, Vector3((x0 + x1) * 0.5, f2 + 0.92, zs1 + 0.04), Vector3(STAIR_RUN + 0.08, 0.08, 0.09), wood_dark)
+		_decor_box(st, Vector3(x0 - 0.04, f2 + 0.92, zsc), Vector3(0.09, 0.08, STAIR_W + 0.08), wood_dark)
+		for pi in range(5):
+			var px: float = x0 + STAIR_RUN * float(pi) / 4.0
+			_decor_box(st, Vector3(px, f2 + 0.46, zs1 + 0.04), Vector3(0.06, 0.92, 0.06), wood)
+		for pz_i in range(3):
+			var pz: float = z_back + STAIR_W * float(pz_i) / 2.0
+			_decor_box(st, Vector3(x0 - 0.04, f2 + 0.46, pz), Vector3(0.06, 0.92, 0.06), wood)
+		if top_room - f2 >= 2.6:
+			_decor_box(st, Vector3(0, top_room - 0.14, 0.4), Vector3(0.06, 0.28, 0.06), brass)
+			_decor_box(st, Vector3(0, top_room - 0.28, 0.4), Vector3(0.22, 0.08, 0.22), lamp_col)
+
+	# 6. Perimeter room furnishings (clear of doorway [|x|<=1.4] and stair strip [z <= z_back+STAIR_W+0.5])
+	var side_free: float = (ha - WALL_T) - (door_w * 0.5 + 0.45)
+	if in_x >= 4.6 and in_z >= 4.4 and side_free >= 1.0:
+		var style: int = seed_v % 3
+		var sx_side: float = 1.0 if ((seed_v / 3) % 2 == 0) else -1.0
+		var corner_x: float = sx_side * (ha - WALL_T - 0.65)
+		var corner_z: float = hb - WALL_T - 1.15
+		if style == 0:
+			# Wooden Charpai / Bed + colorful mattress & bolster pillow
+			var bx := corner_x - sx_side * 0.25
+			_decor_box(st, Vector3(bx, 0.34, corner_z), Vector3(1.15, 0.10, 1.90), wood)
+			for lx in [-0.48, 0.48]:
+				for lz in [-0.82, 0.82]:
+					_decor_box(st, Vector3(bx + lx, 0.15, corner_z + lz), Vector3(0.08, 0.30, 0.08), wood_dark)
+			_decor_box(st, Vector3(bx, 0.44, corner_z), Vector3(1.06, 0.12, 1.80), Color(0.22, 0.42, 0.56))
+			_decor_box(st, Vector3(bx, 0.54, corner_z - 0.68), Vector3(0.84, 0.12, 0.28), Color(0.92, 0.88, 0.78))
+			boxes.append([Vector3(bx, 0.28, corner_z), Vector3(1.15, 0.56, 1.90), KIND_COLLISION_ONLY])
+		elif style == 1:
+			# Wooden study/tea table + bench/stool + corner cupboard
+			var tx := corner_x - sx_side * 0.18
+			_decor_box(st, Vector3(tx, 0.74, corner_z), Vector3(1.10, 0.07, 0.75), wood)
+			for lx in [-0.46, 0.46]:
+				for lz in [-0.30, 0.30]:
+					_decor_box(st, Vector3(tx + lx, 0.35, corner_z + lz), Vector3(0.07, 0.70, 0.07), wood_dark)
+			_decor_box(st, Vector3(tx, 0.42, corner_z - 0.65), Vector3(0.75, 0.06, 0.36), wood)
+			_decor_box(st, Vector3(tx + 0.15, 0.84, corner_z), Vector3(0.24, 0.14, 0.18), brass)
+			boxes.append([Vector3(tx, 0.40, corner_z), Vector3(1.10, 0.80, 0.75), KIND_COLLISION_ONLY])
+		else:
+			# Bazaar shop counter + display shelf against side wall
+			var cx := sx_side * (ha - WALL_T - 0.48)
+			var cz := 0.5 if two_storey else -0.2
+			_decor_box(st, Vector3(cx, 0.48, cz), Vector3(0.72, 0.94, 2.0), wood)
+			_decor_box(st, Vector3(cx, 0.98, cz), Vector3(0.80, 0.06, 2.08), wood_dark)
+			for gy in [1.14]:
+				_decor_box(st, Vector3(cx, gy, cz - 0.45), Vector3(0.32, 0.26, 0.32), Color(0.76, 0.34, 0.18))
+				_decor_box(st, Vector3(cx, gy, cz + 0.35), Vector3(0.36, 0.24, 0.40), Color(0.18, 0.48, 0.34))
+			boxes.append([Vector3(cx, 0.50, cz), Vector3(0.78, 1.00, 2.05), KIND_COLLISION_ONLY])
+
+		# Opposite side wall timber almirah/cupboard (when wide enough)
+		var ox := -sx_side * (ha - WALL_T - 0.32)
+		var oz := corner_z
+		_decor_box(st, Vector3(ox, 0.98, oz), Vector3(0.52, 1.94, 1.10), wood_dark)
+		_decor_box(st, Vector3(ox + sx_side * 0.26, 0.98, oz), Vector3(0.03, 1.78, 0.96), wood)
+		boxes.append([Vector3(ox, 0.98, oz), Vector3(0.54, 1.94, 1.10), KIND_COLLISION_ONLY])
+
+static func _decor_box(st: SurfaceTool, c: Vector3, s: Vector3, col: Color) -> void:
+	var h := s * 0.5
+	var faces := [
+		[Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), h.x, h.z, h.y],
+		[Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0), h.x, h.z, h.y],
+		[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1), h.y, h.x, h.z],
+		[Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), h.y, h.x, h.z],
+		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0), h.z, h.x, h.y],
+		[Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 1, 0), h.z, h.x, h.y],
+	]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1] * f[4]
+		var v: Vector3 = f[2] * f[5]
+		var fc: Vector3 = c + n * f[3]
+		var p0 := fc - u - v
+		var p1 := fc + u - v
+		var p2 := fc + u + v
+		var p3 := fc - u + v
+		for p in [p0, p2, p1, p0, p3, p2]:
+			st.set_normal(n)
+			st.set_color(col)
+			st.add_vertex(p)
 
 # Adds one box; each face goes to the exterior surface if it lies on the
 # building's outer boundary (outer wall faces, roof top), otherwise to the

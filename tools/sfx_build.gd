@@ -12,16 +12,24 @@ func _init() -> void:
 	rng.seed = 4242
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/sfx"))
 	var n := 0
-	# ---- footsteps ----
+	# ---- footsteps & locomotion ----
 	for i in 4:
 		_save("foot_walk_%d" % i, _footstep(0.75, 2600.0, false, 0.0)); n += 1
-		_save("foot_run_%d" % i, _footstep(1.0, 3800.0, true, 0.0)); n += 1
-		_save("foot_crouch_%d" % i, _footstep(0.45, 1500.0, false, 0.0)); n += 1
+		_save("foot_run_%d" % i, _footstep(1.05, 4100.0, true, 0.0)); n += 1
+		_save("foot_crouch_%d" % i, _footstep(0.42, 1400.0, false, 0.0)); n += 1
 		_save("foot_wood_%d" % i, _footstep(0.85, 2200.0, false, 1.0)); n += 1
+		_save("foot_tile_%d" % i, _footstep_tile()); n += 1
+		_save("foot_asphalt_%d" % i, _footstep_asphalt()); n += 1
+		_save("foot_prone_%d" % i, _prone_crawl()); n += 1
 		_save("foot_water_%d" % i, _water_step()); n += 1
+	for i in 2:
+		_save("gear_rustle_%d" % i, _mix([_cloth(0.16, 0.38), _delay(_click(3100.0 + i * 380.0, 0.22, 0.025), 0.03)])); n += 1
 	_save("jump", _jump()); n += 1
 	_save("land", _land()); n += 1
+	_save("land_hard", _land_hard()); n += 1
 	_save("stance", _cloth(0.22, 0.35)); n += 1
+	_save("stance_prone", _mix([_thump(72.0, 0.16, 0.72), _cloth(0.26, 0.55), _delay(_rattle(0.16, 0.28), 0.02)])); n += 1
+	_save("water_enter", _splash(0.75)); n += 1
 	# ---- weapon handling ----
 	_save("draw", _mix([_cloth(0.18, 0.5), _delay(_click(2400.0, 0.9, 0.05), 0.12)])); n += 1
 	_save("switch_click", _click(3200.0, 0.6, 0.03)); n += 1
@@ -59,17 +67,26 @@ func _init() -> void:
 	_save("door_open", _mix([_click(1600.0, 0.8, 0.04), _delay(_creak(0.55, 0.45), 0.05)])); n += 1
 	_save("door_close", _mix([_thump(110.0, 0.12, 1.0), _delay(_click(1500.0, 0.8, 0.04), 0.03)])); n += 1
 	_save("glass_break", _glass()); n += 1
-	# ---- vehicles (appended last so the sounds above stay identical) ----
-	# Engine loops are exactly periodic over 1 s -> seamless when looped; the
-	# game raises pitch_scale with RPM. Energy sits at 150 Hz-3 kHz so phone
-	# speakers (no real bass) still carry the engine note.
+	# ---- vehicles (per-model engine loops, starters, horns & tires/water) ----
 	for prof in ENGINES:
-		_save("engine_%s" % prof, _engine_loop(ENGINES[prof]), false); n += 1
-		_save("engine_start_%s" % prof, _engine_start(ENGINES[prof])); n += 1
-	_save("horn_auto_rickshaw", _horn([520.0], 0.17, 2, 0.09)); n += 1
+		if prof == "chetak":
+			_save("engine_chetak", _ev_scooter_loop(), false); n += 1
+			_save("engine_start_chetak", _ev_scooter_start()); n += 1
+		else:
+			_save("engine_%s" % prof, _engine_loop(ENGINES[prof]), false); n += 1
+			_save("engine_start_%s" % prof, _engine_start(ENGINES[prof])); n += 1
+	_save("horn_auto_rickshaw", _horn([520.0, 548.0], 0.13, 2, 0.08)); n += 1
+	_save("horn_thar", _horn([330.0, 415.0], 0.58, 1, 0.0)); n += 1
+	_save("horn_scorpio", _horn([385.0, 480.0], 0.54, 1, 0.0)); n += 1
+	_save("horn_suv_refined", _horn([420.0, 525.0], 0.48, 1, 0.0)); n += 1
+	_save("horn_nexon", _horn([485.0, 610.0], 0.40, 1, 0.0)); n += 1
 	_save("horn_bhopal_jeep", _horn([420.0, 525.0], 0.55, 1, 0.0)); n += 1
+	_save("horn_duke", _horn([640.0, 810.0], 0.26, 1, 0.0)); n += 1
+	_save("horn_karizma", _horn([590.0, 745.0], 0.28, 1, 0.0)); n += 1
+	_save("horn_commuter_bike", _horn([670.0], 0.14, 2, 0.07)); n += 1
 	_save("horn_motorcycle", _horn([610.0, 770.0], 0.32, 1, 0.0)); n += 1
-	_save("horn_boat", _horn([196.0, 247.0], 0.95, 1, 0.0)); n += 1
+	_save("horn_chetak", _horn([745.0], 0.15, 2, 0.08)); n += 1
+	_save("horn_boat", _horn([185.0, 233.0], 0.95, 1, 0.0)); n += 1
 	_save("tyre_skid", _skid(0.7)); n += 1
 	_save("car_crash", _crash()); n += 1
 	_save("boat_splash", _splash(0.6)); n += 1
@@ -160,6 +177,31 @@ func _footstep(strength: float, grit_hz: float, run: bool, wood: float) -> Packe
 	out.resize(int(sec * RATE))
 	return out
 
+func _footstep_tile() -> PackedFloat32Array:
+	var heel := _thump(rng.randf_range(135.0, 175.0), 0.06, 0.52)
+	var click := _click(rng.randf_range(1650.0, 2150.0), 0.36, 0.032)
+	var grit := _noise_burst(0.035, 3400.0, 0.22, 0.002, 0.01)
+	var room := _ring(rng.randf_range(340.0, 440.0), 0.09, 0.14)
+	var out := _mix([heel, _delay(click, 0.002), _delay(grit, 0.004), _delay(room, 0.003)])
+	out.resize(int(0.18 * RATE))
+	return out
+
+func _footstep_asphalt() -> PackedFloat32Array:
+	var sole := _thump(rng.randf_range(85.0, 112.0), 0.075, 0.62)
+	var grit := _noise_burst(0.055, rng.randf_range(3400.0, 4200.0), 0.44, 0.002, 0.014)
+	var slap := _click(rng.randf_range(950.0, 1300.0), 0.22, 0.024)
+	var out := _mix([sole, _delay(slap, 0.002), _delay(grit, 0.005)])
+	out.resize(int(0.19 * RATE))
+	return out
+
+func _prone_crawl() -> PackedFloat32Array:
+	var rub := _cloth(0.26, 0.65)
+	var grit := _noise_burst(0.22, rng.randf_range(1700.0, 2400.0), 0.42, 0.03, 0.09)
+	var strap := _click(rng.randf_range(2400.0, 3200.0), 0.18, 0.025)
+	var out := _mix([rub, _delay(grit, 0.02), _delay(strap, 0.08)])
+	out.resize(int(0.30 * RATE))
+	return out
+
 func _water_step() -> PackedFloat32Array:
 	return _mix([_noise_burst(0.25, 2600.0, 0.5, 0.01, 0.07), _delay(_noise_burst(0.15, 1400.0, 0.3, 0.02, 0.05), 0.06)])
 
@@ -171,10 +213,13 @@ func _ring(f: float, sec: float, vol: float) -> PackedFloat32Array:
 	return b
 
 func _jump() -> PackedFloat32Array:
-	return _mix([_cloth(0.25, 0.4), _delay(_rattle(0.12, 0.25), 0.03)])
+	return _mix([_thump(95.0, 0.08, 0.48), _noise_burst(0.08, 3200.0, 0.32, 0.003, 0.02), _delay(_cloth(0.24, 0.45), 0.02), _delay(_rattle(0.12, 0.22), 0.04)])
 
 func _land() -> PackedFloat32Array:
 	return _mix([_thump(60.0, 0.22, 0.9), _noise_burst(0.12, 2000.0, 0.5, 0.002, 0.03), _delay(_rattle(0.18, 0.35), 0.02)])
+
+func _land_hard() -> PackedFloat32Array:
+	return _mix([_thump(48.0, 0.28, 1.15), _delay(_thump(82.0, 0.14, 0.72), 0.03), _noise_burst(0.18, 2800.0, 0.72, 0.002, 0.055), _delay(_cloth(0.25, 0.55), 0.01), _delay(_rattle(0.24, 0.48), 0.02)])
 
 func _rattle(sec: float, vol: float = 0.5) -> PackedFloat32Array:
 	var b := _buf(sec)
@@ -303,11 +348,43 @@ func _explosion() -> PackedFloat32Array:
 # [hz, decay s, amp]; noise: [lowpass hz, amp]; uneven: V-twin offset;
 # knock: diesel clatter amp; wash: continuous water noise amp (boat).
 const ENGINES := {
-	"auto_rickshaw": {"fire": 42, "res": [[180.0, 0.010, 1.0], [540.0, 0.006, 0.6], [1300.0, 0.003, 0.35], [3200.0, 0.0015, 0.15]], "noise": [2500.0, 0.5], "uneven": 0.0, "knock": 0.0, "wash": 0.0},
+	"thar": {"fire": 38, "res": [[88.0, 0.018, 1.05], [225.0, 0.010, 0.72], [540.0, 0.005, 0.44]], "noise": [1650.0, 0.36], "uneven": 0.0, "knock": 0.42, "wash": 0.0},
+	"scorpio": {"fire": 44, "res": [[102.0, 0.015, 1.0], [275.0, 0.009, 0.72], [670.0, 0.0045, 0.46]], "noise": [1950.0, 0.34], "uneven": 0.0, "knock": 0.30, "wash": 0.0},
+	"suv_refined": {"fire": 54, "res": [[122.0, 0.013, 1.0], [330.0, 0.008, 0.65], [820.0, 0.004, 0.38]], "noise": [2300.0, 0.30], "uneven": 0.0, "knock": 0.14, "wash": 0.0},
+	"nexon": {"fire": 60, "res": [[155.0, 0.010, 1.0], [460.0, 0.006, 0.62], [1120.0, 0.003, 0.35]], "noise": [2500.0, 0.28], "uneven": 0.18, "knock": 0.04, "wash": 0.0},
 	"bhopal_jeep": {"fire": 56, "res": [[110.0, 0.014, 1.0], [330.0, 0.008, 0.7], [760.0, 0.004, 0.45]], "noise": [1800.0, 0.35], "uneven": 0.0, "knock": 0.25, "wash": 0.0},
+	"duke": {"fire": 46, "res": [[135.0, 0.013, 1.05], [390.0, 0.008, 0.78], [1080.0, 0.004, 0.48]], "noise": [4200.0, 0.72], "uneven": 0.38, "knock": 0.0, "wash": 0.0},
+	"karizma": {"fire": 56, "res": [[158.0, 0.011, 1.0], [480.0, 0.0065, 0.68], [1220.0, 0.0035, 0.42]], "noise": [3600.0, 0.55], "uneven": 0.16, "knock": 0.0, "wash": 0.0},
+	"commuter_bike": {"fire": 64, "res": [[188.0, 0.009, 0.95], [560.0, 0.0055, 0.60], [1400.0, 0.003, 0.36]], "noise": [3200.0, 0.44], "uneven": 0.0, "knock": 0.0, "wash": 0.0},
 	"motorcycle": {"fire": 52, "res": [[140.0, 0.012, 1.0], [420.0, 0.007, 0.7], [950.0, 0.004, 0.4]], "noise": [3500.0, 0.6], "uneven": 0.35, "knock": 0.0, "wash": 0.0},
-	"boat": {"fire": 75, "res": [[260.0, 0.006, 1.0], [780.0, 0.004, 0.6], [1900.0, 0.002, 0.3]], "noise": [3000.0, 0.5], "uneven": 0.0, "knock": 0.0, "wash": 0.25},
+	"chetak": {"fire": 68, "res": [[210.0, 0.010, 0.6], [420.0, 0.006, 0.35]], "noise": [1200.0, 0.12], "uneven": 0.0, "knock": 0.0, "wash": 0.0},
+	"auto_rickshaw": {"fire": 34, "res": [[195.0, 0.010, 1.05], [590.0, 0.006, 0.66], [1500.0, 0.003, 0.40], [3100.0, 0.0015, 0.18]], "noise": [2700.0, 0.58], "uneven": 0.25, "knock": 0.0, "wash": 0.0},
+	"boat": {"fire": 52, "res": [[92.0, 0.012, 1.0], [215.0, 0.007, 0.65], [620.0, 0.0035, 0.35]], "noise": [2600.0, 0.45], "uneven": 0.0, "knock": 0.0, "wash": 0.42},
 }
+
+func _ev_scooter_loop() -> PackedFloat32Array:
+	var n := RATE # exact 1s periodic EV hub-motor + inverter whine
+	var b := PackedFloat32Array()
+	b.resize(n)
+	var lp := _lp_coef(1400.0)
+	var nz := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		nz += (rng.randf_range(-1.0, 1.0) - nz) * lp
+		var hub := sin(TAU * 210.0 * t) * 0.42 + sin(TAU * 420.0 * t) * 0.28 + sin(TAU * 840.0 * t) * 0.16 + sin(TAU * 1260.0 * t) * 0.07
+		b[i] = tanh((hub + nz * 0.14) * 1.15)
+	return b
+
+func _ev_scooter_start() -> PackedFloat32Array:
+	var sec := 0.55
+	var b := _buf(sec)
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 580.0 if t < 0.14 else 880.0
+		var env := exp(-fmod(t, 0.14) * 18.0) if t < 0.30 else 0.0
+		var hum := sin(TAU * 210.0 * t) * 0.25 * minf(t / 0.25, 1.0)
+		b[i] = clampf(sin(TAU * f * t) * 0.45 * env + hum, -1.0, 1.0)
+	return b
 
 # One combustion pulse: decaying resonances + a puff of filtered noise.
 func _pulse(e: Dictionary, n: int, gain: float) -> PackedFloat32Array:

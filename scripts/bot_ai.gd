@@ -155,23 +155,28 @@ func _set_roam_target() -> void:
 			_roam_goal = snapped
 	nav_agent.target_position = _roam_goal
 
-var _half_rate_skip: bool = false
-var _far_tick: bool = false
-const HALF_RATE_DIST := 80.0
+var _far_scale: float = 1.0
+const HALF_RATE_DIST := 75.0
+const QUARTER_RATE_DIST := 135.0
 
 func _physics_process(delta: float) -> void:
-	# Far-away ground bots simulate on alternate ticks with a doubled step
-	# (same distance covered, half the CPU). Staggered by LOD offset so the
-	# skipped bots are spread across both ticks.
-	_far_tick = false
+	# Distance-tiered ground bot ticking: staggered cleanly by Engine physics frame + bot offset.
+	_far_scale = 1.0
 	if move_state == MoveState.GROUND:
 		var cam := get_viewport().get_camera_3d()
-		if cam and cam.global_position.distance_squared_to(global_position) > HALF_RATE_DIST * HALF_RATE_DIST:
-			_half_rate_skip = not _half_rate_skip
-			if _half_rate_skip == bool(_bot_lod_offset % 2):
-				return
-			_far_tick = true
-			delta *= 2.0
+		if cam:
+			var d2: float = cam.global_position.distance_squared_to(global_position)
+			var tick_idx: int = Engine.get_physics_frames() + _bot_lod_offset
+			if d2 > QUARTER_RATE_DIST * QUARTER_RATE_DIST or cam.global_position.y > 75.0:
+				if tick_idx % 4 != 0:
+					return
+				_far_scale = 4.0
+				delta *= 4.0
+			elif d2 > HALF_RATE_DIST * HALF_RATE_DIST:
+				if tick_idx % 2 != 0:
+					return
+				_far_scale = 2.0
+				delta *= 2.0
 	_physics_process_impl(delta)
 
 func _physics_process_impl(delta: float) -> void:
@@ -218,12 +223,12 @@ func _physics_process_impl(delta: float) -> void:
 		TacState.HEAL:
 			_do_heal(delta)
 
-	if _far_tick:
-		# move_and_slide() integrates with the engine's fixed step; double the
-		# velocity for this call so a half-rate bot still covers full distance.
-		velocity *= 2.0
+	if _far_scale > 1.01:
+		# move_and_slide() integrates with the engine's fixed step; scale velocity
+		# for this step so half/quarter-rate distant bots still cover full distance.
+		velocity *= _far_scale
 		move_and_slide()
-		velocity *= 0.5
+		velocity /= _far_scale
 	else:
 		move_and_slide()
 
@@ -236,7 +241,8 @@ func _physics_process_impl(delta: float) -> void:
 			var running := flat_speed > 4.5
 			_step_t = 0.30 if running else 0.46
 			last_step_msec = Time.get_ticks_msec()
-			Sfx.play_at(Sfx.pick("foot_run" if running else "foot_walk"), global_position, -1.0 if running else -5.0, 45.0, 0.1)
+			var bot_step: String = "foot_water" if RealMap.is_water(global_position.x, global_position.z) else ("foot_wood" if global_position.y > 1.35 else ("foot_run" if running else "foot_walk"))
+			Sfx.play_at(Sfx.pick(bot_step), global_position, -1.0 if running else -5.0, 45.0, 0.1)
 	if moving:
 		_anim_phase += delta * clampf(flat_speed * 1.6, 5.0, 11.5)
 	var taking_cover: bool = (tac_state == TacState.TAKE_COVER)
@@ -447,9 +453,11 @@ func _has_line_of_sight(target: Node3D) -> bool:
 	return result and result.collider == target
 
 func _scan_for_enemy() -> void:
-	var candidates := get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot") + get_tree().get_nodes_in_group("remote_hitbox")
+	var candidates: Array = game_manager.combatants if game_manager else (get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("bot"))
+	if NetSession.active():
+		candidates = candidates + get_tree().get_nodes_in_group("remote_hitbox")
 	var closest: Node3D = null
-	var closest_dist := detect_range
+	var closest_d2: float = detect_range * detect_range
 	for c in candidates:
 		if c == self or not is_instance_valid(c):
 			continue
@@ -457,10 +465,10 @@ func _scan_for_enemy() -> void:
 			continue # LAN teammate
 		if c.has_method("is_airborne_immune") and c.get("move_state") == MoveState.PLANE:
 			continue
-		var d := global_position.distance_to(c.global_position)
-		if d < closest_dist and _has_line_of_sight(c):
+		var d2: float = global_position.distance_squared_to((c as Node3D).global_position)
+		if d2 < closest_d2 and _has_line_of_sight(c):
 			closest = c
-			closest_dist = d
+			closest_d2 = d2
 	target_enemy = closest
 
 func _decide_state() -> void:

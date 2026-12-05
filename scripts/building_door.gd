@@ -52,6 +52,8 @@ func _ready() -> void:
 	mesh.mesh = bm
 	mesh.material_override = _wood_mat
 	mesh.position = cs.position
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mesh.visibility_range_end = 42.0
 	body.add_child(mesh)
 	# Handle on both faces, on the free (non-hinge) side.
 	var handle := MeshInstance3D.new()
@@ -60,6 +62,8 @@ func _ready() -> void:
 	handle.mesh = hm
 	handle.material_override = _handle_mat
 	handle.position = Vector3(width - 0.22, 1.05, 0)
+	handle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.visibility_range_end = 16.0
 	body.add_child(handle)
 
 func centre_world() -> Vector3:

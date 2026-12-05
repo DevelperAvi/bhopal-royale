@@ -442,14 +442,15 @@ func host_start_match() -> void:
 	bot_nodes.clear()
 	_veh_owners.clear()
 	var gm := _gm()
-	var want_bots: int = maxi(0, MATCH_SIZE - ids.size())
+	var total_slots: int = int(gm.get("effective_max_players")) if (ids.size() <= 1 and gm and bool(gm.get("is_mobile"))) else MATCH_SIZE
+	var want_bots: int = maxi(0, total_slots - ids.size())
 	if gm and gm.has_method("net_ensure_bots"):
 		gm.net_ensure_bots(want_bots)
 	var roster_bots: Dictionary = {}
 	var slot := ids.size()
 	var bid := -1
 	for b in get_tree().get_nodes_in_group("bot"):
-		if slot >= MATCH_SIZE:
+		if slot >= total_slots:
 			break
 		if not is_instance_valid(b) or b.is_queued_for_deletion():
 			continue
@@ -708,6 +709,24 @@ func _rpc_voice(data: PackedByteArray) -> void:
 	var v := get_node_or_null("/root/Voice")
 	if v and v.has_method("receive"):
 		v.receive(sender, data)
+
+# ---------------- team quick chat radio ----------------
+func send_quick_chat(msg_id: String, ping_pos: Vector3, has_ping: bool) -> void:
+	if not in_match or multiplayer.multiplayer_peer == null:
+		return
+	var me := multiplayer.get_unique_id()
+	for pid in multiplayer.get_peers():
+		if pid > 0 and pid != me and is_teammate(pid) and alive.get(pid, false):
+			_rpc_quick_chat.rpc_id(pid, msg_id, ping_pos, has_ping)
+
+@rpc("any_peer", "reliable")
+func _rpc_quick_chat(msg_id: String, ping_pos: Vector3, has_ping: bool) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not in_match or not is_teammate(sender):
+		return
+	var p := get_tree().get_first_node_in_group("player")
+	if p and p.has_method("receive_quick_chat"):
+		p.receive_quick_chat(_name_of(sender), msg_id, ping_pos, has_ping)
 
 # Host: a bot fired.
 func bot_shot(bot_id: int, from: Vector3, to: Vector3, weapon: String) -> void:

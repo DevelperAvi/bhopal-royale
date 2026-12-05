@@ -18,12 +18,12 @@ const LON0 := 77.3965
 const HALF := 650.0              # play square half-size (perimeter walls)
 const CELL := 260.0              # merged-building chunk size
 const MAX_INDIVIDUAL := 650      # per-building nodes (enterable candidates)
-const MINIMAP_PX := 1024
+const MINIMAP_PX := 2560
 
-const Y_GREEN := -0.02
-const Y_ROAD := 0.0
-const Y_ROAD_MAJOR := 0.02
-const Y_WATER := 0.15
+const Y_GREEN := 0.03
+const Y_ROAD := 0.08
+const Y_ROAD_MAJOR := 0.11
+const Y_WATER := -0.02
 
 const ROAD_W := {
 	"motorway": 16.0, "trunk": 15.0, "primary": 13.0, "secondary": 11.0, "tertiary": 9.0,
@@ -71,10 +71,13 @@ const MANUAL_LANDMARKS := [
 	# a typical single-screen picture house fronting the road; footprint approximate.
 	{"name": "Bhopal Talkies", "kind": "bhopal_talkies", "pos": Vector2(470.0, -596.0), "size": Vector2(34.0, 30.0), "angle": -0.3075},
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
+	{"name": "Hamidia Hospital", "kind": "hamidia_hospital", "pos": Vector2(-430.0, 210.0), "size": Vector2(56.0, 36.0), "angle": 0.0},
 ]
 const NODE_LANDMARK_SIZE := {"sadar_manzil": Vector2(46, 30), "gauhar_mahal": Vector2(40, 34), "raja_bhoj": Vector2(10, 10)}
 const AREA_LABELS := ["Jumerati", "Ibrahimpura", "Azad Market", "Peetal Nagri", "Aliganj", "Peer Gate Area",
-	"Chowki Talaiya", "Ghora Nakkas", "Badabagh", "Idgah hills", "Kali Mandir", "Nakkar Khana", "Budhwara"]
+	"Chowki Talaiya", "Ghora Nakkas", "Badabagh", "Idgah hills", "Kali Mandir", "Nakkar Khana", "Budhwara",
+	"Shahjahanabad Gate", "Kamla Park", "Bhopal Talkies Square", "Ibrahimganj", "Nandra Bus Stand",
+	"Muslim market", "Bharat Talkies Chauraha"]
 
 var nodes: Dictionary = {}       # id -> Vector2 (world x, z)
 var node_tags: Dictionary = {}   # id -> tags (only tagged nodes)
@@ -214,6 +217,31 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3
 		st.set_color(col)
 		st.add_vertex(v)
 
+# Triangle with its front face toward n (Godot: clockwise = front) plus UVs & per-vertex colors.
+static func _tri_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ca: Color, cb: Color, cc: Color, n: Vector3) -> void:
+	if (b - a).cross(c - a).dot(n) > 0.0:
+		var tb := b
+		b = c
+		c = tb
+		var tub := ub
+		ub = uc
+		uc = tub
+		var tcb := cb
+		cb = cc
+		cc = tcb
+	st.set_normal(n)
+	st.set_uv(ua)
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_normal(n)
+	st.set_uv(ub)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(n)
+	st.set_uv(uc)
+	st.set_color(cc)
+	st.add_vertex(c)
+
 static func _triangulate(poly: PackedVector2Array) -> Array:
 	# Returns an array of [Vector2, Vector2, Vector2] triangles.
 	var out: Array = []
@@ -278,10 +306,57 @@ func _build() -> void:
 	for ml in MANUAL_LANDMARKS:
 		landmarks.append((ml as Dictionary).duplicate())
 	var areas: Array = []
+	var seen_areas: Dictionary = {}
+	var add_area := func(nm_raw: String, p_pos: Vector2, kind_str: String = "area") -> void:
+		if not _in_square(p_pos, 26.0):
+			return
+		var nm_clean := nm_raw
+		if nm_clean == "Nandra Bus Stand":
+			nm_clean = "Nadra Bus Stand"
+		elif nm_clean == "Muslim market":
+			nm_clean = "Chowk Bazaar"
+		if seen_areas.has(nm_clean):
+			return
+		for prev in areas:
+			if (prev["pos"] as Vector2).distance_to(p_pos) < 55.0:
+				return
+		seen_areas[nm_clean] = true
+		areas.append({"name": nm_clean, "pos": p_pos, "kind": kind_str})
+
 	for id in node_tags:
-		var nm3: String = (node_tags[id] as Dictionary).get("name", "")
-		if nm3 in AREA_LABELS and _in_square(nodes[id], 30.0):
-			areas.append({"name": nm3, "pos": nodes[id]})
+		var tags_n: Dictionary = node_tags[id]
+		var nm3: String = tags_n.get("name", "")
+		if nm3 in AREA_LABELS:
+			var knd := "transit" if ("Bus Stand" in nm3 or "Chauraha" in nm3 or "Square" in nm3) else ("market" if ("Market" in nm3 or "market" in nm3 or "Nagri" in nm3) else "area")
+			add_area.call(nm3, nodes[id], knd)
+	for w in ways:
+		var tags_w: Dictionary = w["tags"]
+		var nmw: String = tags_w.get("name", "")
+		if nmw in AREA_LABELS:
+			var poly_a := _closed_poly(w)
+			if poly_a.size() >= 3:
+				add_area.call(nmw, _centroid(poly_a), "park" if tags_w.get("leisure", "") == "park" else "area")
+	# Add major named Old Bhopal hospitals (excluding Hamidia Hospital which is already a 3D Landmark)
+	var hosp_pts: Array[Vector2] = [Vector2(-430.0, 210.0)]
+	for id in node_tags:
+		var th: Dictionary = node_tags[id]
+		if th.get("amenity", "") == "hospital" and th.has("name"):
+			var hnm: String = String(th["name"]).split(",")[0].strip_edges()
+			if "Hamidia" in hnm:
+				continue
+			var hp: Vector2 = nodes[id]
+			if not _in_square(hp, 30.0):
+				continue
+			var too_close := false
+			for prev_hp in hosp_pts:
+				if prev_hp.distance_to(hp) < 160.0:
+					too_close = true
+					break
+			if not too_close:
+				hosp_pts.append(hp)
+				add_area.call(hnm, hp, "hospital")
+				if hosp_pts.size() >= 5:
+					break
 	for w in ways:
 		var nm4: String = (w["tags"] as Dictionary).get("name", "")
 		if nm4 in AREA_LABELS and not (w["tags"] as Dictionary).has("highway"):
@@ -337,7 +412,7 @@ func _build() -> void:
 						greens.append(piece)
 
 	# ---------------- roads ----------------
-	var roads: Array = [] # {pts, w, major}
+	var roads: Array = [] # {pts, w, major, name}
 	for w in ways:
 		var t4: Dictionary = w["tags"]
 		var hw: String = t4.get("highway", "")
@@ -355,7 +430,7 @@ func _build() -> void:
 			var wd: float = ROAD_W[hw]
 			if t4.has("lanes"):
 				wd = maxf(wd, String(t4["lanes"]).to_float() * 3.2)
-			roads.append({"pts": pts2, "w": wd, "major": hw in MAJOR})
+			roads.append({"pts": pts2, "w": wd, "major": hw in MAJOR, "name": String(t4.get("name", ""))})
 
 	# ---------------- buildings ----------------
 	var blds: Array = []
@@ -527,7 +602,7 @@ func _build() -> void:
 	rmaj.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var road_tris: Array = []
 	for rd in roads:
-		_ribbon(rmaj if rd["major"] else rmin, rd["pts"], rd["w"], Y_ROAD_MAJOR if rd["major"] else Y_ROAD, road_tris)
+		_ribbon(rmaj if rd["major"] else rmin, rd["pts"], rd["w"], Y_ROAD_MAJOR if rd["major"] else Y_ROAD, road_tris, bool(rd["major"]))
 	_add_layer(ground, root, "Roads", rmin, _plain_mat("road", Color(0.24, 0.24, 0.25), 0.92))
 	_add_layer(ground, root, "MainRoads", rmaj, _plain_mat("road_major", Color(0.18, 0.18, 0.20), 0.85))
 	var w_st := SurfaceTool.new()
@@ -535,10 +610,9 @@ func _build() -> void:
 	var water_tris: Array = []
 	for wp3 in water:
 		_flat_poly(w_st, wp3, Y_WATER, Color.WHITE, water_tris)
-	var wmat := _plain_mat("water", Color(0.09, 0.33, 0.47, 0.9), 0.06)
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wmat.metallic = 0.15
-	wmat.metallic_specular = 0.8
+	var wmat := _plain_mat("water", Color(0.08, 0.30, 0.44), 0.10)
+	wmat.metallic = 0.12
+	wmat.metallic_specular = 0.85
 	var wmi := _add_layer(ground, root, "Water", w_st, wmat)
 	if wmi:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -552,8 +626,11 @@ func _build() -> void:
 	var err := ResourceSaver.save(scene, "res://assets/map/old_bhopal.scn", ResourceSaver.FLAG_COMPRESS)
 	print("SCENE saved err=%d" % err)
 
-	_write_minimap(blds, greens, water_tris, road_tris, roads, landmarks)
-	_write_data(water, landmarks, areas)
+	_write_minimap(blds, greens, water, water_tris, road_tris, roads, landmarks)
+	var road_labels := _collect_road_labels(roads)
+	var water_labels := _collect_water_labels(water)
+	var road_spawns := _collect_road_spawns(roads, blds, water)
+	_write_data(water, landmarks, areas, water_labels, road_labels, road_spawns)
 
 # Joins open outer ways of a multipolygon into closed rings.
 func _join_rings(ws: Array) -> Array:
@@ -625,30 +702,91 @@ static func _extrude(sw: SurfaceTool, sr: SurfaceTool, poly: PackedVector2Array,
 		_tri(sw, a0, b1, a1, nrm, col)
 	_flat_poly(sr, poly, h, col)
 
-static func _ribbon(st: SurfaceTool, pts: PackedVector2Array, w: float, y: float, tris_out: Array) -> void:
-	var hw := w * 0.5
-	for i in pts.size() - 1:
-		var a: Vector2 = pts[i]
-		var b: Vector2 = pts[i + 1]
-		if absf(a.x) > HALF + 40.0 and absf(b.x) > HALF + 40.0 or absf(a.y) > HALF + 40.0 and absf(b.y) > HALF + 40.0:
+static func _ribbon(st: SurfaceTool, pts: PackedVector2Array, w: float, y: float, tris_out: Array, is_major: bool = false) -> void:
+	if pts.size() < 2:
+		return
+	var hw: float = w * 0.5
+	var curb_w: float = 0.48
+	var y_skirt: float = -0.10 # anchors curb skirts below BaseGround (-0.08) so zero gaps or sky/blue bleed ever show
+	var col_deck := Color(1.0 if is_major else 0.0, 1.0, 0.0, 1.0)
+	var col_skirt := Color(1.0 if is_major else 0.0, 0.0, 0.0, 1.0)
+
+	# Precompute clean deduplicated polyline vertices & mitered left/right edges
+	var clean_pts: Array[Vector2] = [pts[0]]
+	for i in range(1, pts.size()):
+		if pts[i].distance_to(clean_pts[clean_pts.size() - 1]) >= 0.15:
+			clean_pts.append(pts[i])
+	if clean_pts.size() < 2:
+		return
+
+	var l_pts: Array[Vector2] = []
+	var r_pts: Array[Vector2] = []
+	var l_curb: Array[Vector2] = []
+	var r_curb: Array[Vector2] = []
+	var v_coords: Array[float] = []
+	var cum_v: float = 0.0
+	var count: int = clean_pts.size()
+	for i in count:
+		if i > 0:
+			cum_v += clean_pts[i].distance_to(clean_pts[i - 1])
+		v_coords.append(cum_v)
+		var dir: Vector2
+		if i == 0:
+			dir = (clean_pts[1] - clean_pts[0]).normalized()
+		elif i == count - 1:
+			dir = (clean_pts[i] - clean_pts[i - 1]).normalized()
+		else:
+			var d1: Vector2 = (clean_pts[i] - clean_pts[i - 1]).normalized()
+			var d2: Vector2 = (clean_pts[i + 1] - clean_pts[i]).normalized()
+			var n1 := Vector2(-d1.y, d1.x)
+			var n2 := Vector2(-d2.y, d2.x)
+			var miter := (n1 + n2)
+			if miter.length_squared() < 0.01:
+				miter = n1
+			else:
+				miter = miter.normalized()
+			var denom: float = maxf(absf(miter.dot(n1)), 0.45)
+			var m_len: float = minf(hw / denom, hw * 1.75)
+			l_pts.append(clean_pts[i] + miter * m_len)
+			r_pts.append(clean_pts[i] - miter * m_len)
+			l_curb.append(clean_pts[i] + miter * (m_len + curb_w))
+			r_curb.append(clean_pts[i] - miter * (m_len + curb_w))
 			continue
-		var d := (b - a)
-		if d.length() < 0.05:
+		var nn := Vector2(-dir.y, dir.x)
+		l_pts.append(clean_pts[i] + nn * hw)
+		r_pts.append(clean_pts[i] - nn * hw)
+		l_curb.append(clean_pts[i] + nn * (hw + curb_w))
+		r_curb.append(clean_pts[i] - nn * (hw + curb_w))
+
+	for i in range(count - 1):
+		var a := clean_pts[i]
+		var b := clean_pts[i + 1]
+		if (absf(a.x) > HALF + 40.0 and absf(b.x) > HALF + 40.0) or (absf(a.y) > HALF + 40.0 and absf(b.y) > HALF + 40.0):
 			continue
-		var nn := Vector2(-d.y, d.x).normalized() * hw
-		var q := [a + nn, b + nn, b - nn, a - nn]
-		_tri(st, Vector3(q[0].x, y, q[0].y), Vector3(q[1].x, y, q[1].y), Vector3(q[2].x, y, q[2].y), Vector3.UP, Color.WHITE)
-		_tri(st, Vector3(q[0].x, y, q[0].y), Vector3(q[2].x, y, q[2].y), Vector3(q[3].x, y, q[3].y), Vector3.UP, Color.WHITE)
-		tris_out.append([q[0], q[1], q[2], hw])
-		tris_out.append([q[0], q[2], q[3], hw])
-		if i > 0: # round joint
-			var seg := 8
-			for k in seg:
-				var a1 := TAU * float(k) / seg
-				var a2 := TAU * float(k + 1) / seg
-				var p1 := a + Vector2(cos(a1), sin(a1)) * hw
-				var p2 := a + Vector2(cos(a2), sin(a2)) * hw
-				_tri(st, Vector3(a.x, y, a.y), Vector3(p1.x, y, p1.y), Vector3(p2.x, y, p2.y), Vector3.UP, Color.WHITE)
+		var v0: float = v_coords[i]
+		var v1: float = v_coords[i + 1]
+		var la := Vector3(l_pts[i].x, y, l_pts[i].y)
+		var lb := Vector3(l_pts[i + 1].x, y, l_pts[i + 1].y)
+		var rb := Vector3(r_pts[i + 1].x, y, r_pts[i + 1].y)
+		var ra := Vector3(r_pts[i].x, y, r_pts[i].y)
+		# Main road deck quad (seamless miter join -> zero coplanar overlap at bends!)
+		_tri_uv(st, la, lb, rb, Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), col_deck, col_deck, col_deck, Vector3.UP)
+		_tri_uv(st, la, rb, ra, Vector2(0.0, v0), Vector2(1.0, v1), Vector2(1.0, v0), col_deck, col_deck, col_deck, Vector3.UP)
+		tris_out.append([l_pts[i], l_pts[i + 1], r_pts[i + 1], hw])
+		tris_out.append([l_pts[i], r_pts[i + 1], r_pts[i], hw])
+
+		# Solid sloped concrete curb skirts along left and right edges (eliminates horizon/ground slivers)
+		var lca := Vector3(l_curb[i].x, y_skirt, l_curb[i].y)
+		var lcb := Vector3(l_curb[i + 1].x, y_skirt, l_curb[i + 1].y)
+		var n_l := (lb - la).cross(lca - la)
+		var nl_n: Vector3 = (Vector3.UP + Vector3(-n_l.x, 0.0, -n_l.z)).normalized() if n_l.length_squared() > 0.0001 else Vector3.UP
+		_tri_uv(st, lca, lcb, lb, Vector2(-0.12, v0), Vector2(-0.12, v1), Vector2(0.0, v1), col_skirt, col_skirt, col_deck, nl_n)
+		_tri_uv(st, lca, lb, la, Vector2(-0.12, v0), Vector2(0.0, v1), Vector2(0.0, v0), col_skirt, col_deck, col_deck, nl_n)
+
+		var rca := Vector3(r_curb[i].x, y_skirt, r_curb[i].y)
+		var rcb := Vector3(r_curb[i + 1].x, y_skirt, r_curb[i + 1].y)
+		_tri_uv(st, ra, rb, rcb, Vector2(1.0, v0), Vector2(1.0, v1), Vector2(1.12, v1), col_deck, col_deck, col_skirt, Vector3.UP)
+		_tri_uv(st, ra, rcb, rca, Vector2(1.0, v0), Vector2(1.12, v1), Vector2(1.12, v0), col_deck, col_skirt, col_skirt, Vector3.UP)
 
 static func _mat(nm: String, col: Color, vcol: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -940,7 +1078,14 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 			var shutter_col: Color = Color(0.07, 0.065, 0.06) if open else [Color(0.50, 0.50, 0.52), Color(0.30, 0.45, 0.55), Color(0.35, 0.50, 0.35)][hv % 3]
 			put.call("box", Vector3(mid.x + nn.x * 0.06, 1.35, mid.y + nn.y * 0.06), yaw, 0.0, Vector3(w, 2.7, 0.1), shutter_col)
 			put.call("box", Vector3(mid.x + nn.x * 0.7, 3.0, mid.y + nn.y * 0.7), yaw, 0.26, Vector3(w + 0.4, 0.06, 1.4), SHOP_COLS[(hv / 5) % SHOP_COLS.size()])
-			put.call("box", Vector3(mid.x + nn.x * 0.12, 3.75, mid.y + nn.y * 0.12), yaw, 0.0, Vector3(w * 0.8, 0.75, 0.1), SIGN_COLS[(hv / 31) % SIGN_COLS.size()])
+			var sign_idx: int = (hv / 31) % 16
+			if mid.x < -140.0 and mid.y > 40.0:
+				sign_idx = [0, 7, 1, 15, 0, 12, 7, 10][hv % 8] # Hamidia Medical / Sultania Clinic / Kamla Park Cafe near campus
+			elif BRASS_RECT.has_point(mid):
+				sign_idx = [14, 14, 4, 3, 5, 14][(hv / 7) % 6] # Peetal Nagri Brassware & hardware
+			elif mid.x > 360.0:
+				sign_idx = [2, 9, 11, 5, 13, 3, 6, 8][(hv / 11) % 8] # Chowk Bazaar / Saraf / Taj Cloth / Bismillah Bakery
+			put.call("sign", Vector3(mid.x + nn.x * 0.14, 3.75, mid.y + nn.y * 0.14), yaw, 0.0, Vector3(w * 0.85, 0.92, 0.10), Color(float(sign_idx) / 15.0, 1.0, 1.0))
 			shops += 1
 	# --- Poles + wires, bikes and handcarts along the roads ---
 	var poles := 0
@@ -1013,15 +1158,8 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 							stalls += 1
 						continue
 					if baz:
-						r = r * 0.62 # bazaar: bikes and carts more often
-					if p2.distance_to(HOSPITAL_C) < 80.0 and r < 0.3 and not inside_bld.call(bp):
-						put.call("ambulance", Vector3(bp.x, 0.0, bp.y), yaw2 + rng.randf_range(-0.08, 0.08), 0.0, Vector3.ONE, Color.WHITE)
-						ambulances += 1
-						continue
-					if r < 0.35 and not inside_bld.call(bp):
-						put.call("bike", Vector3(bp.x, 0.0, bp.y), yaw2 + PI * 0.5 + rng.randf_range(-0.35, 0.35), 0.0, Vector3.ONE, BIKE_COLS[rng.randi() % BIKE_COLS.size()])
-						bikes += 1
-					elif r < 0.45 and not inside_bld.call(bp):
+						r = r * 0.62
+					if r < 0.22 and not inside_bld.call(bp):
 						put.call("cart", Vector3(bp.x, 0.0, bp.y), yaw2 + rng.randf_range(-0.2, 0.2), 0.0, Vector3.ONE, Color.WHITE)
 						carts += 1
 	for key in data:
@@ -1041,25 +1179,77 @@ func _add_street_props(root: Node3D, blds: Array, roads: Array, water: Array) ->
 		node.owner = root
 	print("STREET props shops=%d poles=%d bikes=%d carts=%d shore=%d canopies=%d stalls=%d lamps=%d trees=%d ambulances=%d" % [shops, poles, bikes, carts, shore, canopies, stalls, lamps, trees, ambulances])
 
-func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
+func _write_minimap(blds: Array, greens: Array, water: Array, water_tris: Array, road_tris: Array, roads: Array, landmarks: Array) -> void:
 	var img := Image.create(MINIMAP_PX, MINIMAP_PX, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.45, 0.44, 0.37))
+	img.fill(Color(0.83, 0.80, 0.72))
 	var sc := float(MINIMAP_PX) / (HALF * 2.0)
 	var to_px := func(p: Vector2) -> Vector2:
 		return (p + Vector2(HALF, HALF)) * sc
+
+	# 1. Lush Old Bhopal parks, Kamla Park lawns, Hamidia campus greenery
 	for gp in greens:
 		for t in _triangulate(gp):
-			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.27, 0.42, 0.20))
+			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.56, 0.72, 0.44))
+		for i in (gp as PackedVector2Array).size():
+			_fill_seg(img, to_px.call(gp[i]), to_px.call(gp[(i + 1) % gp.size()]), 1.6, Color(0.40, 0.56, 0.31))
+
+	# 2. Cased two-tone road hierarchy (dark asphalt outline + warm road fill + arterial divider)
+	for rd in roads:
+		var pts: PackedVector2Array = rd["pts"]
+		var col_case := Color(0.24, 0.22, 0.20) if rd["major"] else Color(0.46, 0.43, 0.38)
+		var r_case := float(rd["w"]) * 0.5 * sc + (2.4 if rd["major"] else 1.5)
+		for i in pts.size() - 1:
+			_fill_seg(img, to_px.call(pts[i]), to_px.call(pts[i + 1]), r_case, col_case)
 	for t in road_tris:
-		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.78, 0.76, 0.70) if t[3] < 5.0 else Color(0.93, 0.90, 0.82))
-	for rd in roads: # joints
-		for p in rd["pts"]:
-			_fill_disc(img, to_px.call(p), rd["w"] * 0.5 * sc, Color(0.78, 0.76, 0.70) if rd["w"] < 10.0 else Color(0.93, 0.90, 0.82))
+		var is_maj: bool = t[3] >= 5.0
+		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.98, 0.86, 0.52) if is_maj else Color(0.95, 0.93, 0.88))
+	for rd in roads:
+		var pts2: PackedVector2Array = rd["pts"]
+		var is_maj2: bool = rd["major"]
+		var col_in := Color(0.98, 0.86, 0.52) if is_maj2 else Color(0.95, 0.93, 0.88)
+		var r_in := float(rd["w"]) * 0.5 * sc
+		for p in pts2:
+			_fill_disc(img, to_px.call(p), r_in, col_in)
+		if is_maj2:
+			for i in pts2.size() - 1:
+				_fill_seg(img, to_px.call(pts2[i]), to_px.call(pts2[i + 1]), 0.9, Color(0.84, 0.64, 0.22))
+
+	# 3. Lakes & Talabs: VIP stone embankment + shallow turquoise halo + deep Bhojtal cerulean
+	for wp in water:
+		var wpoly: PackedVector2Array = wp
+		for i in wpoly.size():
+			var a: Vector2 = wpoly[i]
+			var b: Vector2 = wpoly[(i + 1) % wpoly.size()]
+			if absf(a.x) > HALF - 2.0 and absf(b.x) > HALF - 2.0:
+				continue
+			if absf(a.y) > HALF - 2.0 and absf(b.y) > HALF - 2.0:
+				continue
+			_fill_seg(img, to_px.call(a), to_px.call(b), 5.0 * sc, Color(0.56, 0.52, 0.45))
+			_fill_seg(img, to_px.call(a), to_px.call(b), 2.8 * sc, Color(0.24, 0.55, 0.74))
 	for t in water_tris:
-		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.16, 0.42, 0.62))
+		_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.11, 0.36, 0.56))
+	for wp in water:
+		var wpoly2: PackedVector2Array = wp
+		for i in wpoly2.size():
+			var a2: Vector2 = wpoly2[i]
+			var b2: Vector2 = wpoly2[(i + 1) % wpoly2.size()]
+			if (absf(a2.x) > HALF - 2.0 and absf(b2.x) > HALF - 2.0) or (absf(a2.y) > HALF - 2.0 and absf(b2.y) > HALF - 2.0):
+				continue
+			_fill_seg(img, to_px.call(a2), to_px.call(b2), 2.2, Color(0.32, 0.67, 0.84))
+
+	# 4. Old Bhopal building footprints with subtle SE cast shadow + varied sandstone/terracotta roofs
+	var off_sh := Vector2(2.8, 2.8)
 	for b in blds:
+		var tris := _triangulate(b["poly"])
+		for t in tris:
+			_fill_tri(img, to_px.call(t[0]) + off_sh, to_px.call(t[1]) + off_sh, to_px.call(t[2]) + off_sh, Color(0.56, 0.52, 0.44))
+	for b in blds:
+		var hv: int = abs(hash(String(b["id"])))
+		var roof_col: Color = [Color(0.75, 0.61, 0.49), Color(0.71, 0.56, 0.45), Color(0.66, 0.53, 0.44), Color(0.78, 0.67, 0.54)][hv % 4]
 		for t in _triangulate(b["poly"]):
-			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), Color(0.68, 0.50, 0.40))
+			_fill_tri(img, to_px.call(t[0]), to_px.call(t[1]), to_px.call(t[2]), roof_col)
+
+	# 5. Architectural Landmark Courtyard Silhouettes (heritage stone plinth / hospital campus + marker)
 	for l in landmarks:
 		if l["kind"] == "iqbal_maidan":
 			continue
@@ -1068,10 +1258,41 @@ func _write_minimap(blds: Array, greens: Array, water_tris: Array, road_tris: Ar
 		var cs: Array = []
 		for s in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 			cs.append(to_px.call(c + (hs * s).rotated(-l["angle"])))
-		_fill_tri(img, cs[0], cs[1], cs[2], Color(0.86, 0.68, 0.30))
-		_fill_tri(img, cs[0], cs[2], cs[3], Color(0.86, 0.68, 0.30))
+		var is_hosp: bool = String(l["kind"]) == "hamidia_hospital"
+		var fill_c := Color(0.92, 0.96, 0.99) if is_hosp else Color(0.89, 0.82, 0.66)
+		var border_c := Color(0.16, 0.48, 0.78) if is_hosp else Color(0.74, 0.54, 0.16)
+		_fill_tri(img, cs[0], cs[1], cs[2], fill_c)
+		_fill_tri(img, cs[0], cs[2], cs[3], fill_c)
+		for ei in 4:
+			_fill_seg(img, cs[ei], cs[(ei + 1) % 4], 2.0, border_c)
+		var cp: Vector2 = to_px.call(c)
+		if is_hosp:
+			_fill_disc(img, cp, 8.0, Color(0.98, 0.98, 0.98))
+			_fill_seg(img, cp + Vector2(-4.5, 0.0), cp + Vector2(4.5, 0.0), 1.8, Color(0.85, 0.14, 0.14))
+			_fill_seg(img, cp + Vector2(0.0, -4.5), cp + Vector2(0.0, 4.5), 1.8, Color(0.85, 0.14, 0.14))
+		else:
+			_fill_disc(img, cp, maxf(4.5, minf(hs.x, hs.y) * 0.25 * sc), Color(0.82, 0.62, 0.20))
+			_fill_disc(img, cp, maxf(2.2, minf(hs.x, hs.y) * 0.12 * sc), Color(0.98, 0.92, 0.72))
+
 	img.save_png(ProjectSettings.globalize_path("res://assets/map/old_bhopal_minimap.png"))
-	print("MINIMAP saved")
+	print("MINIMAP saved (%dx%d)" % [MINIMAP_PX, MINIMAP_PX])
+
+static func _fill_seg(img: Image, a: Vector2, b: Vector2, r: float, col: Color) -> void:
+	var ab := b - a
+	var len_sq := ab.length_squared()
+	var mn := a.min(b) - Vector2(r + 1.0, r + 1.0)
+	var mx := a.max(b) + Vector2(r + 1.0, r + 1.0)
+	var x0 := maxi(0, int(floorf(mn.x)))
+	var y0 := maxi(0, int(floorf(mn.y)))
+	var x1 := mini(img.get_width() - 1, int(ceilf(mx.x)))
+	var y1 := mini(img.get_height() - 1, int(ceilf(mx.y)))
+	var r2 := r * r
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var p := Vector2(float(x) + 0.5, float(y) + 0.5)
+			var t := clampf((p - a).dot(ab) / len_sq, 0.0, 1.0) if len_sq > 0.0001 else 0.0
+			if p.distance_squared_to(a + ab * t) <= r2:
+				img.set_pixel(x, y, col)
 
 static func _fill_tri(img: Image, a: Vector2, b: Vector2, c: Vector2, col: Color) -> void:
 	var mn := a.min(b).min(c).floor()
@@ -1100,7 +1321,120 @@ static func _fill_disc(img: Image, c: Vector2, r: float, col: Color) -> void:
 				img.set_pixel(x, y, col)
 
 # ---------------- generated gameplay data ----------------
-func _write_data(water: Array, landmarks: Array, areas: Array) -> void:
+func _collect_road_labels(roads: Array) -> Array:
+	var out: Array = []
+	for rd in roads:
+		var nm: String = String(rd.get("name", "")).strip_edges()
+		if nm == "":
+			continue
+		var pts: PackedVector2Array = rd["pts"]
+		if pts.size() < 2:
+			continue
+		var mid_i := pts.size() / 2
+		var p: Vector2 = pts[mid_i]
+		if not _in_square(p, 45.0):
+			continue
+		var d: Vector2 = pts[mini(pts.size() - 1, mid_i + 1)] - pts[maxi(0, mid_i - 1)]
+		var ang := atan2(d.y, d.x) if d.length() > 0.1 else 0.0
+		if ang > PI * 0.5: ang -= PI
+		elif ang < -PI * 0.5: ang += PI
+		var too_close := false
+		for ex in out:
+			if ex["name"].to_lower() == nm.to_lower() and (ex["pos"] as Vector2).distance_to(p) < 190.0:
+				too_close = true
+				break
+			elif (ex["pos"] as Vector2).distance_to(p) < 85.0:
+				too_close = true
+				break
+		if not too_close:
+			out.append({"name": nm, "pos": p, "angle": ang, "major": bool(rd["major"])})
+	return out
+
+func _collect_water_labels(water: Array) -> Array:
+	var out: Array = []
+	for wp in water:
+		var area := _area(wp)
+		if area < 4000.0:
+			continue
+		var bb := Rect2((wp as PackedVector2Array)[0], Vector2.ZERO)
+		for p in wp:
+			bb = bb.expand(p)
+		var c := bb.get_center()
+		var nm := "Upper Lake"
+		if area > 100000.0:
+			nm = "Bhojtal (Upper Lake)"
+			c = Vector2(-430.0, 520.0)
+		elif c.x < -300.0 and c.y < -300.0:
+			nm = "Lendiya Talab"
+		elif c.x < -105.0 and c.y < -300.0:
+			nm = "Motia Talab"
+		elif c.x >= -105.0 and c.y < -300.0:
+			nm = "Siddique Hasan Talab"
+		out.append({"name": nm, "pos": c})
+	return out
+
+func _collect_road_spawns(roads: Array, blds: Array, water: Array) -> Array:
+	var bgrid: Dictionary = {}
+	for b in blds:
+		var c: Vector2 = b["c"]
+		var k := Vector2i(floori(c.x / GRID), floori(c.y / GRID))
+		if not bgrid.has(k):
+			bgrid[k] = []
+		(bgrid[k] as Array).append(b["poly"])
+	var out: Array = []
+	var check_clear := func(p: Vector2, rad: float) -> bool:
+		if not _in_square(p, 28.0):
+			return false
+		for wp in water:
+			if Geometry2D.is_point_in_polygon(p, wp):
+				return false
+		var k := Vector2i(floori(p.x / GRID), floori(p.y / GRID))
+		for gx in range(k.x - 1, k.x + 2):
+			for gy in range(k.y - 1, k.y + 2):
+				for poly in bgrid.get(Vector2i(gx, gy), []):
+					if Geometry2D.is_point_in_polygon(p, poly):
+						return false
+					var pn := (poly as PackedVector2Array).size()
+					for pi in pn:
+						var q := Geometry2D.get_closest_point_to_segment(p, poly[pi], poly[(pi + 1) % pn])
+						if q.distance_to(p) < rad:
+							return false
+		return true
+
+	# Prefer major & wide roads first, then local streets
+	var sorted_roads := roads.duplicate()
+	sorted_roads.sort_custom(func(a, b): return float(a["w"]) > float(b["w"]))
+	for rd in sorted_roads:
+		var w: float = float(rd["w"])
+		if w < 6.0:
+			continue
+		var pts: PackedVector2Array = rd["pts"]
+		var nm: String = String(rd.get("name", ""))
+		for i in pts.size() - 1:
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var seg := b - a
+			var L := seg.length()
+			if L < 14.0:
+				continue
+			var p := (a + b) * 0.5
+			if not check_clear.call(p, 2.4):
+				continue
+			var min_gap := 68.0
+			var near := false
+			for s in out:
+				if (s["pos"] as Vector2).distance_to(p) < min_gap:
+					near = true
+					break
+			if near:
+				continue
+			var yaw := atan2(seg.x, seg.y)
+			out.append({"pos": p, "yaw": yaw, "wide": w >= 9.0, "street": nm})
+			if out.size() >= 48:
+				return out
+	return out
+
+func _write_data(water: Array, landmarks: Array, areas: Array, water_labels: Array = [], road_labels: Array = [], road_spawns: Array = []) -> void:
 	var s := "extends RefCounted\nclass_name MapData\n# GENERATED by tools/osm_build.gd from OpenStreetMap data (c) OpenStreetMap contributors, ODbL.\n# Do not edit by hand; re-run the tool instead.\n\n"
 	s += "const LAT0 := %.5f\nconst LON0 := %.5f\nconst HALF := %.1f\nconst WATER_Y := %.2f\n\n" % [LAT0, LON0, HALF, Y_WATER]
 	s += "static var WATER: Array = [\n"
@@ -1114,12 +1448,21 @@ func _write_data(water: Array, landmarks: Array, areas: Array) -> void:
 		s += "\t{\"name\": \"%s\", \"kind\": \"%s\", \"pos\": Vector2(%.1f, %.1f), \"size\": Vector2(%.1f, %.1f), \"angle\": %.4f},\n" % [l["name"], l["kind"], l["pos"].x, l["pos"].y, l["size"].x, l["size"].y, l["angle"]]
 	s += "]\n\nstatic var AREAS: Array = [\n"
 	for a in areas:
-		s += "\t{\"name\": \"%s\", \"pos\": Vector2(%.1f, %.1f)},\n" % [a["name"], a["pos"].x, a["pos"].y]
+		s += "\t{\"name\": \"%s\", \"pos\": Vector2(%.1f, %.1f), \"kind\": \"%s\"},\n" % [String(a["name"]).replace("\"", "'"), a["pos"].x, a["pos"].y, String(a.get("kind", "area"))]
+	s += "]\n\nstatic var WATER_LABELS: Array = [\n"
+	for wl in water_labels:
+		s += "\t{\"name\": \"%s\", \"pos\": Vector2(%.1f, %.1f)},\n" % [wl["name"], wl["pos"].x, wl["pos"].y]
+	s += "]\n\nstatic var ROAD_LABELS: Array = [\n"
+	for rl in road_labels:
+		s += "\t{\"name\": \"%s\", \"pos\": Vector2(%.1f, %.1f), \"angle\": %.4f, \"major\": %s},\n" % [String(rl["name"]).replace("\"", "'"), rl["pos"].x, rl["pos"].y, rl["angle"], "true" if rl["major"] else "false"]
+	s += "]\n\nstatic var ROAD_SPAWNS: Array = [\n"
+	for rs in road_spawns:
+		s += "\t{\"pos\": Vector2(%.1f, %.1f), \"yaw\": %.4f, \"wide\": %s, \"street\": \"%s\"},\n" % [rs["pos"].x, rs["pos"].y, rs["yaw"], "true" if rs["wide"] else "false", String(rs["street"]).replace("\"", "'")]
 	s += "]\n"
 	var f := FileAccess.open("res://scripts/map_data.gd", FileAccess.WRITE)
 	f.store_string(s)
 	f.close()
-	print("DATA saved water=%d landmarks=%d areas=%d" % [water.size(), landmarks.size(), areas.size()])
+	print("DATA saved water=%d landmarks=%d areas=%d roads=%d road_spawns=%d" % [water.size(), landmarks.size(), areas.size(), road_labels.size(), road_spawns.size()])
 
 # ---------------- procedural infill ----------------
 # OSM maps only part of Old Bhopal's buildings; the real old city is lined

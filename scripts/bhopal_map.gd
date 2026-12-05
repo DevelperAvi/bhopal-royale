@@ -177,7 +177,13 @@ static func create_architecture_palette() -> Dictionary:
 	}
 	return _palette_cache
 
-static func create_ground_material() -> StandardMaterial3D:
+static func create_ground_material() -> Material:
+	if ResourceLoader.exists("res://assets/shaders/ground_bhopal.gdshader"):
+		var sh: Shader = load("res://assets/shaders/ground_bhopal.gdshader")
+		if sh:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			return sm
 	return create_architecture_palette()["ground"]
 
 static func enhance_real_map(map_root: Node3D, space_state: PhysicsDirectSpaceState3D, max_props: int = 120, max_hero: int = 8) -> void:

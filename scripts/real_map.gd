@@ -115,43 +115,103 @@ static func _draw_credit(ci: CanvasItem, rect: Rect2) -> void:
 	ci.draw_string(af, rect.end - Vector2(cw + 4.0, 4.0), credit, HORIZONTAL_ALIGNMENT_LEFT, -1, cfs, Color(1, 1, 1, 0.85))
 
 static func _draw_labels(ci: CanvasItem, rect: Rect2, font: Font, font_size: int) -> void:
-	# Collision-aware: landmark names first (they may shift above/below their
-	# marker), then area names only where they fit. Kept inside the map.
-	var sc := rect.size.x / (MapData.HALF * 2.0)
-	var taken: Array = []
+	# Collision-aware: landmarks first, then water bodies, major Bhopal roads,
+	# and mohalla/area labels where space permits. Kept cleanly inside rect.
+	var sc: float = rect.size.x / (MapData.HALF * 2.0)
+	var taken: Array[Rect2] = []
 	var place := func(txt: String, anchor: Vector2, fs: int, offsets: Array) -> Vector2:
-		var sz := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var sz: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		for off in offsets:
-			var at: Vector2 = anchor + Vector2(-sz.x * 0.5, off)
-			at.x = clampf(at.x, rect.position.x + 2.0, rect.end.x - sz.x - 2.0)
-			var box := Rect2(at - Vector2(1, sz.y * 0.8), sz + Vector2(2, 2))
+			var at: Vector2 = anchor + Vector2(-sz.x * 0.5, float(off))
+			at.x = clampf(at.x, rect.position.x + 4.0, rect.end.x - sz.x - 4.0)
+			at.y = clampf(at.y, rect.position.y + float(fs) + 2.0, rect.end.y - 4.0)
+			var box := Rect2(at - Vector2(2.0, sz.y * 0.85), sz + Vector2(4.0, 4.0))
 			var clash := false
 			for t in taken:
-				if (t as Rect2).intersects(box):
+				if t.intersects(box):
 					clash = true
 					break
 			if not clash:
 				taken.append(box)
 				return at
 		return Vector2(INF, INF)
+
+	# 1) Heritage Landmarks + Hospital Cross / Gold Diamond map markers
 	for l in MapData.LANDMARKS:
-		if l["kind"] == "iqbal_maidan":
-			continue
-		var p: Vector2 = rect.position + ((l["pos"] as Vector2) + Vector2(MapData.HALF, MapData.HALF)) * sc
+		var lpos: Vector2 = l["pos"] as Vector2
+		var p: Vector2 = rect.position + (lpos + Vector2(MapData.HALF, MapData.HALF)) * sc
+		var mr: float = clampf(float(font_size) * 0.34, 3.0, 5.5)
+		var lkind: String = String(l.get("kind", ""))
+		var txt_col := Color(1.0, 0.91, 0.56)
+		if lkind == "hamidia_hospital":
+			ci.draw_circle(p, mr + 1.5, Color(0.98, 0.98, 0.98, 0.98))
+			ci.draw_arc(p, mr + 1.5, 0, TAU, 16, Color(0.14, 0.40, 0.72), 1.3)
+			ci.draw_line(p - Vector2(mr * 0.75, 0.0), p + Vector2(mr * 0.75, 0.0), Color(0.88, 0.14, 0.14), 2.2)
+			ci.draw_line(p - Vector2(0.0, mr * 0.75), p + Vector2(0.0, mr * 0.75), Color(0.88, 0.14, 0.14), 2.2)
+			txt_col = Color(0.98, 0.72, 0.72)
+		else:
+			var dia := PackedVector2Array([
+				p + Vector2(0.0, -mr), p + Vector2(mr, 0.0),
+				p + Vector2(0.0, mr), p + Vector2(-mr, 0.0),
+			])
+			ci.draw_colored_polygon(dia, Color(1.0, 0.84, 0.28, 0.96))
+			ci.draw_polyline(PackedVector2Array([dia[0], dia[1], dia[2], dia[3], dia[0]]), Color(0.18, 0.10, 0.04, 0.9), 1.3)
 		var txt: String = String(l["name"]).to_upper()
-		var at: Vector2 = place.call(txt, p, font_size, [-6.0, float(font_size) + 8.0, -float(font_size) - 10.0, float(font_size) * 2.0 + 10.0])
+		var at: Vector2 = place.call(txt, p, font_size, [-mr - 5.0, float(font_size) + mr + 4.0, -float(font_size) - mr - 7.0, float(font_size) * 2.0 + mr + 4.0])
 		if at.x == INF:
 			continue
-		ci.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color(0, 0, 0, 0.75))
-		ci.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(1.0, 0.90, 0.55))
+		ci.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color(0.04, 0.05, 0.07, 0.86))
+		ci.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, txt_col)
+
+	# 2) Bhopal Lakes / Water bodies
+	var w_fs: int = maxi(font_size - 1, 9)
+	for w in MapData.WATER_LABELS:
+		var wpos: Vector2 = w["pos"] as Vector2
+		var wp: Vector2 = rect.position + (wpos + Vector2(MapData.HALF, MapData.HALF)) * sc
+		var wt: String = String(w["name"])
+		var wat: Vector2 = place.call(wt, wp, w_fs, [0.0, float(w_fs) + 3.0, -float(w_fs) - 3.0])
+		if wat.x == INF:
+			continue
+		ci.draw_string_outline(font, wat, wt, HORIZONTAL_ALIGNMENT_LEFT, -1, w_fs, 3, Color(0.03, 0.10, 0.18, 0.85))
+		ci.draw_string(font, wat, wt, HORIZONTAL_ALIGNMENT_LEFT, -1, w_fs, Color(0.68, 0.91, 1.0, 0.95))
+
+	# 3) Named OSM Roads (VIP Road, Sultania Road, Sadar Manzil Road, etc.)
+	if rect.size.x >= 320.0:
+		var r_fs: int = maxi(font_size - 2, 8)
+		for rd in MapData.ROAD_LABELS:
+			var rpos: Vector2 = rd["pos"] as Vector2
+			var rp: Vector2 = rect.position + (rpos + Vector2(MapData.HALF, MapData.HALF)) * sc
+			var rt: String = String(rd["name"])
+			var rat: Vector2 = place.call(rt, rp, r_fs, [0.0, float(r_fs) + 3.0, -float(r_fs) - 3.0])
+			if rat.x == INF:
+				continue
+			ci.draw_string_outline(font, rat, rt, HORIZONTAL_ALIGNMENT_LEFT, -1, r_fs, 3, Color(0.08, 0.08, 0.10, 0.82))
+			ci.draw_string(font, rat, rt, HORIZONTAL_ALIGNMENT_LEFT, -1, r_fs, Color(0.98, 0.94, 0.80, 0.90))
+
+	# 4) Old Bhopal Hospitals, Markets, Transit Hubs & Mohalla / Neighborhood names
+	var a_fs: int = maxi(font_size - 2, 8)
 	for a in MapData.AREAS:
-		var p2: Vector2 = rect.position + ((a["pos"] as Vector2) + Vector2(MapData.HALF, MapData.HALF)) * sc
+		var apos: Vector2 = a["pos"] as Vector2
+		var p2: Vector2 = rect.position + (apos + Vector2(MapData.HALF, MapData.HALF)) * sc
+		var akind: String = String(a.get("kind", "area"))
+		var a_col := Color(0.92, 0.96, 1.0, 0.88)
+		if akind == "hospital":
+			ci.draw_circle(p2, 3.6, Color(0.98, 0.98, 0.98, 0.95))
+			ci.draw_line(p2 - Vector2(2.4, 0.0), p2 + Vector2(2.4, 0.0), Color(0.86, 0.14, 0.14), 1.8)
+			ci.draw_line(p2 - Vector2(0.0, 2.4), p2 + Vector2(0.0, 2.4), Color(0.86, 0.14, 0.14), 1.8)
+			a_col = Color(1.0, 0.78, 0.78, 0.95)
+		elif akind == "market":
+			a_col = Color(1.0, 0.86, 0.55, 0.92)
+		elif akind == "park":
+			a_col = Color(0.66, 0.95, 0.62, 0.92)
+		elif akind == "transit":
+			a_col = Color(0.98, 0.78, 0.42, 0.92)
 		var t2: String = String(a["name"]).to_upper()
-		var at2: Vector2 = place.call(t2, p2, font_size - 2, [0.0, float(font_size) + 2.0, -float(font_size) - 2.0])
+		var at2: Vector2 = place.call(t2, p2, a_fs, [-5.0 if akind == "hospital" else 0.0, float(a_fs) + 4.0, -float(a_fs) - 4.0])
 		if at2.x == INF:
 			continue
-		ci.draw_string_outline(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, 3, Color(0, 0, 0, 0.6))
-		ci.draw_string(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 2, Color(0.92, 0.95, 1.0, 0.8))
+		ci.draw_string_outline(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, a_fs, 3, Color(0.05, 0.06, 0.09, 0.78))
+		ci.draw_string(font, at2, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, a_fs, a_col)
 
 # ---------------- building chunks ----------------
 # Merged (non-enterable) buildings use the same facade/roof palette as the
@@ -180,6 +240,31 @@ static func style_chunks(map_root: Node) -> void:
 				cache[nm] = dup
 			(mi as MeshInstance3D).set_surface_override_material(s, cache[nm])
 
+	# Pro shaders on GroundLayers (procedural asphalt + lane markings, animated Bhopal water, crisp parks)
+	var road_shader: Shader = load("res://assets/shaders/road.gdshader") if ResourceLoader.exists("res://assets/shaders/road.gdshader") else null
+	var road_mat: ShaderMaterial = null
+	if road_shader:
+		road_mat = ShaderMaterial.new()
+		road_mat.shader = road_shader
+	var water_shader: Shader = load("res://assets/shaders/water_bhopal.gdshader") if ResourceLoader.exists("res://assets/shaders/water_bhopal.gdshader") else null
+	var water_sh_mat: ShaderMaterial = null
+	if water_shader:
+		water_sh_mat = ShaderMaterial.new()
+		water_sh_mat.shader = water_shader
+	var veg_mat: Material = pal.get("veg", null)
+	var gl := map_root.get_node_or_null("GroundLayers")
+	if gl:
+		for child in gl.get_children():
+			if not (child is MeshInstance3D):
+				continue
+			var mi := child as MeshInstance3D
+			if (mi.name == "Roads" or mi.name == "MainRoads") and road_mat:
+				mi.material_override = road_mat
+			elif mi.name == "Water" and water_sh_mat:
+				mi.material_override = water_sh_mat
+			elif mi.name == "Parks" and veg_mat:
+				mi.material_override = veg_mat
+
 # ---------------- rooftop props ----------------
 # Water tanks + stair cabins saved as data by tools/osm_build.gd (RoofProps/*,
 # meta "xf" = [x, y, z, yaw, scale] per instance, relative to the node).
@@ -205,7 +290,7 @@ static func build_roof_props(map_root: Node) -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = String(node.name) + "_mm"
 		mmi.multimesh = mm
-		mmi.visibility_range_end = 220.0 + 185.0 # + cell half-diagonal
+		mmi.visibility_range_end = 150.0 # roof details cull cleanly past 150m on mobile
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(node as Node3D).add_child(mmi)
 		count += n
@@ -220,7 +305,7 @@ static func build_street_props(map_root: Node) -> void:
 	var props := map_root.get_node_or_null("StreetProps")
 	if props == null:
 		return
-	var meshes := {"box": _unit_box_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh(), "lamp": _promenade_lamp_mesh(), "tree": _tree_mesh(), "ambulance": _ambulance_mesh()}
+	var meshes := {"box": _unit_box_mesh(), "sign": _sign_mesh(), "pole": _pole_mesh(), "bike": _bike_mesh(), "cart": _cart_mesh(), "lamp": _promenade_lamp_mesh(), "tree": _tree_mesh(), "ambulance": _ambulance_mesh()}
 	var count := 0
 	for node in props.get_children():
 		if not node.has_meta("xf"):
@@ -242,7 +327,7 @@ static func build_street_props(map_root: Node) -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = String(node.name) + "_mm"
 		mmi.multimesh = mm
-		mmi.visibility_range_end = 120.0 # from the group centre: whole group shown within ~75 m, gone past 120 m (phone perf)
+		mmi.visibility_range_end = 90.0 # culled cleanly past 90m for mobile draw budget
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(node as Node3D).add_child(mmi)
 		count += n
@@ -262,6 +347,48 @@ static func _unit_box_mesh() -> ArrayMesh:
 	st.append_from(b, 0, Transform3D())
 	var m := st.commit()
 	m.surface_set_material(0, _tinted(Color.WHITE, 0.8))
+	return m
+
+# Painted Old Bhopal shop signboard mesh: backing frame (UV.x=-1) + front face (UV in [0..1] facing +Z).
+static func _sign_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b := BoxMesh.new()
+	b.size = Vector3(1.0, 1.0, 0.7)
+	var tmp := SurfaceTool.new()
+	tmp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tmp.append_from(b, 0, Transform3D(Basis(), Vector3(0.0, 0.0, -0.15)))
+	var back_arrs := tmp.commit_to_arrays()
+	var verts: PackedVector3Array = back_arrs[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = back_arrs[Mesh.ARRAY_NORMAL]
+	var idxs: PackedInt32Array = back_arrs[Mesh.ARRAY_INDEX]
+	for vi in idxs:
+		st.set_normal(norms[vi])
+		st.set_uv(Vector2(-1.0, 0.0))
+		st.add_vertex(verts[vi])
+	# Front sign face at z = +0.26 facing +Z (Godot clockwise winding from front +Z)
+	var fz := 0.26
+	var p0 := Vector3(-0.48, 0.46, fz)
+	var p1 := Vector3(0.48, 0.46, fz)
+	var p2 := Vector3(0.48, -0.46, fz)
+	var p3 := Vector3(-0.48, -0.46, fz)
+	var uvs := [Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0)]
+	for tri in [[p0, p1, p2, uvs[0], uvs[1], uvs[2]], [p0, p2, p3, uvs[0], uvs[2], uvs[3]]]:
+		for ti in 3:
+			st.set_normal(Vector3(0, 0, 1))
+			st.set_uv(tri[ti + 3])
+			st.add_vertex(tri[ti])
+	var m := st.commit()
+	var smat: Material = _tinted(Color.WHITE, 0.55)
+	if ResourceLoader.exists("res://assets/shaders/shop_sign.gdshader") and ResourceLoader.exists("res://assets/textures/bhopal_shop_signs.png"):
+		var sh: Shader = load("res://assets/shaders/shop_sign.gdshader")
+		var tx: Texture2D = load("res://assets/textures/bhopal_shop_signs.png")
+		if sh and tx:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			sm.set_shader_parameter("atlas", tx)
+			smat = sm
+	m.surface_set_material(0, smat)
 	return m
 
 static func _pole_mesh() -> ArrayMesh:
@@ -311,31 +438,53 @@ static func _bike_mesh() -> ArrayMesh:
 	mesh.surface_set_material(1, _mat(Color(0.06, 0.06, 0.06), 0.6))
 	return mesh
 
-# Campus shade tree: trunk + two leaf clumps; instance colour tints the leaves.
+# Old Bhopal neem/banyan tree: flared root collar, forked boughs & 5 layered foliage crowns.
 static func _tree_mesh() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var bark := SurfaceTool.new()
 	bark.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.18
-	trunk.bottom_radius = 0.3
-	trunk.height = 3.2
-	trunk.radial_segments = 6
+	trunk.top_radius = 0.16
+	trunk.bottom_radius = 0.34
+	trunk.height = 3.3
+	trunk.radial_segments = 7
 	trunk.rings = 1
-	bark.append_from(trunk, 0, Transform3D(Basis(), Vector3(0, 1.6, 0)))
+	bark.append_from(trunk, 0, Transform3D(Basis(), Vector3(0, 1.65, 0)))
+	var bough := CylinderMesh.new()
+	bough.top_radius = 0.08
+	bough.bottom_radius = 0.15
+	bough.height = 1.6
+	bough.radial_segments = 5
+	bark.append_from(bough, 0, Transform3D(Basis(Vector3(0, 0, 1), -0.45), Vector3(0.45, 3.0, 0.2)))
+	bark.append_from(bough, 0, Transform3D(Basis(Vector3(0, 0, 1), 0.42), Vector3(-0.42, 2.9, -0.2)))
 	bark.commit(mesh)
-	mesh.surface_set_material(0, _mat(Color(0.33, 0.24, 0.16), 0.95))
+	mesh.surface_set_material(0, _mat(Color(0.30, 0.21, 0.14), 0.94))
+
 	var leaf := SurfaceTool.new()
 	leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for spec in [[2.3, Vector3(0, 4.3, 0)], [1.6, Vector3(1.0, 3.7, 0.6)], [1.5, Vector3(-0.9, 3.9, -0.5)]]:
+	var crowns := [
+		[2.15, Vector3(0, 4.5, 0), Color(0.95, 1.0, 0.92)],
+		[1.55, Vector3(1.15, 3.85, 0.65), Color(0.84, 0.92, 0.80)],
+		[1.50, Vector3(-1.05, 4.0, -0.55), Color(0.88, 0.95, 0.84)],
+		[1.35, Vector3(-0.45, 3.7, 1.05), Color(0.78, 0.86, 0.74)],
+		[1.30, Vector3(0.55, 4.9, -0.85), Color(1.0, 1.0, 0.96)],
+	]
+	for spec in crowns:
 		var s := SphereMesh.new()
-		s.radius = spec[0]
-		s.height = float(spec[0]) * 1.5
+		s.radius = float(spec[0])
+		s.height = float(spec[0]) * 1.32
 		s.radial_segments = 8
 		s.rings = 4
-		leaf.append_from(s, 0, Transform3D(Basis(), spec[1]))
+		var s_arr := s.get_mesh_arrays()
+		var cols := PackedColorArray()
+		cols.resize((s_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		cols.fill(spec[2] as Color)
+		s_arr[Mesh.ARRAY_COLOR] = cols
+		var s_mesh := ArrayMesh.new()
+		s_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s_arr)
+		leaf.append_from(s_mesh, 0, Transform3D(Basis(), spec[1] as Vector3))
 	leaf.commit(mesh)
-	mesh.surface_set_material(1, _tinted(Color.WHITE, 0.9))
+	mesh.surface_set_material(1, _tinted(Color.WHITE, 0.88))
 	return mesh
 
 # Parked ambulance (Indian van style): white body, red stripe, light bar, wheels.
@@ -767,6 +916,8 @@ static func build_landmarks(parent: Node3D) -> void:
 			basis = Basis(Vector3.UP, atan2(0.4, -1.0)) # faces the shore + VIP Road (north-east)
 		elif kind == "bhopal_talkies":
 			basis = Basis(Vector3.UP, atan2(0.302, -0.953)) # front faces Hamidia Road; x along it
+		elif kind == "hamidia_hospital":
+			basis = Basis(Vector3.UP, 0.25) # faces Sultania Road / Medical Campus plaza
 		elif kind in FACE_MAIDAN:
 			# Local +Z (the facade) points at the maidan; x = the long side.
 			var to_m := _maidan_centre() - p
@@ -794,9 +945,12 @@ static func build_landmarks(parent: Node3D) -> void:
 			"peer_gate": _peer_gate(kit, size)
 			"bhopal_talkies": _bhopal_talkies(kit, size)
 			"iqbal_maidan": _iqbal_maidan(kit, size)
+			"hamidia_hospital": _hamidia_hospital(kit, size)
 		kit.build(root, String(l["kind"]))
 		if kind == "bhopal_talkies":
 			_cinema_name(root, kit.xf, size)
+		elif kind == "hamidia_hospital":
+			_hospital_name(root, kit.xf, size)
 
 # Taj-ul-Masajid (begun by Shah Jahan Begum; among Asia's largest mosques),
 # beside Motia Talab: a pink-sandstone prayer hall on the west with a long
@@ -1484,3 +1638,64 @@ static func _cinema_name(parent: Node3D, xf: Transform3D, s: Vector2) -> void:
 		lb.shaded = true
 		parent.add_child(lb)
 		lb.transform = xf * Transform3D(Basis(), Vector3(float(pair[1]), 7.4, front + 0.27))
+
+# Hamidia Hospital & Gandhi Medical College main block: cream clinical wing,
+# ground colonnade, framed glass ward windows, ambulance portico & signage.
+static func _hamidia_hospital(k: Kit, s: Vector2) -> void:
+	var w := clampf(s.x, 42.0, 56.0)
+	var d := clampf(s.y, 24.0, 34.0)
+	var h := 12.6 # 3 clinical storeys
+	var fz := d * 0.5
+	k.box(Vector3(w + 5.0, 0.35, d + 7.5), Vector3(0, 0.175, 1.2), "paving")
+	k.box(Vector3(w, h, d), Vector3(0, 0.35 + h * 0.5, 0), "alabaster")
+	# Ground plinth band, storey stringcourses, and stepped rooftop parapet
+	k.box(Vector3(w + 0.5, 0.9, d + 0.5), Vector3(0, 0.8, 0), "stone", false)
+	k.box(Vector3(w + 0.45, 0.32, d + 0.45), Vector3(0, 4.1, 0), "alab_trim", false)
+	k.box(Vector3(w + 0.45, 0.32, d + 0.45), Vector3(0, 8.2, 0), "alab_trim", false)
+	k.box(Vector3(w + 0.7, 0.7, d + 0.7), Vector3(0, 0.35 + h + 0.1, 0), "stone", false)
+	# Framed recessed ward windows with horizontal stone sills & vertical mullions
+	for sy in [5.85, 9.85]:
+		for wx in [-w * 0.36, -w * 0.21, w * 0.21, w * 0.36]:
+			k.box(Vector3(4.8, 2.05, 0.16), Vector3(wx, sy, fz + 0.04), "alab_trim", false)
+			k.box(Vector3(4.4, 1.65, 0.20), Vector3(wx, sy, fz + 0.07), "shadow", false)
+			k.box(Vector3(4.4, 0.48, 0.22), Vector3(wx, sy + 0.56, fz + 0.08), "cloth_blue", false)
+			k.box(Vector3(0.14, 1.68, 0.24), Vector3(wx, sy, fz + 0.09), "cream", false)
+			k.box(Vector3(5.0, 0.16, 0.34), Vector3(wx, sy - 1.05, fz + 0.12), "stone", false)
+	# Ground-floor clinical arcade columns
+	for gx in [-w * 0.36, -w * 0.22, w * 0.22, w * 0.36]:
+		k.box(Vector3(0.55, 3.6, 0.55), Vector3(gx, 2.15, fz + 0.35), "alab_trim")
+		k.box(Vector3(3.4, 1.85, 0.16), Vector3(gx, 2.4, fz + 0.05), "shadow", false)
+	# Emergency Ambulance Portico at front center with elevated fascia board
+	var pw := 16.0
+	var pd := 5.6
+	k.box(Vector3(pw, 0.65, pd), Vector3(0, 4.35, fz + pd * 0.5), "alab_trim")
+	k.box(Vector3(pw + 0.4, 0.26, pd + 0.4), Vector3(0, 4.75, fz + pd * 0.5), "stone", false)
+	for px in [-pw * 0.44, pw * 0.44]:
+		k.box(Vector3(0.75, 4.1, 0.75), Vector3(px, 2.35, fz + pd - 0.55), "stone")
+	# Sign fascia + bold Medical Red Cross pediment
+	k.box(Vector3(pw - 0.4, 1.9, 0.26), Vector3(0, 5.7, fz + pd - 0.12), "sign_board", false)
+	k.box(Vector3(3.0, 3.0, 0.18), Vector3(0, 9.8, fz + 0.12), "sign_board", false)
+	k.box(Vector3(2.1, 0.68, 0.26), Vector3(0, 9.8, fz + 0.16), "cloth_red", false)
+	k.box(Vector3(0.68, 2.1, 0.26), Vector3(0, 9.8, fz + 0.16), "cloth_red", false)
+	# Double glass hospital lobby doors
+	k.box(Vector3(5.0, 3.4, 0.20), Vector3(0, 2.05, fz + 0.05), "shadow")
+	k.box(Vector3(0.20, 3.4, 0.24), Vector3(0, 2.05, fz + 0.07), "iron", false)
+	# Roof stair tower & water tanks
+	k.box(Vector3(8.5, 3.2, 6.2), Vector3(-w * 0.25, 0.35 + h + 1.6, -d * 0.2), "cream")
+	k.box(Vector3(2.8, 1.6, 2.8), Vector3(w * 0.25, 0.35 + h + 0.8, 0), "stone")
+
+static func _hospital_name(parent: Node3D, xf: Transform3D, s: Vector2) -> void:
+	var d := clampf(s.y, 24.0, 34.0)
+	var lb := Label3D.new()
+	lb.name = "HamidiaHospitalSign"
+	lb.text = "HAMIDIA HOSPITAL\nEMERGENCY  24x7"
+	lb.font_size = 50
+	lb.pixel_size = 0.012
+	lb.line_spacing = 4.0
+	lb.outline_size = 3
+	lb.outline_modulate = Color.WHITE
+	lb.modulate = Color(0.82, 0.08, 0.10)
+	lb.double_sided = false
+	lb.shaded = false
+	parent.add_child(lb)
+	lb.transform = xf * Transform3D(Basis(), Vector3(0.0, 5.72, d * 0.5 + 5.65))

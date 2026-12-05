@@ -8,8 +8,8 @@ signal kill_feed(text: String)
 signal plane_spawned(plane: Node3D)
 
 const REAL_MAP_PATH := "res://assets/map/old_bhopal.scn" # real Old Bhopal (tools/osm_build.gd)
-const LOOT_CRATE_SCENE_COUNT := 75
-const EXTRA_VEHICLE_COUNT := 4
+const LOOT_CRATE_SCENE_COUNT := 85
+const EXTRA_VEHICLE_COUNT := 16
 const MAX_PLAYERS := 20
 
 # Mobile performance tier: mid-range Android GPUs/CPUs choke on 19 fully-simulated
@@ -23,10 +23,10 @@ var effective_max_props: int = 120
 var effective_max_hero_interiors: int = 20
 
 @export var shrink_interval: float = 45.0
-@export var shrink_amount: float = 85.0
+@export var shrink_amount: float = 115.0
 @export var min_radius: float = 45.0
 @export var zone_damage_per_sec: float = 5.0
-@export var map_size: float = 1000.0
+@export var map_size: float = 1300.0
 @export var plane_altitude: float = 210.0
 @export var plane_speed: float = 42.0
 
@@ -95,15 +95,19 @@ func _ready() -> void:
 	SettingsManager.ensure_loaded()
 	is_mobile = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 	if is_mobile:
+		Engine.physics_ticks_per_second = 50
+		Engine.max_physics_steps_per_frame = 2
 		effective_max_players = 12
-		effective_loot_count = 70 # bigger real Old Bhopal map (was 45)
-		effective_vehicle_count = 3
+		effective_loot_count = 75
+		effective_vehicle_count = 12
 		effective_max_props = 40
 		effective_max_hero_interiors = 10
 		_reduce_shadow_cost()
 		if SettingsManager.quality_preset == "balanced":
 			SettingsManager.set_quality_preset("low")
 
+	if ResourceLoader.exists(REAL_MAP_PATH):
+		map_size = RealMap.half() * 2.0
 	safe_zone_radius = map_size * 0.5
 	zone_countdown = shrink_interval + 20.0
 	var bench_mode: bool = OS.is_debug_build() and FileAccess.file_exists("user://bench")
@@ -363,7 +367,7 @@ func _load_map() -> void:
 		# Hollow out suitable OSM blocks into enterable buildings first, so
 		# they get box collisions (not trimesh) and doorways in the navmesh.
 		# (The converter already dropped buildings standing in water.)
-		building_loot_points = EnterableBuildings.convert(map_root, 400)
+		building_loot_points = EnterableBuildings.convert(map_root, 200 if is_mobile else 400)
 		RealMap.build_landmarks(map_root)
 		RealMap.build_roof_props(map_root)
 		RealMap.build_street_props(map_root)
@@ -471,7 +475,7 @@ func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 
 	var ground_body := StaticBody3D.new()
 	ground_body.name = "BaseGround"
-	ground_body.position = Vector3(0.0, -1.05, 0.0)
+	ground_body.position = Vector3(0.0, -1.08, 0.0) # top surface at y = -0.08 (below Water=-0.02, Parks=0.03, Roads=0.08/0.11)
 	parent.add_child(ground_body)
 
 	var ground_shape := CollisionShape3D.new()
@@ -488,8 +492,8 @@ func _build_real_map_ground_and_lake(parent: Node3D) -> void:
 	ground_mesh.material_override = BhopalMap.create_ground_material()
 	ground_body.add_child(ground_mesh)
 
-	# Perimeter invisible walls at outer map bounds so players/vehicles can't exit the world
-	var half := map_size * 0.65
+	# Perimeter walls exactly at playable Old Bhopal square (+-HALF)
+	var half: float = RealMap.half() if ResourceLoader.exists(REAL_MAP_PATH) else map_size * 0.65
 	var walls := [
 		[Vector3(half, 30.0, 0.0), Vector3(4.0, 80.0, extent)],
 		[Vector3(-half, 30.0, 0.0), Vector3(4.0, 80.0, extent)],
@@ -583,17 +587,61 @@ func _spawn_extra_vehicles(boat_count: int = -1) -> void:
 		spawns_parent = self
 	var v_script: Script = load("res://scripts/bhopal_vehicle.gd")
 	var order: Array = VehicleModels.SPAWN_ORDER
-	# Rotate the fleet each match (global RNG is seeded per match, so every
-	# LAN peer picks the same models in the same order).
 	var off := randi() % order.size()
+
+	# Shuffle real OpenStreetMap road spawn anchors deterministically with the match RNG
+	var road_pool: Array = MapData.ROAD_SPAWNS.duplicate()
+	for i in range(road_pool.size() - 1, 0, -1):
+		var j := randi() % (i + 1)
+		var tmp: Variant = road_pool[i]
+		road_pool[i] = road_pool[j]
+		road_pool[j] = tmp
+
+	var wide_spawns: Array = []
+	var narrow_spawns: Array = []
+	for rs in road_pool:
+		if bool(rs.get("wide", false)):
+			wide_spawns.append(rs)
+		else:
+			narrow_spawns.append(rs)
+
+	var space_state := get_viewport().world_3d.direct_space_state
+	var _ground_ok := func(wx: float, wz: float) -> Dictionary:
+		if RealMap.is_water(wx, wz):
+			return {"ok": false}
+		var q := PhysicsRayQueryParameters3D.create(Vector3(wx, 60.0, wz), Vector3(wx, -10.0, wz))
+		var res := space_state.intersect_ray(q)
+		if res and res.position.y > 0.75:
+			return {"ok": false}
+		var gy: float = res.position.y if res else 0.0
+		return {"ok": true, "pos": Vector3(wx, gy + 0.35, wz)}
+
 	for i in range(effective_vehicle_count):
-		var pos := get_random_safe_spawn(true)
-		var veh := VehicleBody3D.new()
 		var model: String = order[(i + off) % order.size()]
 		var variant: String = VehicleModels.MODELS[model]["class"]
+		var spawn_pos := Vector3.ZERO
+		var spawn_yaw := randf_range(0.0, TAU)
+		var placed := false
+
+		var primary_list := wide_spawns if variant == "bhopal_jeep" else (narrow_spawns + wide_spawns)
+		while not primary_list.is_empty():
+			var cand: Dictionary = primary_list.pop_back()
+			if variant == "bhopal_jeep" and narrow_spawns.has(cand):
+				narrow_spawns.erase(cand)
+			var p2: Vector2 = cand["pos"]
+			var chk: Dictionary = _ground_ok.call(p2.x, p2.y)
+			if bool(chk.get("ok", false)):
+				spawn_pos = chk["pos"]
+				spawn_yaw = float(cand.get("yaw", 0.0)) + (0.0 if randi() % 2 == 0 else PI)
+				placed = true
+				break
+		if not placed:
+			spawn_pos = get_random_safe_spawn(true) + Vector3(0, 0.45, 0)
+
+		var veh := VehicleBody3D.new()
 		veh.name = "%s_%d" % [model, i + 1]
-		veh.position = pos + Vector3(0, 0.5, 0)
-		veh.rotation.y = randf_range(0.0, TAU)
+		veh.position = spawn_pos
+		veh.rotation.y = spawn_yaw
 		veh.set_script(v_script)
 		veh.set("vehicle_variant", variant)
 		veh.set("model_id", model)
@@ -605,14 +653,32 @@ func _spawn_extra_vehicles(boat_count: int = -1) -> void:
 # Every spawned vehicle in spawn order; in a LAN match the index is the
 # vehicle's shared id (all peers spawn the same set from the match seed).
 var net_vehicles: Array = []
-const LAN_LAND_VEHICLES := 4
-const LAN_BOATS := 3
+const LAN_LAND_VEHICLES := 14
+const LAN_BOATS := 4
 
 func _spawn_boats(spawns_parent: Node, v_script: Script, count: int = -1) -> void:
 	if count < 0:
-		count = 2 if is_mobile else 3
+		count = 3 if is_mobile else 4
+	var placed_pts: Array = []
 	for i in range(count):
-		var wp := RealMap.random_shore_water_point() # Upper Lake, near the bank
+		var wp := Vector3.ZERO
+		if i == 0 and RealMap.is_open_water(-365.0, 490.0, 7.0):
+			# Reliable Boat Dock spawn near Kamla Park / Raja Bhoj promenade
+			wp = Vector3(-365.0, MapData.WATER_Y, 490.0)
+		else:
+			for _t in range(25):
+				var cand := RealMap.random_shore_water_point()
+				var ok := true
+				for prev in placed_pts:
+					if (prev as Vector3).distance_to(cand) < 85.0:
+						ok = false
+						break
+				if ok:
+					wp = cand
+					break
+			if wp == Vector3.ZERO:
+				wp = RealMap.random_shore_water_point()
+		placed_pts.append(wp)
 		var veh := VehicleBody3D.new()
 		veh.name = "Boat_%d" % (i + 1)
 		veh.position = Vector3(wp.x, 0.3, wp.z)
@@ -631,8 +697,9 @@ func vehicle_by_net_id(vid: int) -> Node:
 func _spawn_plane() -> void:
 	plane = Node3D.new()
 	plane.name = "DropPlane"
-	_plane_start = Vector3(-map_size * 0.48, plane_altitude, map_size * 0.25)
-	_plane_end = Vector3(map_size * 0.48, plane_altitude, -map_size * 0.25)
+	var half_span: float = RealMap.half() if ResourceLoader.exists(REAL_MAP_PATH) else map_size * 0.5
+	_plane_start = Vector3(-half_span * 0.86, plane_altitude, half_span * 0.44)
+	_plane_end = Vector3(half_span * 0.86, plane_altitude, -half_span * 0.44)
 	_plane_total_dist = _plane_start.distance_to(_plane_end)
 	add_child(plane)
 	plane.global_position = _plane_start
@@ -1447,6 +1514,8 @@ const LOD_MIN_RANGE := 40.0
 func _apply_visibility_lod(root_node: Node) -> void:
 	if not root_node:
 		return
+	var lod_per_m: float = 32.0 if is_mobile else LOD_RANGE_PER_METER
+	var lod_min: float = 24.0 if is_mobile else LOD_MIN_RANGE
 	var count := 0
 	var stack: Array = [root_node]
 	while not stack.is_empty():
@@ -1464,7 +1533,7 @@ func _apply_visibility_lod(root_node: Node) -> void:
 			var sz: float = world_aabb.size.length()
 			if sz >= 40.0:
 				continue # ground, lake, big buildings: leave to camera far + haze
-			mi.visibility_range_end = maxf(LOD_MIN_RANGE, sz * LOD_RANGE_PER_METER)
+			mi.visibility_range_end = maxf(lod_min, sz * lod_per_m)
 			count += 1
 	if OS.is_debug_build():
 		print("LOD: visibility ranges applied to %d meshes" % count)
@@ -1559,10 +1628,11 @@ func net_prepare_world(seed_v: int) -> void:
 	effective_loot_count = 70
 	seed(seed_v ^ 0x51ED)
 	_spawn_loot_crates()
-	# Same vehicles + boats on every peer (fixed count, not per platform).
+	# Same vehicles + boats on every peer (keep mobile caps when playing Solo).
 	seed(seed_v ^ 0x7E11)
-	effective_vehicle_count = LAN_LAND_VEHICLES
-	_spawn_extra_vehicles(LAN_BOATS)
+	var solo_mobile: bool = is_mobile and (not NetSession.I or NetSession.I.peer_count() <= 1)
+	effective_vehicle_count = 12 if solo_mobile else LAN_LAND_VEHICLES
+	_spawn_extra_vehicles(3 if solo_mobile else LAN_BOATS)
 	_refresh_caches()
 	if OS.is_debug_build():
 		var vs: Array = []

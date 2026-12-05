@@ -146,6 +146,7 @@ var _recoil_recover_y: float = 0.0
 var _bloom: float = 0.0
 var _crosshair_dirty: bool = true
 var _last_crosshair_key: String = ""
+var _last_hud_sync_key: String = ""
 var _last_weapon_text: String = ""
 var _last_slots_text: String = ""
 var _last_alive_text: String = ""
@@ -153,6 +154,8 @@ var _last_zone_text: String = ""
 var _last_prompt_text: String = ""
 var _last_fps_text: String = ""
 var _footstep_timer: float = 0.0
+var _was_on_floor_sfx: bool = true
+var _step_parity: int = 0
 var _anim_phase: float = 0.0
 var _bob_timer: float = 0.0
 var _cam_base_y: float = 1.92
@@ -243,6 +246,9 @@ var _flash_alpha: float = 0.0
 var _pause_layer: CanvasLayer = null
 var _inventory_ui: InventoryUI = null
 var _settings_layer: CanvasLayer = null
+var _quick_chat: QuickChat = null
+var _enemy_ping_pos: Vector3 = Vector3.ZERO
+var _enemy_ping_timer: float = 0.0
 
 var energy_drinks: int = 1
 var painkillers: int = 0
@@ -303,6 +309,7 @@ func _ready() -> void:
 	_build_weapons()
 	_update_weapon_visual()
 	camera_default_fov = camera.fov
+	camera.near = 0.18 # boosts GLES3 mobile depth precision to eliminate Z-fighting at roads
 	_target_fov = camera_default_fov
 	spring_arm.position = Vector3(0.55, 1.92, 0.0)
 	spring_arm.spring_length = 4.0
@@ -581,7 +588,7 @@ func _build_hud() -> void:
 	_nade_warn_label.visible = false
 	_hud_root.add_child(_nade_warn_label)
 
-	# Top-Right: Radar (click to open Tactical Map [M])
+	# Top-Right: Live Old Bhopal Minimap / Radar (click to open Bhopal Map Guide [M])
 	_radar = Control.new()
 	_radar.anchor_left = 1.0
 	_radar.anchor_top = 0.0
@@ -591,6 +598,7 @@ func _build_hud() -> void:
 	_radar.offset_top = 18.0
 	_radar.offset_right = -20.0
 	_radar.offset_bottom = 162.0
+	_radar.clip_contents = true
 	_radar.mouse_filter = Control.MOUSE_FILTER_STOP
 	_radar.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
@@ -768,6 +776,10 @@ func _build_hud() -> void:
 	_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.add_child(_flash_overlay)
 
+	_quick_chat = QuickChat.new()
+	_quick_chat.message_triggered.connect(func(msg_id: String, _spec: Dictionary): send_quick_chat(msg_id))
+	_hud_root.add_child(_quick_chat)
+
 func _draw_compass() -> void:
 	var w := 300.0
 	var ppd := w / 180.0
@@ -784,17 +796,50 @@ func _draw_compass() -> void:
 		if abs(wp_rel) <= 90.0:
 			var wx := w * 0.5 + wp_rel * ppd
 			_compass.draw_circle(Vector2(wx, 6.0), 4.5, Color(1.0, 0.85, 0.1))
+	if _enemy_ping_timer > 0.0:
+		var to_ep := _enemy_ping_pos - global_position
+		var ep_deg: float = wrapf(rad_to_deg(atan2(to_ep.x, -to_ep.z)), 0.0, 360.0)
+		var ep_rel: float = wrapf(ep_deg - _heading_deg, -180.0, 180.0)
+		if abs(ep_rel) <= 90.0:
+			var ex := w * 0.5 + ep_rel * ppd
+			var diamond := PackedVector2Array([Vector2(ex, 2.0), Vector2(ex + 5.0, 7.0), Vector2(ex, 12.0), Vector2(ex - 5.0, 7.0)])
+			_compass.draw_colored_polygon(diamond, Color(1.0, 0.22, 0.20))
 	_compass.draw_line(Vector2(w * 0.5, 0), Vector2(w * 0.5, 24), Color(1, 0.9, 0.2), 2.0)
 
 func _draw_radar() -> void:
 	var r := 72.0
 	var center := Vector2(r, r)
 	var scale := r / RADAR_WORLD_RADIUS
-	_radar.draw_circle(center, r, Color(0.0, 0.05, 0.08, 0.65))
-	_radar.draw_arc(center, r, 0, TAU, 48, Color(0.8, 0.9, 1.0, 0.4), 1.5)
+	var sz := Vector2(r * 2.0, r * 2.0)
+	_radar.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.05, 0.08, 0.11, 0.90))
+
+	# Live Old Bhopal street & water minimap crop centered on the player
+	var tex: Texture2D = RealMap.minimap_texture()
+	if tex:
+		var half_w: float = RealMap.half()
+		var map_span: float = half_w * 2.0
+		var tex_sz: Vector2 = tex.get_size()
+		var px: float = global_position.x
+		var pz: float = global_position.z
+		var w_min := Vector2(maxf(px - RADAR_WORLD_RADIUS, -half_w), maxf(pz - RADAR_WORLD_RADIUS, -half_w))
+		var w_max := Vector2(minf(px + RADAR_WORLD_RADIUS, half_w), minf(pz + RADAR_WORLD_RADIUS, half_w))
+		if w_max.x > w_min.x and w_max.y > w_min.y:
+			var dst := Rect2(center + (w_min - Vector2(px, pz)) * scale, (w_max - w_min) * scale)
+			var src := Rect2(
+				(w_min + Vector2(half_w, half_w)) / map_span * tex_sz,
+				(w_max - w_min) / map_span * tex_sz
+			)
+			_radar.draw_texture_rect_region(tex, dst, src, Color(0.95, 0.97, 1.0, 0.88))
+
+	# Subtle tactical crosshair & border frame
+	_radar.draw_line(Vector2(center.x, 4.0), Vector2(center.x, sz.y - 4.0), Color(1.0, 1.0, 1.0, 0.08), 1.0)
+	_radar.draw_line(Vector2(4.0, center.y), Vector2(sz.x - 4.0, center.y), Color(1.0, 1.0, 1.0, 0.08), 1.0)
+	_radar.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.85, 0.92, 1.0, 0.55), false, 1.5)
+	var rf := ThemeDB.fallback_font
+	_radar.draw_string_outline(rf, Vector2(center.x - 3.0, 11.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, 2, Color(0, 0, 0, 0.85))
+	_radar.draw_string(rf, Vector2(center.x - 3.0, 11.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.88, 0.35))
 
 	var zone_offset := Vector2(safe_zone_center.x - global_position.x, safe_zone_center.z - global_position.z) * scale
-	# Zone rings are clipped to the radar disc (they used to spill across the HUD).
 	_draw_clipped_ring(center, r, center + zone_offset, safe_zone_radius * scale, Color(0.2, 0.9, 1.0, 0.9), 2.0)
 
 	if next_zone_radius > 0.0 and next_zone_radius < safe_zone_radius:
@@ -817,7 +862,8 @@ func _draw_radar() -> void:
 				if soff.length() <= RADAR_WORLD_RADIUS and soff.length() > 1.8:
 					_radar.draw_circle(center + soff * scale, 3.2, Color(1.0, 0.42, 0.12, clampf(float(sp["timer"]), 0.2, 1.0)))
 
-	for c in get_tree().get_nodes_in_group("loot_crate"):
+	var crate_list: Array = game_manager.get_cached_crates() if game_manager and game_manager.has_method("get_cached_crates") else get_tree().get_nodes_in_group("loot_crate")
+	for c in crate_list:
 		if not is_instance_valid(c):
 			continue
 		var off := Vector2(c.global_position.x - global_position.x, c.global_position.z - global_position.z)
@@ -830,26 +876,48 @@ func _draw_radar() -> void:
 
 	_draw_enemy_footprints(center, scale)
 
-	for v in get_tree().get_nodes_in_group("vehicle"):
+	var veh_list: Array = game_manager.get_cached_vehicles() if game_manager and game_manager.has_method("get_cached_vehicles") else get_tree().get_nodes_in_group("vehicle")
+	for v in veh_list:
 		if not is_instance_valid(v):
 			continue
 		var off2 := Vector2(v.global_position.x - global_position.x, v.global_position.z - global_position.z)
-		if off2.length() <= RADAR_WORLD_RADIUS:
-			_radar.draw_rect(Rect2(center + off2 * scale - Vector2(3, 3), Vector2(6, 6)), Color(0.2, 1.0, 0.3))
+		if absf(off2.x) <= RADAR_WORLD_RADIUS and absf(off2.y) <= RADAR_WORLD_RADIUS:
+			var vp := center + off2 * scale
+			var vc: String = str(v.get("vehicle_variant"))
+			var vcol := Color(0.22, 0.85, 1.0) if vc == "boat" else Color(0.22, 1.0, 0.36)
+			_radar.draw_rect(Rect2(vp - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), vcol)
 
 	if game_manager and game_manager.plane and is_instance_valid(game_manager.plane):
 		var poff := Vector2(game_manager.plane.global_position.x - global_position.x, game_manager.plane.global_position.z - global_position.z)
-		if poff.length() <= RADAR_WORLD_RADIUS:
+		if absf(poff.x) <= RADAR_WORLD_RADIUS and absf(poff.y) <= RADAR_WORLD_RADIUS:
 			_radar.draw_circle(center + poff * scale, 4.0, Color(1.0, 0.5, 0.1))
 
 	if has_map_waypoint:
-		var woff := Vector2(map_waypoint.x - global_position.x, map_waypoint.z - global_position.z).limit_length(RADAR_WORLD_RADIUS - 4.0)
+		var woff := Vector2(map_waypoint.x - global_position.x, map_waypoint.z - global_position.z)
+		if absf(woff.x) > RADAR_WORLD_RADIUS - 4.0 or absf(woff.y) > RADAR_WORLD_RADIUS - 4.0:
+			var m_edge := maxf(absf(woff.x), absf(woff.y))
+			woff = woff / maxf(m_edge, 0.001) * (RADAR_WORLD_RADIUS - 5.0)
 		_radar.draw_circle(center + woff * scale, 4.0, Color(1.0, 0.92, 0.1))
+	if _enemy_ping_timer > 0.0:
+		var eoff := Vector2(_enemy_ping_pos.x - global_position.x, _enemy_ping_pos.z - global_position.z)
+		if absf(eoff.x) > RADAR_WORLD_RADIUS - 4.0 or absf(eoff.y) > RADAR_WORLD_RADIUS - 4.0:
+			var me_edge := maxf(absf(eoff.x), absf(eoff.y))
+			eoff = eoff / maxf(me_edge, 0.001) * (RADAR_WORLD_RADIUS - 5.0)
+		var ep := center + eoff * scale
+		var ed := PackedVector2Array([ep + Vector2(0, -5), ep + Vector2(5, 0), ep + Vector2(0, 5), ep + Vector2(-5, 0)])
+		_radar.draw_colored_polygon(ed, Color(1.0, 0.22, 0.20))
 
 	var fwd := -global_transform.basis.z
-	var fwd2 := Vector2(fwd.x, fwd.z).normalized() * 10.0
-	_radar.draw_line(center, center + fwd2, Color(1, 1, 1), 2.0)
-	_radar.draw_circle(center, 4, Color(1, 1, 1))
+	var f2 := Vector2(fwd.x, fwd.z).normalized()
+	var right2 := Vector2(-f2.y, f2.x)
+	var tri := PackedVector2Array([
+		center + f2 * 7.5,
+		center - f2 * 4.5 + right2 * 4.5,
+		center - f2 * 2.5,
+		center - f2 * 4.5 - right2 * 4.5,
+	])
+	_radar.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0))
+	_radar.draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[3], tri[0]]), Color(0.05, 0.08, 0.12, 0.9), 1.2)
 
 func _draw_damage_dirs() -> void:
 	if _damage_dirs.is_empty():
@@ -1103,10 +1171,15 @@ func _refresh_hud(delta: float = 0.0) -> void:
 			else:
 				_prompt_label.text = ""
 
+	_radar_timer -= delta
+	var radar_due := _radar_timer <= 0.0
 	if touch_on and _prompt_label.text != "":
 		_prompt_label.text = _touch_prompt(_prompt_label.text)
 	if _touch_hud:
-		_touch_hud.sync_hud(self)
+		var hkey := "%d|%s|%s|%s|%s|%d|%d" % [move_state, current_weapon, is_scoped, is_crouching, is_proning, 1 if _nearby_interactable != null else 0, active_slot]
+		if radar_due or hkey != _last_hud_sync_key:
+			_last_hud_sync_key = hkey
+			_touch_hud.sync_hud(self)
 
 	var look_fwd := -camera.global_transform.basis.z
 	_heading_deg = wrapf(rad_to_deg(atan2(look_fwd.x, -look_fwd.z)), 0.0, 360.0)
@@ -1115,8 +1188,7 @@ func _refresh_hud(delta: float = 0.0) -> void:
 		_last_crosshair_key = xhair_key
 		_crosshair_dirty = false
 		_crosshair.queue_redraw()
-	_radar_timer -= delta
-	if _radar_timer <= 0.0:
+	if radar_due:
 		_radar_timer = 0.066 # 15 Hz throttle avoids per-frame Canvas draw churn
 		_compass.queue_redraw()
 		_radar.queue_redraw()
@@ -1155,6 +1227,42 @@ func _on_safe_zone_updated(center: Vector3, radius: float) -> void:
 		next_zone_center = info.get("next_center", safe_zone_center)
 		next_zone_radius = float(info.get("next_radius", safe_zone_radius))
 
+func toggle_quick_chat() -> void:
+	if _quick_chat == null or not is_instance_valid(_quick_chat):
+		return
+	_quick_chat.toggle()
+	if _quick_chat.is_open():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		refresh_input_mode()
+
+func send_quick_chat(msg_id: String) -> void:
+	var spec := QuickChat.lookup(msg_id)
+	if spec.is_empty():
+		return
+	var has_ping: bool = bool(spec.get("ping", false))
+	var ping_pos := global_position
+	if has_ping and camera and is_instance_valid(camera):
+		var origin := camera.global_position
+		var aim_dir := -camera.global_transform.basis.z
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + aim_dir * 180.0)
+		q.exclude = [self]
+		var res := space.intersect_ray(q)
+		ping_pos = Vector3(res.position) if res else origin + aim_dir * 70.0
+	receive_quick_chat("You", msg_id, ping_pos, has_ping)
+	var net := get_node_or_null("/root/Net")
+	if net and net.has_method("send_quick_chat"):
+		net.send_quick_chat(msg_id, ping_pos, has_ping)
+	refresh_input_mode()
+
+func receive_quick_chat(sender_name: String, msg_id: String, ping_pos: Vector3, has_ping: bool) -> void:
+	if _quick_chat and is_instance_valid(_quick_chat):
+		_quick_chat.play_radio_message(sender_name, msg_id)
+	if has_ping:
+		_enemy_ping_pos = ping_pos
+		_enemy_ping_timer = 8.0
+
 func toggle_map() -> void:
 	if _map_layer and is_instance_valid(_map_layer):
 		_map_layer.queue_free()
@@ -1179,7 +1287,7 @@ func toggle_map() -> void:
 	_map_layer.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(540, 560)
+	panel.custom_minimum_size = Vector2(536, 576)
 	UITheme.apply_panel(panel, UITheme.COL_GOLD, 12)
 	center.add_child(panel)
 
@@ -1190,7 +1298,7 @@ func toggle_map() -> void:
 	var hdr := HBoxContainer.new()
 	vbox.add_child(hdr)
 	var title := Label.new()
-	title.text = "BHOPAL MAP — Click to Pin  |  [M] Close"
+	title.text = "BHOPAL CITY MAP GUIDE — Tap to Pin  |  [M] Close"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 14)
 	UITheme.apply_gold_text(title)
@@ -1215,11 +1323,60 @@ func toggle_map() -> void:
 	cls_btn.pressed.connect(toggle_map)
 	hdr.add_child(cls_btn)
 
+	# Quick-pin strip for iconic Old Bhopal landmarks (wraps cleanly across rows)
+	var pin_flow := HFlowContainer.new()
+	pin_flow.custom_minimum_size = Vector2(520, 0)
+	pin_flow.add_theme_constant_override("h_separation", 4)
+	pin_flow.add_theme_constant_override("v_separation", 4)
+	vbox.add_child(pin_flow)
+
+	var seen_lm := {}
+	for lm in MapData.LANDMARKS:
+		var lm_name: String = String(lm["name"])
+		if seen_lm.has(lm_name):
+			continue
+		seen_lm[lm_name] = true
+		var lm_pos: Vector2 = lm["pos"] as Vector2
+		var btn := Button.new()
+		btn.text = " %s " % lm_name
+		btn.custom_minimum_size = Vector2(0, 22)
+		btn.add_theme_font_size_override("font_size", 10)
+		var pill := StyleBoxFlat.new()
+		pill.bg_color = Color(0.10, 0.16, 0.24, 0.92)
+		pill.border_color = Color(0.95, 0.76, 0.28, 0.55)
+		pill.set_border_width_all(1)
+		pill.set_corner_radius_all(5)
+		pill.content_margin_left = 7
+		pill.content_margin_right = 7
+		pill.content_margin_top = 2
+		pill.content_margin_bottom = 2
+		btn.add_theme_stylebox_override("normal", pill)
+		var pill_h: StyleBoxFlat = pill.duplicate()
+		pill_h.bg_color = Color(0.18, 0.28, 0.42, 0.98)
+		btn.add_theme_stylebox_override("hover", pill_h)
+		btn.add_theme_color_override("font_color", Color(0.96, 0.92, 0.78))
+		var target_pos := lm_pos
+		btn.pressed.connect(func():
+			map_waypoint = Vector3(target_pos.x, 0.0, target_pos.y)
+			has_map_waypoint = true
+			if _map_canvas:
+				_map_canvas.queue_redraw()
+		)
+		pin_flow.add_child(btn)
+
 	_map_canvas = Control.new()
-	_map_canvas.custom_minimum_size = Vector2(510, 500)
+	_map_canvas.custom_minimum_size = Vector2(468, 468)
+	_map_canvas.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_map_canvas.draw.connect(_draw_tactical_map)
 	_map_canvas.gui_input.connect(_on_map_input)
 	vbox.add_child(_map_canvas)
+
+	var legend := Label.new()
+	legend.text = "● You    ◆ Landmark    ■ 4W / SUV    ● Bike / Auto    ▲ Boat    ■ Airdrop    ○ Safe Zone"
+	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	legend.add_theme_font_size_override("font_size", 11)
+	legend.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96, 0.92))
+	vbox.add_child(legend)
 
 func open_settings_menu() -> void:
 	if _settings_layer and is_instance_valid(_settings_layer):
@@ -1522,8 +1679,11 @@ func _on_map_input(event: InputEvent) -> void:
 		return
 	var sz := _map_canvas.size
 	var m_size: float = RealMap.half() * 2.0
-	var wx: float = ((click_pos.x / maxf(sz.x, 1.0)) - 0.5) * m_size
-	var wz: float = ((click_pos.y / maxf(sz.y, 1.0)) - 0.5) * m_size
+	var side: float = minf(sz.x, sz.y)
+	var org := sz * 0.5
+	var sc: float = side / m_size
+	var wx: float = clampf((click_pos.x - org.x) / maxf(sc, 0.001), -RealMap.half(), RealMap.half())
+	var wz: float = clampf((click_pos.y - org.y) / maxf(sc, 0.001), -RealMap.half(), RealMap.half())
 	map_waypoint = Vector3(wx, 0.0, wz)
 	has_map_waypoint = true
 	_map_canvas.queue_redraw()
@@ -1535,24 +1695,35 @@ func _draw_tactical_map() -> void:
 	var m_size: float = RealMap.half() * 2.0
 	var sc: float = minf(sz.x, sz.y) / m_size
 	var org := sz * 0.5
+	var map_rect := Rect2(org - Vector2(m_size, m_size) * 0.5 * sc, Vector2(m_size, m_size) * sc)
 
-	# Real Old Bhopal map (OSM) with landmark and area names
+	# Real Old Bhopal City Map Guide (OSM roads, lakes, landmarks, mohallas)
 	_map_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.05, 0.07, 0.09))
-	RealMap.draw_map(_map_canvas, Rect2(org - Vector2(m_size, m_size) * 0.5 * sc, Vector2(m_size, m_size) * sc), true, 12)
+	RealMap.draw_map(_map_canvas, map_rect, true, 12)
 
-	# Grid lines
-	for g in range(-4, 5):
-		var p: float = float(g) * 100.0 * sc
-		_map_canvas.draw_line(Vector2(org.x + p, 0), Vector2(org.x + p, sz.y), Color(1, 1, 1, 0.08), 1.0)
-		_map_canvas.draw_line(Vector2(0, org.y + p), Vector2(sz.x, org.y + p), Color(1, 1, 1, 0.08), 1.0)
+	# Tactical 6x6 coordinate grid (A-F across, 1-6 down, ~217m per sector)
+	var mf := ThemeDB.fallback_font
+	var cols := ["A", "B", "C", "D", "E", "F"]
+	var step: float = map_rect.size.x / 6.0
+	for gi in range(7):
+		var gx: float = map_rect.position.x + float(gi) * step
+		var gy: float = map_rect.position.y + float(gi) * step
+		_map_canvas.draw_line(Vector2(gx, map_rect.position.y), Vector2(gx, map_rect.end.y), Color(1.0, 1.0, 1.0, 0.14), 1.0)
+		_map_canvas.draw_line(Vector2(map_rect.position.x, gy), Vector2(map_rect.end.x, gy), Color(1.0, 1.0, 1.0, 0.14), 1.0)
+		if gi < 6:
+			_map_canvas.draw_string_outline(mf, Vector2(gx + step * 0.5 - 3.0, map_rect.position.y + 12.0), cols[gi], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, 2, Color(0, 0, 0, 0.85))
+			_map_canvas.draw_string(mf, Vector2(gx + step * 0.5 - 3.0, map_rect.position.y + 12.0), cols[gi], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.90, 0.55, 0.92))
+			_map_canvas.draw_string_outline(mf, Vector2(map_rect.position.x + 5.0, gy + step * 0.5 + 4.0), str(gi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, 2, Color(0, 0, 0, 0.85))
+			_map_canvas.draw_string(mf, Vector2(map_rect.position.x + 5.0, gy + step * 0.5 + 4.0), str(gi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.90, 0.55, 0.92))
+	_map_canvas.draw_rect(map_rect, Color(0.95, 0.76, 0.25, 0.72), false, 1.6)
 
 	# Blue Zone & White Next Safe Zone
 	var zc := org + Vector2(safe_zone_center.x, safe_zone_center.z) * sc
 	_map_canvas.draw_circle(zc, safe_zone_radius * sc, Color(0.15, 0.65, 1.0, 0.12))
-	_map_canvas.draw_arc(zc, safe_zone_radius * sc, 0, TAU, 64, Color(0.25, 0.85, 1.0, 0.9), 2.0)
+	_map_canvas.draw_arc(zc, safe_zone_radius * sc, 0, TAU, 64, Color(0.25, 0.85, 1.0, 0.92), 2.2)
 	if next_zone_radius > 0.0 and next_zone_radius < safe_zone_radius:
 		var nc := org + Vector2(next_zone_center.x, next_zone_center.z) * sc
-		_map_canvas.draw_arc(nc, next_zone_radius * sc, 0, TAU, 64, Color(1.0, 1.0, 1.0, 0.9), 1.8)
+		_map_canvas.draw_arc(nc, next_zone_radius * sc, 0, TAU, 64, Color(1.0, 1.0, 1.0, 0.92), 1.8)
 
 	# Redzone danger circles
 	if game_manager:
@@ -1562,31 +1733,69 @@ func _draw_tactical_map() -> void:
 				var rp: Vector3 = rz["pos"]
 				_map_canvas.draw_circle(org + Vector2(rp.x, rp.z) * sc, float(rz["radius"]) * sc, Color(1.0, 0.15, 0.1, 0.38))
 
-	# Vehicles (green), Airdrops (red crate), Drop Plane (orange)
+	# Real drivable Vehicles differentiated by class (SUV/4W, Bike/Auto, Upper Lake Boat)
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if is_instance_valid(v):
-			var vp := org + Vector2(v.global_position.x, v.global_position.z) * sc
-			_map_canvas.draw_rect(Rect2(vp - Vector2(3, 3), Vector2(6, 6)), Color(0.2, 1.0, 0.3))
+		if not is_instance_valid(v):
+			continue
+		var vp := org + Vector2(v.global_position.x, v.global_position.z) * sc
+		var vc: String = str(v.get("vehicle_variant"))
+		if vc == "boat":
+			var btri := PackedVector2Array([vp + Vector2(0, -5), vp + Vector2(4.5, 4), vp + Vector2(-4.5, 4)])
+			_map_canvas.draw_colored_polygon(btri, Color(0.22, 0.86, 1.0))
+			_map_canvas.draw_polyline(PackedVector2Array([btri[0], btri[1], btri[2], btri[0]]), Color(0.02, 0.12, 0.18), 1.1)
+		elif vc == "motorcycle" or vc == "auto_rickshaw":
+			_map_canvas.draw_circle(vp, 3.6, Color(0.05, 0.14, 0.06))
+			_map_canvas.draw_circle(vp, 2.7, Color(0.45, 1.0, 0.32))
+		else:
+			_map_canvas.draw_rect(Rect2(vp - Vector2(4.0, 3.0), Vector2(8.0, 6.0)), Color(0.04, 0.14, 0.05))
+			_map_canvas.draw_rect(Rect2(vp - Vector2(3.0, 2.0), Vector2(6.0, 4.0)), Color(0.22, 1.0, 0.36))
+
 	for d in get_tree().get_nodes_in_group("airdrop"):
 		if is_instance_valid(d):
 			var dp := org + Vector2(d.global_position.x, d.global_position.z) * sc
-			_map_canvas.draw_rect(Rect2(dp - Vector2(5, 5), Vector2(10, 10)), Color(1.0, 0.2, 0.15))
+			_map_canvas.draw_rect(Rect2(dp - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), Color(0.15, 0.02, 0.02))
+			_map_canvas.draw_rect(Rect2(dp - Vector2(4.5, 4.5), Vector2(9.0, 9.0)), Color(1.0, 0.22, 0.16))
 	if game_manager and game_manager.plane and is_instance_valid(game_manager.plane):
 		var pp := org + Vector2(game_manager.plane.global_position.x, game_manager.plane.global_position.z) * sc
-		_map_canvas.draw_circle(pp, 6.0, Color(1.0, 0.55, 0.1))
+		_map_canvas.draw_circle(pp, 6.5, Color(1.0, 0.55, 0.1))
 
-	# Waypoint & dotted route from player
+	# Scale Bar (200m) + North badge
+	var sb_len: float = 200.0 * sc
+	var sb_p := Vector2(map_rect.position.x + 10.0, map_rect.end.y - 12.0)
+	_map_canvas.draw_rect(Rect2(sb_p - Vector2(4.0, 13.0), Vector2(sb_len + 8.0, 17.0)), Color(0, 0, 0, 0.55))
+	_map_canvas.draw_line(sb_p, sb_p + Vector2(sb_len, 0.0), Color.WHITE, 2.0)
+	_map_canvas.draw_line(sb_p, sb_p - Vector2(0.0, 4.0), Color.WHITE, 1.5)
+	_map_canvas.draw_line(sb_p + Vector2(sb_len, 0.0), sb_p + Vector2(sb_len, -4.0), Color.WHITE, 1.5)
+	_map_canvas.draw_string(mf, sb_p + Vector2(3.0, -3.0), "200m", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+
+	var n_pos := Vector2(map_rect.end.x - 18.0, map_rect.position.y + 18.0)
+	_map_canvas.draw_circle(n_pos, 11.0, Color(0.05, 0.08, 0.12, 0.80))
+	_map_canvas.draw_string(mf, n_pos + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.30))
+
+	# Waypoint & dotted route + live distance readout
 	var pl_p := org + Vector2(global_position.x, global_position.z) * sc
 	if has_map_waypoint:
 		var wp := org + Vector2(map_waypoint.x, map_waypoint.z) * sc
-		_map_canvas.draw_line(pl_p, wp, Color(1.0, 0.9, 0.15, 0.65), 1.5)
-		_map_canvas.draw_circle(wp, 6.0, Color(1.0, 0.9, 0.15))
+		_map_canvas.draw_dashed_line(pl_p, wp, Color(1.0, 0.9, 0.15, 0.82), 1.8, 5.0)
+		_map_canvas.draw_circle(wp, 6.5, Color(1.0, 0.88, 0.15))
+		_map_canvas.draw_arc(wp, 9.0, 0, TAU, 24, Color(0.1, 0.08, 0.0, 0.9), 1.5)
+		var dist_m: int = roundi(Vector2(map_waypoint.x - global_position.x, map_waypoint.z - global_position.z).length())
+		var dlbl: String = "%dm" % dist_m
+		_map_canvas.draw_string_outline(mf, wp + Vector2(8.0, -4.0), dlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 2, Color(0, 0, 0, 0.85))
+		_map_canvas.draw_string(mf, wp + Vector2(8.0, -4.0), dlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.92, 0.25))
 
-	# Player marker + facing line
+	# Player directional chevron marker
 	var fwd := -global_transform.basis.z
-	var f2 := Vector2(fwd.x, fwd.z).normalized() * 14.0
-	_map_canvas.draw_line(pl_p, pl_p + f2, Color(1.0, 1.0, 1.0), 2.5)
-	_map_canvas.draw_circle(pl_p, 5.0, Color(1.0, 1.0, 1.0))
+	var f2 := Vector2(fwd.x, fwd.z).normalized()
+	var r2 := Vector2(-f2.y, f2.x)
+	var ptri := PackedVector2Array([
+		pl_p + f2 * 10.0,
+		pl_p - f2 * 6.0 + r2 * 6.0,
+		pl_p - f2 * 3.0,
+		pl_p - f2 * 6.0 - r2 * 6.0,
+	])
+	_map_canvas.draw_colored_polygon(ptri, Color(1.0, 1.0, 1.0))
+	_map_canvas.draw_polyline(PackedVector2Array([ptri[0], ptri[1], ptri[2], ptri[3], ptri[0]]), Color(0.05, 0.08, 0.12), 1.5)
 
 # ---------- input ----------
 
@@ -1799,7 +2008,10 @@ func _try_vault_ledge() -> void:
 
 func _set_stance(new_stance: int) -> void:
 	if new_stance != stance and move_state == MoveState.GROUND:
-		Sfx.play_ui("stance", -10.0)
+		if new_stance == Stance.PRONE:
+			Sfx.play_ui("stance_prone", -6.0, 0.05)
+		else:
+			Sfx.play_ui("stance", -10.0, 0.06)
 	stance = new_stance
 	is_crouching = (stance == Stance.CROUCH)
 	is_sitting = (stance == Stance.SIT)
@@ -1975,8 +2187,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and not _is_touch_device():
-			if _settings_layer and is_instance_valid(_settings_layer):
+		if event.keycode == KEY_V:
+			toggle_quick_chat()
+			return
+		elif event.keycode == KEY_ESCAPE and not _is_touch_device():
+			if _quick_chat and _quick_chat.is_open():
+				_quick_chat.set_open(false)
+			elif _settings_layer and is_instance_valid(_settings_layer):
 				open_settings_menu()
 			elif _map_layer and is_instance_valid(_map_layer):
 				toggle_map()
@@ -2006,6 +2223,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			var touch_ui_on := _touch_hud != null and _touch_hud.visible
 			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _is_touch_device() and not touch_ui_on and event.pressed and not get_tree().paused:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			else:
+				set_fire_held(event.pressed)
 		if event.is_action_pressed("interact") or event.is_action_pressed("skydive"):
 			request_interact()
 		elif event.is_action_pressed("toggle_map"):
@@ -2252,6 +2471,8 @@ func _physics_process_impl(delta: float) -> void:
 		_damage_dirs[i]["timer"] = float(_damage_dirs[i]["timer"]) - delta
 		if float(_damage_dirs[i]["timer"]) <= 0.0:
 			_damage_dirs.remove_at(i)
+	if _enemy_ping_timer > 0.0:
+		_enemy_ping_timer = maxf(0.0, _enemy_ping_timer - delta)
 
 	if _cooking_grenade:
 		_cook_fuse_left -= delta
@@ -2314,6 +2535,8 @@ func _is_in_deep_water() -> bool:
 	return global_position.y <= 0.35 and RealMap.is_water(global_position.x, global_position.z)
 
 func _enter_swimming() -> void:
+	if move_state != MoveState.SWIMMING:
+		Sfx.play_ui("water_enter", -4.5, 0.06)
 	move_state = MoveState.SWIMMING
 	_reload_timer = 0.0
 	_fire_buffer_timer = 0.0
@@ -2608,6 +2831,47 @@ func _land() -> void:
 	_wind_audio.stop_continuous()
 	Sfx.play_ui("land", -3.0)
 
+func _detect_foot_surface() -> String:
+	if RealMap.is_water(global_position.x, global_position.z) and global_position.y <= 0.25:
+		return "water"
+	for ci in get_slide_collision_count():
+		var kcol := get_slide_collision(ci)
+		if kcol and kcol.get_normal().y > 0.55:
+			var obj := kcol.get_collider()
+			if obj is Node:
+				var nd := obj as Node
+				if nd.is_in_group("enterable_building") or (nd.get_parent() and nd.get_parent().is_in_group("enterable_building")):
+					return "wood" if global_position.y > 1.35 else "tile"
+	if global_position.y > 1.35:
+		return "wood"
+	if global_position.y > 0.22:
+		return "tile"
+	for rs in MapData.ROAD_SPAWNS:
+		var rp: Vector2 = rs.get("pos", Vector2.ZERO)
+		var dx: float = global_position.x - rp.x
+		var dz: float = global_position.z - rp.y
+		if dx * dx + dz * dz <= 324.0:
+			return "asphalt"
+	return "dirt"
+
+func _play_movement_step(sprinting: bool, slow_walk: bool) -> void:
+	var surf := _detect_foot_surface()
+	if surf == "water":
+		Sfx.play_ui(Sfx.pick("foot_water"), -4.0 if sprinting else -7.0, 0.08)
+		return
+	if is_proning:
+		Sfx.play_ui(Sfx.pick("foot_prone"), -9.5, 0.07)
+		return
+	var soft := slow_walk or is_crouching
+	if soft:
+		Sfx.play_ui(Sfx.pick("foot_crouch"), -12.5, 0.08)
+		return
+	var step_key := "foot_wood" if surf == "wood" else ("foot_tile" if surf == "tile" else ("foot_asphalt" if surf == "asphalt" else ("foot_run" if sprinting else "foot_walk")))
+	Sfx.play_ui(Sfx.pick(step_key), -2.5 if sprinting else -6.0, 0.08)
+	_step_parity = (_step_parity + 1) & 1
+	if sprinting and _step_parity == 0:
+		Sfx.play_ui("gear_rustle_%d" % (randi() % 2), -15.5, 0.08)
+
 func _ground_slope_pitch() -> float:
 	var space := get_world_3d().direct_space_state
 	var fwd_flat := -Vector3(sin(_body_yaw), 0.0, cos(_body_yaw))
@@ -2625,10 +2889,18 @@ func _ground_slope_pitch() -> float:
 
 func _process_ground(delta: float) -> void:
 	_idle_time += delta
-	if not is_on_floor():
+	var on_floor_now := is_on_floor()
+	if not on_floor_now:
 		velocity.y -= gravity * delta
 		_max_fall_speed_seen = min(_max_fall_speed_seen, velocity.y)
 	else:
+		if not _was_on_floor_sfx and _max_fall_speed_seen < -3.2:
+			if _max_fall_speed_seen < -9.5:
+				var hdb: float = clampf(-3.0 + (absf(_max_fall_speed_seen) - 9.5) * 0.4, -3.5, 1.0)
+				Sfx.play_ui("land_hard", hdb, 0.05)
+			else:
+				var ldb: float = clampf(-9.5 + (absf(_max_fall_speed_seen) - 3.2) * 0.75, -10.0, -3.5)
+				Sfx.play_ui("land", ldb, 0.07)
 		if _max_fall_speed_seen < -9.0:
 			_land_dip = clamp(abs(_max_fall_speed_seen) * 0.012, 0.0, 0.3)
 		if _max_fall_speed_seen < -18.0:
@@ -2636,6 +2908,7 @@ func _process_ground(delta: float) -> void:
 			take_damage(fall_dmg, null)
 		_max_fall_speed_seen = 0.0
 		velocity.y = min(velocity.y, 0.0)
+	_was_on_floor_sfx = on_floor_now
 
 	if is_on_floor():
 		_coyote = 0.12
@@ -2731,13 +3004,8 @@ func _process_ground(delta: float) -> void:
 		_anim_phase += delta * (4.2 + stride_spd * 4.0)
 		_footstep_timer -= delta
 		if _footstep_timer <= 0.0:
-			# Gait + surface: upper floors / indoor slabs sound hollow (wood).
-			var soft: bool = slow_walk or is_crouching or is_proning
-			var step: String = "foot_crouch" if soft else ("foot_run" if sprinting else "foot_walk")
-			if not soft and global_position.y > 1.0:
-				step = "foot_wood"
-			Sfx.play_ui(Sfx.pick(step), -12.0 if soft else (-3.0 if sprinting else -6.0), 0.08)
-			_footstep_timer = 0.26 if sprinting else (0.58 if slow_walk else 0.42)
+			_play_movement_step(sprinting, slow_walk)
+			_footstep_timer = 0.48 if is_proning else (0.26 if sprinting else (0.58 if slow_walk else 0.42))
 	elif body_turn_rate > 0.65 and is_on_floor():
 		_anim_phase += delta * clampf(body_turn_rate * 2.5, 4.0, 11.0)
 

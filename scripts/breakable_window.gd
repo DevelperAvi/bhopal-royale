@@ -45,7 +45,7 @@ func _ready() -> void:
 	_mesh.mesh = qm
 	_mesh.material_override = _glass_mat
 	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh.visibility_range_end = 55.0 # transparent draws are costly on mobile
+	_mesh.visibility_range_end = 28.0 # transparent draws are costly on mobile
 	add_child(_mesh)
 
 # World-space outward normal of the window.

@@ -2591,6 +2591,11 @@ func _draw_real_bhopal_map(cn: Control) -> bool:
 	# Flight corridor across the map
 	var corr: Array = _flight_corridor(cn)
 	cn.draw_dashed_line(corr[0], corr[1], UITheme.COL_GOLD, 1.5, 4.0)
+	if sz.x >= 280.0:
+		var lf := ThemeDB.fallback_font
+		var np := Vector2(map_rect.end.x - 16.0, map_rect.position.y + 16.0)
+		cn.draw_circle(np, 9.0, Color(0.05, 0.08, 0.12, 0.78))
+		cn.draw_string(lf, np + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.COL_GOLD)
 	cn.draw_rect(map_rect, UITheme.COL_GOLD, false, 1.5)
 	return true
 
@@ -2602,8 +2607,11 @@ func _flight_corridor(cn: Control) -> Array:
 	var half_w: float = RealMap.half()
 	var scale: float = (minf(sz.x, sz.y) - 8.0) / (half_w * 2.0)
 	var origin := sz * 0.5
-	# Same line as GameManager._spawn_plane (+-0.48, -+0.25 of map_size 1000).
-	return [origin + Vector2(-480.0, 250.0) * scale, origin + Vector2(480.0, -250.0) * scale]
+	# Same line as GameManager._spawn_plane (+-0.86, -+0.44 of RealMap.half()).
+	return [
+		origin + Vector2(-half_w * 0.86, half_w * 0.44) * scale,
+		origin + Vector2(half_w * 0.86, -half_w * 0.44) * scale,
+	]
 
 # ---------------- lobby icons (vector-drawn, no image assets) ----------------
 static func _make_icon(kind: String, col: Color, sz: float) -> Control:

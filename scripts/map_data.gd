@@ -6,7 +6,7 @@ class_name MapData
 const LAT0 := 23.26050
 const LON0 := 77.39650
 const HALF := 650.0
-const WATER_Y := 0.15
+const WATER_Y := -0.02
 
 static var WATER: Array = [
 	PackedVector2Array([Vector2(-570.4, 349.7), Vector2(-544.9, 364.8), Vector2(-392.1, 403.2), Vector2(-347.3, 420.5), Vector2(-336.0, 386.9), Vector2(-306.8, 381.9), Vector2(-275.7, 397.8), Vector2(-108.7, 461.4), Vector2(-109.4, 472.5), Vector2(-50.6, 518.3), Vector2(9.6, 565.9), Vector2(48.6, 596.7), Vector2(31.6, 627.8), Vector2(60.7, 650.0), Vector2(-650.0, 650.0), Vector2(-650.0, 278.8)]),
@@ -28,14 +28,91 @@ static var LANDMARKS: Array = [
 	{"name": "Peer Gate", "kind": "peer_gate", "pos": Vector2(93.2, 289.9), "size": Vector2(9.0, 28.0), "angle": -0.3086},
 	{"name": "Bhopal Talkies", "kind": "bhopal_talkies", "pos": Vector2(470.0, -596.0), "size": Vector2(34.0, 30.0), "angle": -0.3075},
 	{"name": "Shaukat Mahal", "kind": "shaukat_mahal", "pos": Vector2(90.0, 524.0), "size": Vector2(38.0, 20.0), "angle": 2.6329},
+	{"name": "Hamidia Hospital", "kind": "hamidia_hospital", "pos": Vector2(-430.0, 210.0), "size": Vector2(56.0, 36.0), "angle": 0.0000},
 ]
 
 static var AREAS: Array = [
-	{"name": "Aliganj", "pos": Vector2(277.3, -334.5)},
-	{"name": "Jumerati", "pos": Vector2(573.1, -241.9)},
-	{"name": "Ibrahimpura", "pos": Vector2(587.4, 339.1)},
-	{"name": "Azad Market", "pos": Vector2(594.3, 73.9)},
-	{"name": "Peetal Nagri", "pos": Vector2(287.0, 117.4)},
-	{"name": "Peer Gate Area", "pos": Vector2(491.9, 174.1)},
-	{"name": "Nakkar Khana", "pos": Vector2(-32.6, 418.8)},
+	{"name": "Aliganj", "pos": Vector2(277.3, -334.5), "kind": "area"},
+	{"name": "Chowk Bazaar", "pos": Vector2(-554.3, -283.8), "kind": "market"},
+	{"name": "Jumerati", "pos": Vector2(573.1, -241.9), "kind": "area"},
+	{"name": "Ibrahimpura", "pos": Vector2(587.4, 339.1), "kind": "area"},
+	{"name": "Azad Market", "pos": Vector2(594.3, 73.9), "kind": "market"},
+	{"name": "Peetal Nagri", "pos": Vector2(291.5, 114.5), "kind": "area"},
+	{"name": "Peer Gate Area", "pos": Vector2(471.9, 161.3), "kind": "area"},
+	{"name": "Nakkar Khana", "pos": Vector2(-27.3, 437.1), "kind": "area"},
+	{"name": "Bhopal Care Hospital", "pos": Vector2(-259.9, -252.5), "kind": "hospital"},
+	{"name": "L.B.S Hospital", "pos": Vector2(-282.4, -491.6), "kind": "hospital"},
+	{"name": "Al - Rasheed Hospital", "pos": Vector2(131.3, -139.6), "kind": "hospital"},
+	{"name": "S.V Eye Care and Research Centre", "pos": Vector2(-416.9, -97.3), "kind": "hospital"},
+]
+
+static var WATER_LABELS: Array = [
+	{"name": "Bhojtal (Upper Lake)", "pos": Vector2(-430.0, 520.0)},
+	{"name": "Lendiya Talab", "pos": Vector2(-462.4, -501.8)},
+	{"name": "Siddique Hasan Talab", "pos": Vector2(-46.6, -496.6)},
+	{"name": "Motia Talab", "pos": Vector2(-183.6, -527.7)},
+]
+
+static var ROAD_LABELS: Array = [
+	{"name": "VIP road", "pos": Vector2(-234.4, 461.5), "angle": 0.4040, "major": true},
+	{"name": "Main road", "pos": Vector2(-490.2, -97.4), "angle": 0.3896, "major": true},
+	{"name": "Neem road", "pos": Vector2(-72.5, 134.7), "angle": 0.0461, "major": true},
+	{"name": "Neem Road", "pos": Vector2(244.5, 260.9), "angle": 1.5217, "major": true},
+	{"name": "VIP road", "pos": Vector2(55.0, 575.3), "angle": 0.4054, "major": true},
+	{"name": "Sadar Manzil Road", "pos": Vector2(-66.0, 296.3), "angle": 0.6992, "major": true},
+	{"name": "Sultania road", "pos": Vector2(-209.2, 92.9), "angle": 0.8071, "major": true},
+	{"name": "Berasia Road", "pos": Vector2(281.4, -357.3), "angle": -1.2880, "major": false},
+	{"name": "Taj-ul-Masajid Road", "pos": Vector2(-295.9, -43.2), "angle": -1.4436, "major": true},
+	{"name": "Berasia Road", "pos": Vector2(212.2, -35.2), "angle": -1.3845, "major": false},
+]
+
+static var ROAD_SPAWNS: Array = [
+	{"pos": Vector2(502.7, -619.7), "yaw": 1.1945, "wide": true, "street": "Hamidia Rd"},
+	{"pos": Vector2(575.1, -592.7), "yaw": 1.2216, "wide": true, "street": "Hamidia Rd"},
+	{"pos": Vector2(-606.4, 293.3), "yaw": 0.8392, "wide": true, "street": "VIP road"},
+	{"pos": Vector2(-545.4, 344.0), "yaw": 1.1267, "wide": true, "street": "VIP road"},
+	{"pos": Vector2(-464.8, 367.1), "yaw": 1.3154, "wide": true, "street": "VIP road"},
+	{"pos": Vector2(-382.6, 389.8), "yaw": 1.2202, "wide": true, "street": "VIP road"},
+	{"pos": Vector2(-593.6, -140.2), "yaw": 1.3979, "wide": true, "street": "Main road"},
+	{"pos": Vector2(-525.4, -121.7), "yaw": 1.1349, "wide": true, "street": "Main road"},
+	{"pos": Vector2(-414.8, -73.6), "yaw": 1.0841, "wide": true, "street": "Main road"},
+	{"pos": Vector2(-321.7, -19.9), "yaw": 1.0210, "wide": true, "street": "Main road"},
+	{"pos": Vector2(-293.8, -121.0), "yaw": 2.7651, "wide": true, "street": "Taj-ul-Masajid Road"},
+	{"pos": Vector2(-278.8, -270.8), "yaw": -3.1268, "wide": true, "street": "Taj-ul-Masajid Road"},
+	{"pos": Vector2(-308.1, -492.5), "yaw": -3.0051, "wide": true, "street": "Taj-ul-Masajid Road"},
+	{"pos": Vector2(82.3, 602.8), "yaw": -2.3765, "wide": true, "street": "VIP road"},
+	{"pos": Vector2(232.2, 215.2), "yaw": 0.4801, "wide": true, "street": "Neem Road"},
+	{"pos": Vector2(245.6, 294.6), "yaw": 0.0329, "wide": true, "street": "Neem Road"},
+	{"pos": Vector2(239.1, 434.0), "yaw": -0.0725, "wide": true, "street": "Neem Road"},
+	{"pos": Vector2(-111.3, 129.0), "yaw": 1.2065, "wide": true, "street": "Neem road"},
+	{"pos": Vector2(52.7, 140.5), "yaw": 1.5248, "wide": true, "street": "Neem road"},
+	{"pos": Vector2(613.4, 551.1), "yaw": -1.7197, "wide": true, "street": ""},
+	{"pos": Vector2(510.7, 533.2), "yaw": -1.7583, "wide": true, "street": ""},
+	{"pos": Vector2(441.4, 518.5), "yaw": -1.8060, "wide": true, "street": ""},
+	{"pos": Vector2(300.6, 507.7), "yaw": -1.5903, "wide": true, "street": ""},
+	{"pos": Vector2(222.5, 618.6), "yaw": 0.0140, "wide": true, "street": ""},
+	{"pos": Vector2(201.6, 505.0), "yaw": -2.1723, "wide": true, "street": "Sadar Manzil Road"},
+	{"pos": Vector2(69.5, 431.6), "yaw": -2.0000, "wide": true, "street": "Sadar Manzil Road"},
+	{"pos": Vector2(-4.3, 382.1), "yaw": -2.8915, "wide": true, "street": "Sadar Manzil Road"},
+	{"pos": Vector2(-49.8, 310.5), "yaw": -2.2929, "wide": true, "street": "Sadar Manzil Road"},
+	{"pos": Vector2(-120.4, 248.7), "yaw": -2.3021, "wide": true, "street": "Sadar Manzil Road"},
+	{"pos": Vector2(190.0, 150.7), "yaw": 1.2167, "wide": true, "street": "Neem road"},
+	{"pos": Vector2(-244.3, 37.3), "yaw": 0.6545, "wide": true, "street": "Sultania road"},
+	{"pos": Vector2(-172.4, 92.8), "yaw": 1.0002, "wide": true, "street": "Sultania road"},
+	{"pos": Vector2(427.8, -548.1), "yaw": -2.8463, "wide": true, "street": ""},
+	{"pos": Vector2(230.1, -130.3), "yaw": 2.9543, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(261.7, -282.6), "yaw": 2.9002, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(284.9, -369.5), "yaw": 2.8590, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(328.9, -472.9), "yaw": 2.8234, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(354.2, -538.0), "yaw": 2.6796, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(-50.7, -297.1), "yaw": 1.5503, "wide": true, "street": ""},
+	{"pos": Vector2(74.9, -292.4), "yaw": 1.5034, "wide": true, "street": ""},
+	{"pos": Vector2(147.6, -282.0), "yaw": 1.3320, "wide": true, "street": ""},
+	{"pos": Vector2(199.7, 31.1), "yaw": 2.9553, "wide": true, "street": "Berasia Road"},
+	{"pos": Vector2(590.9, -207.2), "yaw": 2.4577, "wide": true, "street": ""},
+	{"pos": Vector2(592.2, -377.7), "yaw": -2.1100, "wide": true, "street": ""},
+	{"pos": Vector2(492.6, -422.1), "yaw": -1.8022, "wide": true, "street": ""},
+	{"pos": Vector2(327.4, -144.8), "yaw": 1.8637, "wide": true, "street": ""},
+	{"pos": Vector2(415.5, -163.8), "yaw": 1.6684, "wide": true, "street": ""},
+	{"pos": Vector2(-92.9, 45.7), "yaw": 2.8691, "wide": true, "street": ""},
 ]

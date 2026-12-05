@@ -85,6 +85,7 @@ func setup(type: String, extras: Array = []) -> void:
 		add_child(_smoke_col)
 	elif type == "death_crate":
 		_spin_speed = 0.0
+		set_process(false)
 		var box_mi := MeshInstance3D.new()
 		var dbox := BoxMesh.new()
 		dbox.size = Vector3(0.90, 0.48, 0.58)

@@ -19,7 +19,7 @@ var camera_mount: Node3D
 var exit_point: Node3D
 var body_root: Node3D
 
-const WATER_LEVEL := 0.16
+const WATER_LEVEL := 0.0
 const BOAT_MAX_SPEED := 14.5
 
 var _wheel_visuals: Array = []
@@ -38,6 +38,7 @@ var _wave_time: float = 0.0
 var _last_water_pos: Vector3 = Vector3.ZERO
 var _damage_smoke: MeshInstance3D = null
 var _grip_damaged: bool = false
+var _idle_sleep_timer: float = 0.0
 
 func _ready() -> void:
 	add_to_group("vehicle")
@@ -122,7 +123,8 @@ func _ready() -> void:
 		_last_water_pos = global_position
 		global_position.y = WATER_LEVEL
 
-	_engine_audio = VehicleAudio.spawn(self, vehicle_variant) # one voice set: engine loop + one-shots
+	var audio_key: String = model_id if (model_id != "" and vehicle_variant != "boat") else vehicle_variant
+	_engine_audio = VehicleAudio.spawn(self, audio_key) # model-specific engine loop + one-shots
 	_horn_audio = _engine_audio
 	_fx_audio = _engine_audio
 	for light in _headlights:
@@ -440,7 +442,8 @@ func _net_follow(_delta: float) -> void:
 		var s1: Array = _net_snaps[_net_snaps.size() - 1]
 		var spd: float = (s1[1] as Vector3).distance_to(s0[1]) / maxf(float(s1[0]) - float(s0[0]), 0.02)
 		var top: float = BOAT_MAX_SPEED if vehicle_variant == "boat" else max_speed_mps
-		var idle: float = float(VehicleAudio.IDLE_HZ.get(vehicle_variant, 34.0))
+		var audio_key: String = model_id if (model_id != "" and vehicle_variant != "boat") else vehicle_variant
+		var idle: float = VehicleAudio.idle_hz_for(audio_key)
 		_engine_audio.start_engine(idle + clampf(spd / maxf(top, 1.0), 0.0, 1.2) * 70.0, 0.16 + minf(spd * 0.008, 0.14))
 
 # Shooting from the seat: while the driver holds the trigger (VehicleCombatHUD
@@ -471,12 +474,28 @@ func _physics_process_impl(delta: float) -> void:
 	if _damage_smoke and _damage_smoke.visible:
 		_damage_smoke.scale = Vector3.ONE * (0.9 + 0.25 * sin(Time.get_ticks_msec() * 0.008))
 
-	if not driver and speed < 0.25 and vehicle_variant != "boat":
+	if not driver and speed < 0.20 and vehicle_variant != "boat":
+		_idle_sleep_timer += delta
+		if _idle_sleep_timer >= 0.65:
+			if not sleeping:
+				engine_force = 0.0
+				brake = 0.0
+				linear_velocity = Vector3.ZERO
+				angular_velocity = Vector3.ZERO
+				if _engine_audio and _engine_audio.continuous:
+					_engine_audio.stop_continuous()
+				sleeping = true
+			return
+		for w in _wheel_visuals:
+			var wh_s: VehicleWheel3D = w["wheel"]
+			var sp_s: Node3D = w["steer_pivot"]
+			sp_s.position.y = lerpf(sp_s.position.y, float(w["mount_y"]) - (float(w["rest_len"]) * 0.35 if wh_s.is_in_contact() else float(w["rest_len"]) * 0.85), minf(1.0, 18.0 * delta))
 		engine_force = 0.0
-		brake = brake_power
-		if _engine_audio.continuous:
+		brake = brake_power * 2.5
+		if _engine_audio and _engine_audio.continuous:
 			_engine_audio.stop_continuous()
 		return
+	_idle_sleep_timer = 0.0
 
 	var forward_speed: float = linear_velocity.dot(global_transform.basis.z)
 
@@ -508,10 +527,26 @@ func _physics_process_impl(delta: float) -> void:
 		_physics_process_boat(delta)
 		return
 
+	if RealMap.is_open_water(global_position.x, global_position.z, 2.5):
+		# Land vehicles flooded in Upper Lake / Talabs stall cleanly and eject driver to swim
+		linear_velocity.x *= maxf(0.0, 1.0 - 3.5 * delta)
+		linear_velocity.z *= maxf(0.0, 1.0 - 3.5 * delta)
+		engine_force = 0.0
+		brake = brake_power
+		if driver and is_instance_valid(driver):
+			_exit_vehicle()
+		return
+
 	if not driver or not is_instance_valid(driver):
 		driver = null
 		engine_force = 0.0
-		brake = brake_power
+		brake = brake_power * 2.5
+		if speed >= 0.25:
+			# Apply smooth parking brake + rolling drag so unmanned vehicles stop cleanly instead of coasting into walls
+			var drag: float = maxf(0.0, 1.0 - 3.8 * delta)
+			linear_velocity.x *= drag
+			linear_velocity.z *= drag
+			linear_velocity.y = minf(linear_velocity.y, 2.5)
 		if body_root:
 			body_root.rotation.z = lerpf(body_root.rotation.z, 0.0, 5.0 * delta)
 		_engine_audio.stop_continuous()
@@ -554,7 +589,8 @@ func _physics_process_impl(delta: float) -> void:
 		elif throttle < 0.0 and forward_speed <= -top_spd * 0.45:
 			desired_engine = 0.0
 		else:
-			desired_engine = throttle * engine_power * mult
+			var launch_boost: float = 1.45 if (speed < 2.2 and absf(throttle) > 0.45) else 1.0
+			desired_engine = throttle * engine_power * mult * launch_boost
 	else:
 		# Subtle engine braking when coasting
 		desired_brake = brake_power * 0.08
@@ -578,7 +614,8 @@ func _physics_process_impl(delta: float) -> void:
 	# above its normal top speed, shrink the wheel angle with speed squared.
 	if vehicle_variant == "bhopal_jeep" and speed > max_speed_mps:
 		cur_max_steer *= pow(max_speed_mps / speed, 3.0)
-	steering = move_toward(steering, steer_input * cur_max_steer, 2.8 * delta)
+	var steer_rate: float = 5.2 if absf(steer_input) < 0.05 else 3.2
+	steering = move_toward(steering, steer_input * cur_max_steer, steer_rate * delta)
 	_stability_control(delta, forward_speed, speed, handbrake)
 
 	# Keep upright stability & lean visual Royal Enfield into turns
@@ -603,11 +640,12 @@ func _physics_process_impl(delta: float) -> void:
 		if bm is StandardMaterial3D:
 			bm.emission_energy_multiplier = 3.2 if braking_lights_on else 1.2
 
-	# Multi-harmonic engine audio scaling with RPM & load
-	var idle_hz: float = 34.0 if vehicle_variant == "auto_rickshaw" else (28.0 if vehicle_variant == "motorcycle" else 38.0)
+	# Multi-harmonic / geared engine audio scaling with model, RPM & load
+	var audio_key: String = model_id if (model_id != "" and vehicle_variant != "boat") else vehicle_variant
+	var idle_hz: float = VehicleAudio.idle_hz_for(audio_key)
 	var rpm_hz: float = idle_hz + (speed / maxf(max_speed_mps, 1.0)) * 78.0 + (absf(throttle) * 18.0) + (18.0 if boosting else 0.0)
 	var eng_vol: float = 0.14 + minf(speed * 0.008, 0.14) + (0.04 if boosting else 0.0)
-	_engine_audio.start_engine(rpm_hz, eng_vol, vehicle_variant)
+	_engine_audio.start_engine(rpm_hz, eng_vol, audio_key)
 
 	# Tire skid audio when sliding/handbraking at speed
 	_skid_timer -= delta
@@ -619,6 +657,18 @@ func _physics_process_impl(delta: float) -> void:
 		honk()
 	if Input.is_action_just_pressed("headlight"):
 		toggle_headlights()
+
+	# Physics-solver explosion guard: prevent curb/trimesh depenetration spikes from launching cars skyward
+	var horiz := Vector2(linear_velocity.x, linear_velocity.z)
+	var hard_cap: float = maxf(max_speed_mps * 1.38, 32.0)
+	if horiz.length() > hard_cap:
+		horiz = horiz.normalized() * hard_cap
+		linear_velocity.x = horiz.x
+		linear_velocity.z = horiz.y
+	if linear_velocity.y > 5.5:
+		linear_velocity.y = 5.5
+	if angular_velocity.length() > 5.5:
+		angular_velocity = angular_velocity.limit_length(5.5)
 
 	_check_ram_damage(speed)
 
@@ -634,13 +684,19 @@ func toggle_headlights() -> void:
 		_fx_audio.burst(620.0, 0.04, 0.18, false)
 
 func _physics_process_boat(delta: float) -> void:
-	_wave_time += delta
-	var wave_y: float = WATER_LEVEL + sin(_wave_time * 2.2) * 0.035
-	global_position.y = lerpf(global_position.y, wave_y, minf(1.0, 8.0 * delta))
-	linear_velocity.y = 0.0
-
 	if not driver or not is_instance_valid(driver):
 		driver = null
+		var cam := get_viewport().get_camera_3d()
+		if cam and linear_velocity.length_squared() < 0.04 and cam.global_position.distance_squared_to(global_position) > 100.0 * 100.0:
+			if _engine_audio and _engine_audio.continuous:
+				_engine_audio.stop_continuous()
+			if not sleeping:
+				sleeping = true
+			return
+		_wave_time += delta
+		var wave_y_idle: float = WATER_LEVEL + sin(_wave_time * 2.2) * 0.035
+		global_position.y = lerpf(global_position.y, wave_y_idle, minf(1.0, 8.0 * delta))
+		linear_velocity.y = 0.0
 		linear_velocity.x = move_toward(linear_velocity.x, 0.0, 4.0 * delta)
 		linear_velocity.z = move_toward(linear_velocity.z, 0.0, 4.0 * delta)
 		angular_velocity.y = move_toward(angular_velocity.y, 0.0, 4.0 * delta)
@@ -649,6 +705,11 @@ func _physics_process_boat(delta: float) -> void:
 			body_root.rotation.x = lerpf(body_root.rotation.x, 0.0, 4.0 * delta)
 		_engine_audio.stop_continuous()
 		return
+
+	_wave_time += delta
+	var wave_y: float = WATER_LEVEL + sin(_wave_time * 2.2) * 0.035
+	global_position.y = lerpf(global_position.y, wave_y, minf(1.0, 8.0 * delta))
+	linear_velocity.y = 0.0
 
 	var touch := Vector2.ZERO
 	var tm = driver.get("_touch_move")
@@ -806,6 +867,9 @@ func enter(player: Node3D) -> void:
 	if net_driving_elsewhere():
 		return # someone else is driving it
 	driver = player
+	_idle_sleep_timer = 0.0
+	can_sleep = false
+	sleeping = false
 	if NetSession.active() and NetSession.I.in_match and net_vid >= 0 and player.is_in_group("player"):
 		NetSession.I.vehicle_claim(self)
 	VehicleCombatHUD.ensure(get_tree())
@@ -817,16 +881,39 @@ func enter(player: Node3D) -> void:
 func request_exit() -> void:
 	_exit_vehicle()
 
+func _safe_exit_pos() -> Vector3:
+	var fallback: Vector3 = exit_point.global_position if exit_point else (global_position + Vector3(1.6, 0.4, 0.0))
+	var local_exit: Vector3 = exit_point.position if exit_point else Vector3(1.6, 0.3, 0.0)
+	var cands: Array = [
+		global_transform * local_exit,
+		global_transform * Vector3(-local_exit.x, local_exit.y, local_exit.z),
+		global_transform * Vector3(0.0, 0.3, -2.5),
+		global_transform * Vector3(0.0, 0.3, 2.5),
+		global_position + Vector3(0.0, 2.1, 0.0),
+	]
+	var space := get_world_3d().direct_space_state
+	var origin_mid := global_position + Vector3(0.0, 0.9, 0.0)
+	for c in cands:
+		var cp: Vector3 = c
+		var q := PhysicsRayQueryParameters3D.create(origin_mid, cp + Vector3(0.0, 0.7, 0.0))
+		q.exclude = [self]
+		var res := space.intersect_ray(q)
+		if res.is_empty():
+			if vehicle_variant == "boat" or not RealMap.is_water(cp.x, cp.z):
+				return Vector3(cp.x, maxf(cp.y, global_position.y + 0.15), cp.z)
+	return fallback
+
 func _exit_vehicle() -> void:
 	if not driver or not is_instance_valid(driver):
 		driver = null
 		return
 	var p := driver
 	driver = null
+	can_sleep = true
 	headlights_on = false
 	for light in _headlights:
 		light.light_energy = 0.0
-	p.exit_vehicle(exit_point.global_position)
+	p.exit_vehicle(_safe_exit_pos())
 	if NetSession.active() and NetSession.I.in_match and net_vid >= 0 and p.is_in_group("player"):
 		NetSession.I.vehicle_release(self)
 

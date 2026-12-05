@@ -33,6 +33,7 @@ const DEFAULT_LAYOUT := {
 	"boost": Vector2(310, -54),
 	"slots": Vector2(-222, -66),
 	"map": Vector2(-202, 14),
+	"chat": Vector2(-252, 14),
 	"eye": Vector2(-196, 132)
 }
 
@@ -58,6 +59,7 @@ const DISPLAY_NAMES := {
 	"boost": "Boost",
 	"slots": "Weapon Slots",
 	"map": "Map",
+	"chat": "Quick Chat",
 	"eye": "Free Look (Eye)"
 }
 
@@ -122,6 +124,7 @@ var _sit_btn: Button
 var _walk_btn: Button
 var _boost_btn: Button
 var _map_btn: Button
+var _chat_btn: Button
 var _eye_btn: Button
 var _eye_index: int = -1
 var _eye_last: Vector2 = Vector2.ZERO
@@ -417,6 +420,22 @@ func _build() -> void:
 	)
 	add_child(_map_btn)
 	_register("map", _map_btn)
+
+	_chat_btn = Button.new()
+	_chat_btn.text = ""
+	_chat_btn.anchor_left = 1.0
+	_chat_btn.anchor_right = 1.0
+	_chat_btn.position = _pos("chat")
+	_chat_btn.size = Vector2(44, 40)
+	_chat_btn.set_meta("corner", 14)
+	UITheme.apply_hud_button(_chat_btn, UITheme.COL_GOLD, 14, 13)
+	_attach_icon_overlay(_chat_btn, "chat")
+	_chat_btn.pressed.connect(func():
+		if not _edit_mode and player and player.has_method("toggle_quick_chat"):
+			player.toggle_quick_chat()
+	)
+	add_child(_chat_btn)
+	_register("chat", _chat_btn)
 
 	# Free-look eye (bottom-left of the minimap): hold it and drag to look
 	# around while you keep running the same way; let go and the camera
@@ -1324,6 +1343,21 @@ func _draw_button_icon(cnode: Control, btn: Button) -> void:
 			cnode.draw_polyline(p2, col, 1.8)
 			cnode.draw_polyline(p3, col, 1.8)
 			cnode.draw_circle(c + Vector2(0, -r * 0.10), r * 0.22, UITheme.COL_GOLD)
+		"chat":
+			# PUBG-style radio speech bubble with sound dots
+			var bub := PackedVector2Array([
+				c + Vector2(-r * 0.82, -r * 0.62),
+				c + Vector2(r * 0.82, -r * 0.62),
+				c + Vector2(r * 0.82, r * 0.36),
+				c + Vector2(-r * 0.10, r * 0.36),
+				c + Vector2(-r * 0.52, r * 0.78),
+				c + Vector2(-r * 0.52, r * 0.36),
+				c + Vector2(-r * 0.82, r * 0.36),
+				c + Vector2(-r * 0.82, -r * 0.62),
+			])
+			cnode.draw_polyline(bub, col, stroke)
+			for dx in [-r * 0.34, 0.0, r * 0.34]:
+				cnode.draw_circle(c + Vector2(dx, -r * 0.13), r * 0.11, UITheme.COL_GOLD)
 		"fists":
 			# Closed fist silhouette
 			cnode.draw_rect(Rect2(c - Vector2(r * 0.58, r * 0.42), Vector2(r * 1.16, r * 0.84)), col, false, stroke)
